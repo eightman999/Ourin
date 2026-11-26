@@ -1,8 +1,8 @@
 # SHIOLINK external process transport
 
-[日本語](SHIOLINK_ja-jp.md) · Updated: 2026-10-25
+[日本語](SHIOLINK_ja-jp.md) · Updated: 2026-10-30
 
-The Ourin development build routes `shiori,SHIOLINK.dll` to an external SHIOLINK process. It does not load a Windows DLL. Supply a macOS runtime such as Node.js or Ruby and a SHIOLINK-speaking engine separately. This does not guarantee compatibility with every MiyoJS dictionary.
+The Ourin development build routes `shiori,SHIOLINK.dll` to an external SHIOLINK process. [SHIORI engine plugins (Japanese)](SHIORI_ENGINE_PLUGINS_ja-jp.md) include the engine and its required runtime. Installing a matching `.plugin` does not require a separate Node.js, Ruby, Python or .NET installation. The following sections describe manual configuration for a runtime you supply yourself. This does not execute Windows DLLs or guarantee compatibility with every MiyoJS dictionary.
 
 ## Configuration
 
@@ -36,7 +36,7 @@ The child inherits Ourin's execution privileges. This transport adds no separate
 - Ourin sends `*L:directory`, followed by a `version` request and waits for its response. SHIOLINK has no dedicated load acknowledgment; this verifies communication, not the validity of every dictionary.
 - Each request checks a unique `*S:identifier` echo before sending the SHIORI message. GET and NOTIFY use the same transport.
 - After `*U:`, Ourin waits briefly for clean exit, then sends TERM and KILL if necessary and reaps its direct child.
-- Initialization defaults to five seconds. Requests use the caller's timeout, capped at 60 seconds. A single deadline covers writes, synchronization and reads. Invalid echo, EOF, malformed response, timeout, or a request/response over 1 MiB closes the session. There is no automatic restart; reloading the ghost reconnects.
+- Manual initialization defaults to five seconds. Plugin startup has a separate configured deadline: 30 seconds for the current script/.NET packages and 60 seconds for phiori. Requests use the caller's timeout, capped at 60 seconds. A single deadline covers writes, synchronization and reads. Invalid echo, EOF, malformed response, timeout, or a request/response over 1 MiB closes the session. There is no automatic restart; reloading the ghost reconnects.
 - `charmode` supports UTF-8 (default) and Shift_JIS. UTF-16/32 cannot use the byte-oriented line framing and are rejected. Unencodable outgoing characters fail the operation. stderr is discarded rather than accumulated.
 
 SHIORIPROXY, Rishu's dedicated proxy protocol and Windows DLL execution are outside this feature. Engines remain responsible for descendant processes they launch.
@@ -50,3 +50,9 @@ SHIORIPROXY, Rishu's dedicated proxy protocol and Windows DLL execution are outs
 - [ShiolinkJS transport](https://github.com/Narazaka/shiolinkjs/blob/master/lib/shiolink.ts)
 - [ShiolinkJS usage](https://github.com/Narazaka/shiolinkjs/blob/master/Readme.md)
 - [Sana SHIOLINK.INI example](https://github.com/Narazaka/sana/blob/master/README.md)
+
+## Keeping the original module name
+
+An optional `module=phiori.dll` entry in `SHIOLINK.ourin.ini` selects a port for that exact DLL basename, ignoring case. This lets `descript.txt` retain its Windows module name. Put the configuration beside that module, including when it lives in a relative subdirectory. This entry is rejected in the shared `SHIOLINK.INI`; unrelated module names retain their normal runtime selection.
+
+Successful SHIORI/2.x responses select the existing legacy compatibility codec. Event/Sentence conversion, Shift_JIS decoding, NOTIFY normalization and unload state reset use the shared rules. An explicit SHIORI/2.x communication version applies from the initial version request. A forced UTF-8 encoding also updates the outgoing Charset header. This is verified with Kanahebi's unchanged 2.2 sample, not a guarantee for every legacy engine.

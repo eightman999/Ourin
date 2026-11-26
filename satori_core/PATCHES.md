@@ -7,3 +7,5 @@ The upstream source is kept as close to `Mc172-3` as possible. Ourin applies thr
 - `shiori_plugin.cpp`: resolve a configured Windows `name.dll` against macOS-native `name.dylib`, `libname.dylib`, and `.so` files under `SAORI_FALLBACK_PATH`. This mirrors the dynamic-library subset of Ourin's `SaoriRegistry` name normalization without attempting to load the Windows DLL.
 
 `src/EncodingIconv.cpp` supplies the CP932/UTF-8 conversion functions expected by the POSIX sources. `src/main.cpp` is an Ourin-owned JSON Lines boundary and is not part of upstream SATORI; it scopes `SAORI_FALLBACK_PATH` to the current ghost's approved search directories before loading SATORI.
+
+The JSONL boundary also duplicates its protocol output descriptor before redirecting ordinary stdout to stderr. Upstream conditional candidate selection writes `selecting` and CP932 dictionary candidates to `std::cout`; these diagnostics must not corrupt JSON responses or trigger helper recovery. Only serialized response lines use the reserved descriptor, with partial-write and EINTR handling.

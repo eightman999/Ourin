@@ -60,42 +60,81 @@ enum ZipUtil {
     /// Windows形式のパス（バックスラッシュ区切り）を含むファイルを、正しいディレクトリ構造に変換
     private static func normalizeWindowsPaths(at root: URL) throws {
         let fm = FileManager.default
-        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsSubdirectoryDescendants]) else { return }
+        let rootPath = root.resolvingSymlinksInPath().path
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
 
-        var filesToMove: [(from: URL, to: URL)] = []
-
-        // 最初のレベルのみをスキャンして、バックスラッシュを含むファイル/ディレクトリを検出
-        for case let fileURL as URL in enumerator {
-            let filename = fileURL.lastPathComponent
-            if filename.contains("\\") {
-                // バックスラッシュをスラッシュに置き換えてパスを正規化
-                let normalizedPath = filename.replacingOccurrences(of: "\\", with: "/")
-                let targetURL = root.appendingPathComponent(normalizedPath)
-                filesToMove.append((from: fileURL, to: targetURL))
+        func merge(_ source: URL, into target: URL) throws {
+            let sourceValues = try source.resourceValues(forKeys: keys)
+            guard !((sourceValues.isSymbolicLink) ?? false),
+                  isWithinRoot(target.resolvingSymlinksInPath().path, root: rootPath),
+                  target.resolvingSymlinksInPath().path != rootPath else {
+                throw NarInstaller.Error.zipSlipDetected(target.path)
+            }
+            if fm.fileExists(atPath: target.path) {
+                let targetValues = try target.resourceValues(forKeys: keys)
+                guard sourceValues.isDirectory == true, targetValues.isDirectory == true,
+                      targetValues.isSymbolicLink != true else {
+                    throw NarInstaller.Error.unzipFailed("Conflicting Windows archive paths: \(target.lastPathComponent)")
+                }
+                for child in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) {
+                    try merge(child, into: target.appendingPathComponent(child.lastPathComponent))
+                }
+                try fm.removeItem(at: source) // the merged source directory is now empty
+            } else {
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: source, to: target)
             }
         }
 
-        // バックスラッシュを含むファイルを移動
-        for (fromURL, toURL) in filesToMove {
-            // ターゲットのディレクトリを作成
-            let targetDir = toURL.deletingLastPathComponent()
-            try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
-
-            // ファイル/ディレクトリを移動
-            if fm.fileExists(atPath: toURL.path) {
-                try fm.removeItem(at: toURL)
+        func walk(_ directory: URL) throws {
+            let entries = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+                .sorted { $0.lastPathComponent.count < $1.lastPathComponent.count }
+            for source in entries where source.lastPathComponent.contains("\\") {
+                let normalized = source.lastPathComponent.replacingOccurrences(of: "\\", with: "/")
+                let parts = normalized.split(separator: "/").filter { $0 != "." }
+                // Some Windows NARs include a single, empty root-directory marker.
+                if parts.isEmpty {
+                    let values = try source.resourceValues(forKeys: keys)
+                    let emptyDirectory: Bool
+                    if values.isDirectory == true { emptyDirectory = try fm.contentsOfDirectory(atPath: source.path).isEmpty }
+                    else { emptyDirectory = false }
+                    // ditto represents some DOS directory markers as empty regular files.
+                    let emptyFile = values.isRegularFile == true && values.fileSize == 0
+                    guard values.isSymbolicLink != true, emptyDirectory || emptyFile else {
+                        throw NarInstaller.Error.zipSlipDetected(source.path)
+                    }
+                    try fm.removeItem(at: source)
+                    continue
+                }
+                guard !normalized.hasPrefix("/"), !parts.contains(".."),
+                      !parts.first!.contains(":"), !normalized.contains("\0") else {
+                    throw NarInstaller.Error.zipSlipDetected(source.path)
+                }
+                let target = directory.appendingPathComponent(parts.joined(separator: "/"))
+                if normalized.hasSuffix("/") {
+                    let values = try source.resourceValues(forKeys: keys)
+                    if values.isDirectory != true {
+                        guard values.isSymbolicLink != true, values.isRegularFile == true, values.fileSize == 0 else {
+                            throw NarInstaller.Error.unzipFailed("Invalid Windows directory marker")
+                        }
+                        // DOS directory attributes can be lost by ditto for backslash names.
+                        try fm.removeItem(at: source)
+                        try fm.createDirectory(at: source, withIntermediateDirectories: false)
+                    }
+                }
+                try merge(source, into: target)
             }
-            try fm.moveItem(at: fromURL, to: toURL)
-        }
-
-        // 再帰的に全サブディレクトリを処理
-        guard let fullEnumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: []) else { return }
-        for case let dirURL as URL in fullEnumerator {
-            let vals = try dirURL.resourceValues(forKeys: [.isDirectoryKey])
-            if vals.isDirectory == true {
-                try normalizeWindowsPaths(at: dirURL)
+            for child in try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) {
+                let values = try child.resourceValues(forKeys: keys)
+                if values.isDirectory == true, values.isSymbolicLink != true {
+                    guard isWithinRoot(child.resolvingSymlinksInPath().path, root: rootPath) else {
+                        throw NarInstaller.Error.zipSlipDetected(child.path)
+                    }
+                    try walk(child)
+                }
             }
         }
+        try walk(root)
     }
 
     /// Zip Slip 対策：dst 内へのコピー時に、正規化した最終パスが必ずターゲット配下であることを確認

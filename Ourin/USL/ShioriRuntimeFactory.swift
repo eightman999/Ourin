@@ -37,6 +37,39 @@ struct ShioriRuntimeFactory {
         }
     }
 
+    /// Explicit per-ghost port selection preserves the original Windows descriptor.
+    static func makeRuntime(context: ShioriRuntimeLoadContext) -> GhostShioriRuntime? {
+        if let directory = ShioriEnginePlugins.dictionaryDirectory(for: context),
+           UkagakaModuleABI.resolveCaseInsensitive("SHIOLINK.ourin.ini", in: directory) != nil {
+            if let configuration = try? ShiolinkConfiguration.loadExplicit(context: context) {
+                if let selected = configuration.moduleOverride {
+                    if selected.caseInsensitiveCompare(URL(fileURLWithPath: context.moduleName
+                        .replacingOccurrences(of: "\\", with: "/")).lastPathComponent) == .orderedSame {
+                        return ShiolinkAdapter()
+                    }
+                    // A port for a different DLL must not change this module's normal route.
+                    return makeRuntime(for: context.moduleName)
+                }
+                if kind(for: context.moduleName) == .shiolink { return ShiolinkAdapter() }
+            }
+            // Native modules keep their existing lookup path. Built-in engines must
+            // not hide an invalid explicit transport by running a different VM.
+            return kind(for: context.moduleName) == .native ? NativeShioriRuntime() : nil
+        }
+        if ShioriEnginePlugins.ghostProvidedNativeModule(context: context) != nil {
+            return NativeShioriRuntime()
+        }
+        switch ShioriEnginePlugins.resolution(context: context) {
+        case .selected(let engine):
+            if engine.descriptor.kind == "native" { return NativeShioriRuntime() }
+            return ShiolinkAdapter()
+        case .unavailableSelection, .ambiguous:
+            return nil
+        case .noMatch:
+            return makeRuntime(for: context.moduleName)
+        }
+    }
+
     /// 移行期間中の既存呼び出し互換。新規コードはmakeRuntime(for:)を使う。
     static func makeProcessRuntime(for moduleName: String) -> GhostShioriRuntime? {
         makeRuntime(for: moduleName)
@@ -56,9 +89,15 @@ final class NativeShioriRuntime: GhostShioriRuntime {
     private var communication = ShioriCommunicationOptions()
 
     init(loaderFactory: @escaping LoaderFactory = { context in
-        let loadDirectory = context.ghostRoot
+        let loadDirectory = ShioriEnginePlugins.dictionaryDirectory(for: context) ?? context.ghostRoot
             .appendingPathComponent(context.moduleName.replacingOccurrences(of: "\\", with: "/"))
             .deletingLastPathComponent()
+        if let moduleURL = ShioriEnginePlugins.ghostProvidedNativeModule(context: context) {
+            return ShioriLoader(moduleURL: moduleURL, communication: context.communication, loadDirectory: loadDirectory)
+        }
+        if let moduleURL = ShioriEnginePlugins.nativeModule(context: context) {
+            return ShioriLoader(moduleURL: moduleURL, communication: context.communication, loadDirectory: loadDirectory)
+        }
         if let moduleURL = BundledShioriEngine.resolveModuleURL(
             moduleName: context.moduleName, ghostURL: context.ghostURL, ghostRoot: context.ghostRoot
         ) {
@@ -73,12 +112,22 @@ final class NativeShioriRuntime: GhostShioriRuntime {
     @discardableResult
     func load(context: ShioriRuntimeLoadContext) -> Bool {
         unload()
-        guard let loaded = loaderFactory(context) else {
+        var options = context.communication
+        if options.encoding == nil, options.forceEncoding == nil,
+           let plugin = ShioriEnginePlugins.matching(context: context), plugin.descriptor.kind == "native",
+           let charset = plugin.descriptor.charset {
+            options.encoding = charset
+        }
+        let effectiveContext = ShioriRuntimeLoadContext(
+            ghostURL: context.ghostURL, ghostRoot: context.ghostRoot, moduleName: context.moduleName,
+            dictionaryEntries: context.dictionaryEntries, dictionaryEncoding: context.dictionaryEncoding,
+            communication: options)
+        guard let loaded = loaderFactory(effectiveContext) else {
             NSLog("[NativeShioriRuntime] Failed to load %@", context.moduleName)
             return false
         }
         loader = loaded
-        communication = context.communication
+        communication = options
         isLoaded = true
         return true
     }

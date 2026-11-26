@@ -177,11 +177,13 @@ enum SystemNotificationData {
         )
     }
 
-    static func currentLanguageInfo(bundle: Bundle = .main) -> SystemLanguageInfo {
-        let languageID = (Locale.current.languageCode ?? "").lowercased()
+    static func currentLanguageInfo(bundle: Bundle = .main, locale: Locale = .current) -> SystemLanguageInfo {
+        let languageID = (locale.languageCode ?? "").lowercased()
         let languageName = languageID.isEmpty
             ? ""
-            : (Locale.current.localizedString(forLanguageCode: languageID) ?? languageID)
+            // SHIORI dictionaries use stable language names (Japanese/English),
+            // not names translated into the current macOS display language.
+            : (Locale(identifier: "en_US_POSIX").localizedString(forLanguageCode: languageID) ?? languageID)
         let resourcePath = languageID.isEmpty
             ? ""
             : (bundle.path(forResource: languageID, ofType: "lproj") ?? "")

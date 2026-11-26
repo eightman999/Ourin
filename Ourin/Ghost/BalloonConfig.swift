@@ -95,21 +95,22 @@ struct BalloonConfig {
     var onlineMarkerInterval: TimeInterval = 0.5
 
     static func load(from path: String) -> BalloonConfig? {
-        // Try multiple encodings
+        // Honor the descriptor's declaration before legacy encoding fallback.
+        // UTF-8 Japanese can also be valid Shift_JIS bytes, so trying SJIS first
+        // can silently corrupt names used to select an installed balloon.
         var content: String?
-
-        // Try Shift_JIS first
-        if let shiftJISContent = try? String(contentsOfFile: path, encoding: .shiftJIS) {
-            content = shiftJISContent
-        }
-        // Fallback to UTF-8
-        else if let utf8Content = try? String(contentsOfFile: path, encoding: .utf8) {
-            content = utf8Content
-        }
-        // Last resort: let system detect encoding
-        else if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-                let detectedContent = String(data: data, encoding: .shiftJIS) ?? String(data: data, encoding: .utf8) {
-            content = detectedContent
+        if let original = try? Data(contentsOf: URL(fileURLWithPath: path)) {
+            let hasUTF8BOM = original.starts(with: [0xEF, 0xBB, 0xBF])
+            let data = hasUTF8BOM ? Data(original.dropFirst(3)) : original
+            if hasUTF8BOM { content = String(data: data, encoding: .utf8) }
+            else if let declared = TextEncodingDetector.declaredCharset(in: data) {
+                content = String(data: data, encoding: declared)
+            }
+            // Old balloons without a declaration, or with a mistaken declaration,
+            // retain their strict Shift_JIS -> UTF-8 fallback.
+            if content == nil {
+                content = String(data: data, encoding: .shiftJIS) ?? String(data: data, encoding: .utf8)
+            }
         }
 
         guard let content = content else {

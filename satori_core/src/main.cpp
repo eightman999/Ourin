@@ -5,6 +5,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <unistd.h>
+#include <cerrno>
 
 #include <nlohmann/json.hpp>
 
@@ -221,6 +223,14 @@ json dispatch(const json& request) {
 } // namespace
 
 int main() {
+    // SATORI and its plug-ins may write diagnostics to stdout (including
+    // CP932 dictionary candidates). Keep that output off the JSONL transport.
+    const int protocolOutput = dup(STDOUT_FILENO);
+    if (protocolOutput < 0) return EXIT_FAILURE;
+    if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0) {
+        close(protocolOutput);
+        return EXIT_FAILURE;
+    }
     std::ios::sync_with_stdio(false);
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -230,10 +240,21 @@ int main() {
         } catch (const std::exception& error) {
             response = {{"ok", false}, {"status", 500}, {"headers", json::object()}, {"value", error.what()}};
         }
-        std::cout << response.dump() << '\n' << std::flush;
+        const std::string wire = response.dump() + '\n';
+        size_t written = 0;
+        while (written < wire.size()) {
+            const ssize_t count = write(protocolOutput, wire.data() + written, wire.size() - written);
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) {
+                close(protocolOutput);
+                return EXIT_FAILURE;
+            }
+            written += static_cast<size_t>(count);
+        }
     }
     if (runtimeId != 0) {
         satori_unload(runtimeId);
     }
+    close(protocolOutput);
     return 0;
 }

@@ -12,3 +12,13 @@
 /build/release/
 /Installer/.build/
 /Installer/.swiftpm/
+
+# Locally built SHIORI engines and verified upstream caches
+/build/engines/
+/build/deps/
+/build/engine-plugins/
+/engines/**/__pycache__/
+
+# --- ignore cleanup 2026-11-26 ---
+build/
+*.profraw
