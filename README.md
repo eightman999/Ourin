@@ -1,3 +1,5 @@
+![Banner](./.github/banner.svg)
+
 # Ourin /  桜鈴
 
 ![Ourin Logo](logo/ourin_512x.png)
@@ -254,3 +256,7 @@ If you discover any security concerns or vulnerabilities,
 please contact the developers directly rather than opening a public issue.
 
 📧 [eight@eightman999.com](mailto:eight@eightman999.com)
+
+---
+
+**Sponsor:** If this project is useful to you, consider [sponsoring @eightman999](https://github.com/sponsors/eightman999).
