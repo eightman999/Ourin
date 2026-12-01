@@ -59,7 +59,7 @@ public enum EventReferenceTable {
             "shellName", "unused1", "unused2", "unused3", "unused4", "unused5",
             "haltReason", "previousGhostName"
         ], category: "lifecycle"),
-        .init(id: "OnInitialize", references: [], category: "lifecycle"),
+        .init(id: "OnInitialize", references: ["initializeReason"], category: "lifecycle"),
         .init(id: "OnDestroy", references: ["destroyReason"], category: "lifecycle"),
         .init(id: "OnClose", references: ["closeReason"], category: "lifecycle"),
         .init(id: "OnCloseAll", references: ["closeReason", "menuScope", "windowScope"], category: "lifecycle"),

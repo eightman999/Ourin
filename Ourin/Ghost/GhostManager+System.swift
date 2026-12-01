@@ -5898,7 +5898,8 @@ extension GhostManager: NSWindowDelegate {
         case "shell", "balloon", "ghost", "aigraph":
             executeReloadSurface()
         case "shiori":
-            executeLoad(target: target)
+            unloadShiori(reason: "reload")
+            loadShiori(isReload: true)
         case "makoto":
             reloadMakotoTranslators()
         default:
@@ -5912,15 +5913,22 @@ extension GhostManager: NSWindowDelegate {
             unloadMakotoTranslators()
             NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
         } else if lowered == "shiori" {
-            shioriRuntime?.unload()
-            shioriRuntime = nil
-            yayaAdapter = nil
-            if let token = eventToken {
-                EventBridge.shared.unregister(token)
-                eventToken = nil
-            }
+            unloadShiori(reason: nil)
             EventBridge.shared.notifyCustom("OnShioriUnloaded", refs: ["name": lowered])
             NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
+        }
+    }
+
+    private func unloadShiori(reason: String?) {
+        if let runtime = shioriRuntime {
+            Self.notifyShioriDestruction(runtime, reason: reason)
+            runtime.unload()
+        }
+        shioriRuntime = nil
+        yayaAdapter = nil
+        if let token = eventToken {
+            EventBridge.shared.unregister(token)
+            eventToken = nil
         }
     }
 
@@ -5931,11 +5939,16 @@ extension GhostManager: NSWindowDelegate {
             return
         }
         guard lowered == "shiori" else { return }
+        loadShiori(isReload: false)
+    }
+
+    private func loadShiori(isReload: Bool) {
         guard shioriRuntime == nil else { return }
+        defer { NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil) }
         let ghostRoot = ghostURL.appendingPathComponent("ghost/master", isDirectory: true)
         let moduleName = ShioriRuntimeFactory.moduleName(for: ghostConfig)
-        guard let runtime = createLoadedShioriRuntime(moduleName: moduleName, ghostRoot: ghostRoot) else {
-            EventBridge.shared.notifyCustom("OnShioriLoadFailure", refs: ["reason": lowered])
+        guard let runtime = createLoadedShioriRuntime(moduleName: moduleName, ghostRoot: ghostRoot, isReload: isReload) else {
+            EventBridge.shared.notifyCustom("OnShioriLoadFailure", refs: ["reason": "shiori"])
             return
         }
         shioriRuntime = runtime
@@ -5948,7 +5961,6 @@ extension GhostManager: NSWindowDelegate {
             "OnShioriLoaded",
             refs: ["name": moduleName]
         )
-        NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
     }
 
     static func parseScalarLiteral(_ raw: String?) -> UInt32? {

@@ -1025,13 +1025,19 @@ struct BalloonAnchorRange: Equatable {
 
 // MARK: - GhostManager
 
-/// 追加ゴーストの起動時に、OnBoot の前に発火するライフサイクル GET。
-///
-/// `OnGhostCalled` / `OnGhostChanged` は呼出し先・切替先ゴースト自身へ送るイベントのため、
-/// EventBridge の全体ブロードキャストではなく、対象 GhostManager のロード処理へ渡す。
+/// 呼出し・切替・再読込の理由を対象ゴーストの起動処理へ渡す。
 struct GhostBootRequest {
     let eventID: EventID
     let references: [String]
+    let isReload: Bool
+
+    init(eventID: EventID, references: [String], isReload: Bool = false) {
+        self.eventID = eventID
+        self.references = references
+        self.isReload = isReload
+    }
+
+    static let reload = GhostBootRequest(eventID: .OnBoot, references: [], isReload: true)
 }
 
 /// 前回の Ourin プロセスが異常終了した場合に、次の OnBoot へ渡す復旧情報。
@@ -1924,7 +1930,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
 
     /// 共通Factoryとload(context:)を通じてSHIORIを生成・ロードする。
-    func createLoadedShioriRuntime(moduleName: String, ghostRoot: URL) -> GhostShioriRuntime? {
+    func createLoadedShioriRuntime(moduleName: String, ghostRoot: URL, isReload: Bool = false) -> GhostShioriRuntime? {
         let context = makeShioriLoadContext(moduleName: moduleName, ghostRoot: ghostRoot)
         guard let runtime = ShioriRuntimeFactory.makeRuntime(context: context) else {
             Log.info("[GhostManager] Failed to create SHIORI runtime for \(moduleName)")
@@ -1936,7 +1942,30 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             runtime.unload()
             return nil
         }
+        // The runtime must finish its initialization notification before it receives boot events.
+        _ = runtime.request(
+            method: "NOTIFY",
+            id: EventID.OnInitialize.rawValue,
+            headers: ShioriSecurityContext.local.shioriHeaders(),
+            refs: isReload ? ["reload"] : [],
+            timeout: 2.0
+        )
+        guard runtime.isLoaded else {
+            Log.info("[GhostManager] SHIORI transport closed during initialization: \(moduleName)")
+            runtime.unload()
+            return nil
+        }
         return runtime
+    }
+
+    static func notifyShioriDestruction(_ runtime: GhostShioriRuntime, reason: String?) {
+        _ = runtime.request(
+            method: "NOTIFY",
+            id: EventID.OnDestroy.rawValue,
+            headers: ShioriSecurityContext.local.shioriHeaders(),
+            refs: reason.map { [$0] } ?? [],
+            timeout: 1.0
+        )
     }
 
     func start(
@@ -2002,8 +2031,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 ? AppDelegate.resolve()
                 : DispatchQueue.main.sync { AppDelegate.resolve() }
             let cachedRuntime = appDelegate?.shioriRuntimeCache.take(context: context)
+            let isReload = bootRequest?.isReload == true
             let runtime: GhostShioriRuntime
-            if let cachedRuntime {
+            if let cachedRuntime, !isReload {
                 runtime = cachedRuntime
                 runtime.resourceManager = self.resourceManager
                 _ = runtime.request(
@@ -2015,7 +2045,13 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 )
                 Log.info("[GhostManager] Restored cached SHIORI runtime: \(moduleName)")
             } else {
-                guard let loaded = self.createLoadedShioriRuntime(moduleName: moduleName, ghostRoot: ghostRoot) else {
+                if let cachedRuntime {
+                    Self.notifyShioriDestruction(cachedRuntime, reason: "reload")
+                    cachedRuntime.unload()
+                }
+                guard let loaded = self.createLoadedShioriRuntime(
+                    moduleName: moduleName, ghostRoot: ghostRoot, isReload: isReload
+                ) else {
                     DispatchQueue.main.async {
                         self.finishBootIfNeeded(with: GhostBootResult(
                             eventID: bootRequest?.eventID.rawValue ?? "",
@@ -2032,20 +2068,24 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             Log.debug("[GhostManager] SHIORI load complete (kind=\(runtime.kind.rawValue)) in \(String(format: "%.2f", loadTime))s")
 
             // load成功後にだけ保持・イベント登録する。失敗したruntimeを配送先に残さない。
-            DispatchQueue.main.sync {
+            let attached = DispatchQueue.main.sync {
+                guard !self.didShutdown else { return false }
                 self.shioriRuntime = runtime
                 self.yayaAdapter = runtime as? YayaAdapter
                 self.eventToken = EventBridge.shared.register(runtime: runtime, ghostManager: self)
                 self.emitInitialDisplayHandoverEvents()
+                return true
+            }
+            guard attached else {
+                Self.notifyShioriDestruction(runtime, reason: nil)
+                runtime.unload()
+                return
             }
 
             let defaults = UserDefaults.standard
             let bootCount = defaults.integer(forKey: "OurinBootCount")
 
-            // Per UKADOC, OnFirstBoot/OnBoot are GET events (not NOTIFY).
-            // Only emit an internal OnInitialize notify; GET is handled below via obtainBootScript().
             DispatchQueue.main.async {
-                EventBridge.shared.notify(.OnInitialize)
                 defaults.set(bootCount + 1, forKey: "OurinBootCount")
             }
 
@@ -2270,7 +2310,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         // OnDestroy（NOTIFY、UKADOC）: SHIORI unload の直前に対象ゴーストへのみ直接送信する。
         // EventBridge.notify は autoEventsEnabled=false 時にキュー滞留し、全セッションへ
         // ブロードキャストされるためここでは使わない（OnClose と同じ直接送信の流儀）。
-        let runtimeToCache = preserveRuntimeForCache && ghostConfig?.shioriCache == true ? shioriRuntime : nil
+        let runtimeToCache = preserveRuntimeForCache && pendingDestroyReason == nil && ghostConfig?.shioriCache == true
+            ? shioriRuntime : nil
         let cached: CachedRuntime?
         if let runtime = runtimeToCache {
             _ = runtime.request(
@@ -2288,12 +2329,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             )
             runtime.resourceManager = nil
         } else {
-            let destroyRefs = pendingDestroyReason.map { [$0] } ?? []
             if let runtime = shioriRuntime {
-                let hdrs: [String: String] = ["Charset": "UTF-8", "SecurityLevel": "local", "Sender": "Ourin"]
-                _ = runtime.request(method: "NOTIFY", id: "OnDestroy", headers: hdrs, refs: destroyRefs, timeout: 1.0)
+                Self.notifyShioriDestruction(runtime, reason: pendingDestroyReason)
             } else {
-                _ = BridgeToSHIORI.handle(event: "OnDestroy", references: destroyRefs)
+                _ = BridgeToSHIORI.handle(event: "OnDestroy", references: pendingDestroyReason.map { [$0] } ?? [])
             }
             cached = nil
         }
@@ -5524,7 +5563,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         let hdrs: [String: String] = ["Charset": "UTF-8", "SecurityLevel": "local", "Sender": "Ourin"]
         let shellName = activeShellName
 
-        if let initialRequest {
+        if let initialRequest, !initialRequest.isReload {
             var refs = initialRequest.references
             while refs.count < 8 { refs.append("") }
             // OnGhostCalled / OnGhostChanged の Reference7 は、切替先・呼出先のシェル名。
@@ -5930,7 +5969,12 @@ extension GhostManager {
             completion: { [weak self] in
                 guard let self,
                       let appDelegate = AppDelegate.resolve() else { return }
-                appDelegate.runGhost(at: self.ghostURL)
+                if appDelegate.ghostManager === self {
+                    appDelegate.runGhost(at: self.ghostURL, bootRequest: .reload)
+                } else if appDelegate.allGhostManagers.contains(where: { $0 === self }) {
+                    appDelegate.terminateAdditionalGhost(self)
+                    appDelegate.launchAdditionalGhost(at: self.ghostURL, bootRequest: .reload)
+                }
             }
         ) else {
             pendingDestroyReason = nil
