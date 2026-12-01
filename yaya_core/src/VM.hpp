@@ -7,6 +7,7 @@
 #include <vector>
 #include <functional>
 #include <optional>
+#include <set>
 #include <nlohmann/json.hpp>
 #include <random>
 #include "RandomEngine.hpp"
@@ -87,6 +88,9 @@ public:
     void setGhostRootPath(const std::string& path) { ghostRootPath_ = path; }
     std::string getGhostRootPath() const { return ghostRootPath_; }
 
+    void configureDefaultPersistence(bool hasConfiguration, bool autoSave, bool encodedSave);
+    void saveDefaultVariablesAutomatically();
+
     // 辞書ロード時プリプロセッサ (#globaldefine) からの登録口。
     // ISGLOBALDEFINE / SETGLOBALDEFINE / PROCESSGLOBALDEFINE と同じマップを共有する。
     void registerGlobalDefine(const std::string& name, const std::string& value) {
@@ -123,6 +127,12 @@ private:
     std::string ghostRootPath_;                          // base dir for SAVEVAR/RESTOREVAR/DICLOAD
     std::map<std::string, Value> settings_;              // GETSETTING/SETSETTING store
     std::vector<std::string> tempVarNames_;              // SHIORI3FW.RegisterTempVar (not persisted)
+    std::set<std::string> migrationSources_;              // keep old saves until a new save is durable
+    bool hasSaveConfiguration_ = false;
+    bool defaultSaveBlocked_ = false;
+    std::string defaultVariablePath() const;
+    bool saveVariableFile(const std::string& name);
+    bool restoreVariableFile(const std::string& name);
     int lastError_ = 0;                                   // GETLASTERROR/SETLASTERROR
     std::string lastErrorDesc_;                           // optional last error description
     std::vector<std::string> errorLog_;                   // GETERRORLOG/CLEARERRORLOG

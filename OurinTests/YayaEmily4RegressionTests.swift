@@ -178,6 +178,103 @@ struct YayaEmily4RegressionTests {
 
     // MARK: - Tests
 
+    @Test
+    func configuredYayaPersistsDefaultVariablesAcrossProcesses() throws {
+        let executable = try #require(Self.locateYayaCore())
+        let master = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: master) }
+        try "dic,probe.dic\n".write(to: master.appendingPathComponent("yaya.txt"), atomically: true, encoding: .utf8)
+        try """
+        load {
+            if ISVAR('counter') == 0 {
+                counter = 0
+            }
+            counter += 1
+        }
+        Probe {
+            "%(counter)"
+        }
+        ExplicitSave {
+            SAVEVAR('explicit.cfg')
+            SAVEVAR()
+            if FSIZE(GETSETTING('coreinfo.savefile')) > 0 {
+                'default exists'
+            }
+        }
+        ReadDefault {
+            counter = 99
+            RESTOREVAR()
+            "%(counter)"
+        }
+        unload {
+            counter += 2
+        }
+        """.write(to: master.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
+
+        let dics = [["path": "probe.dic", "encoding": "UTF-8"]]
+        let request: (String) -> [String: Any] = { ["cmd": "request", "id": $0] }
+        let defaultFile = master.appendingPathComponent("yaya_variable.cfg")
+        let explicit = master.appendingPathComponent("explicit.cfg")
+        for counter in [1, 4] {
+            let session = try YayaCoreSession(exe: executable)
+            defer { session.finish() }
+            let load = session.exchange(["cmd": "load", "ghost_root": master.path, "dic_entries": dics])
+            try #require(load?["ok"] as? Bool == true)
+            #expect(session.exchange(request("Probe"))?["value"] as? String == "\(counter)")
+            if counter == 1 {
+                #expect(!FileManager.default.fileExists(atPath: defaultFile.path))
+                #expect(session.exchange(request("ExplicitSave"))?["value"] as? String == "default exists")
+                #expect(session.exchange(request("ReadDefault"))?["value"] as? String == "1")
+            }
+            try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
+        }
+        let explicitData = try Data(contentsOf: explicit)
+        let explicitValues = try #require(JSONSerialization.jsonObject(with: explicitData) as? [String: [String: Any]])
+        #expect(explicitValues["counter"]?["v"] as? Int == 1)
+        let savedData = try Data(contentsOf: defaultFile)
+        let savedValues = try #require(JSONSerialization.jsonObject(with: savedData) as? [String: [String: Any]])
+        #expect(savedValues["counter"]?["v"] as? Int == 6)
+    }
+
+    @Test(arguments: ["yaya_variable.cfg", "yaya_variable.cfg.ays", "aya_variable.cfg", "aya5_variable.cfg"])
+    func unsupportedExistingSaveSurvivesTheLegacyMigrationSequence(filename: String) throws {
+        let executable = try #require(Self.locateYayaCore())
+        let master = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: master) }
+        try "dic,probe.dic\n".write(to: master.appendingPathComponent("yaya.txt"), atomically: true, encoding: .utf8)
+        let legacy = master.appendingPathComponent(filename)
+        let bytes = Data("//savefile_charset,UTF-8\ncounter,42,\n".utf8)
+        try bytes.write(to: legacy)
+        try """
+        load {
+            if (FSIZE(GETSETTING('coreinfo.savefile')) <= 0) && (FSIZE(GETSETTING('coreinfo.savefile') + '.ays') <= 0) {
+                if FSIZE('aya5_variable.cfg') > 0 {
+                    RESTOREVAR('aya5_variable.cfg')
+                    FDEL('aya5_variable.cfg')
+                }
+                elseif FSIZE('aya_variable.cfg') > 0 {
+                    RESTOREVAR('aya_variable.cfg')
+                    FDEL('aya_variable.cfg')
+                }
+                SAVEVAR()
+            }
+        }
+        """.write(to: master.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
+
+        let session = try YayaCoreSession(exe: executable)
+        defer { session.finish() }
+        let entries = [["path": "probe.dic", "encoding": "UTF-8"]]
+        let load = session.exchange(["cmd": "load", "ghost_root": master.path, "dic_entries": entries])
+        try #require(load?["ok"] as? Bool == true)
+        try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
+        #expect(try Data(contentsOf: legacy) == bytes)
+        if filename != "yaya_variable.cfg" {
+            #expect(!FileManager.default.fileExists(atPath: master.appendingPathComponent("yaya_variable.cfg").path))
+        }
+    }
+
     /// `OnFirstBoot` の実リクエストがフレームワーク経由で 200 応答になり、
     /// 初回起動用の Sakura Script を返すことを確認する。
     /// ロード直後は Emily4 の仕様で初期化スクリプトが前置されるため、全文 golden では固定しない。

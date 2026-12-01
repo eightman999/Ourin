@@ -9,10 +9,43 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <filesystem>
 #include <vector>
 #include <iconv.h>
 
 namespace {
+
+std::string trimConfigOption(std::string option) {
+    const auto first = option.find_first_not_of(" \t\r");
+    if (first == std::string::npos) return {};
+    return option.substr(first, option.find_last_not_of(" \t\r") - first + 1);
+}
+
+void configureVariablePersistence(VM& vm, const std::string& ghostRoot) {
+    for (const char* filename : {"yaya.txt", "aya5.txt", "aya.txt"}) {
+        const auto path = std::filesystem::path(ghostRoot) / filename;
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) continue;
+        std::ifstream config(path);
+        if (!config) continue;
+
+        bool autoSave = true;
+        bool encodedSave = false;
+        std::string line;
+        while (std::getline(config, line)) {
+            if (line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
+            if (const auto comment = line.find("//"); comment != std::string::npos) line.resize(comment);
+            const auto comma = line.find(',');
+            if (comma == std::string::npos) continue;
+            const auto key = trimConfigOption(line.substr(0, comma));
+            const auto value = trimConfigOption(line.substr(comma + 1));
+            if (key == "save.auto") autoSave = value != "off";
+            if (key == "save.encode") encodedSave = value == "on";
+        }
+        vm.configureDefaultPersistence(true, autoSave, encodedSave);
+        return;
+    }
+}
 
 // UTF-8 として妥当なバイト列かを検査する（構造チェックのみ）
 bool isValidUTF8(const std::string& s) {
@@ -366,11 +399,17 @@ bool DictionaryManager::load(const std::vector<DicEntry>& dicEntries,
         std::cerr << "[DictionaryManager] " << fail_count << " failed" << std::endl;
     }
 
+    // Restore before the framework's load handler. Partial dictionary loads
+    // still work as before without replacing their saved profile on unload.
+    if (!ghostRoot_.empty() && !dicEntries.empty() && fail_count == 0) {
+        configureVariablePersistence(*vm_, ghostRoot_);
+    }
     // 全辞書が読めなかった場合のみ失敗扱い（一部失敗は継続）
     return success_count > 0 || dicEntries.empty();
 }
 
 void DictionaryManager::unload() {
+    if (vm_) vm_->saveDefaultVariablesAutomatically();
     vm_.reset();
     loadedDicFiles_.clear();
 }

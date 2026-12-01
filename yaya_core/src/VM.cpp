@@ -14,6 +14,8 @@
 #include <set>
 #include <optional>
 #include <cstdlib>
+#include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -1737,6 +1739,156 @@ std::string VM::saoriRequestCharset(const std::string& module, const std::string
     return saoriCharset_.empty() ? fallback : saoriCharset_;
 }
 
+namespace {
+
+bool variableFilePresent(const std::string& path) {
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(path, error);
+    return error ? error != std::errc::no_such_file_or_directory : std::filesystem::exists(status);
+}
+
+bool ourinVariableRecord(const nlohmann::json& record) {
+    if (!record.is_object() || !record.contains("t") || !record["t"].is_string()) return false;
+    const auto type = record["t"].get<std::string>();
+    if (type == "v") return true;
+    if (!record.contains("v")) return false;
+    const auto& value = record["v"];
+    if (type == "s") return value.is_string();
+    if (type == "i") return value.is_number_integer();
+    if (type == "r") return value.is_number();
+    return type == "a" && value.is_array() && std::all_of(value.begin(), value.end(), ourinVariableRecord);
+}
+
+std::optional<nlohmann::json> readVariableFile(const std::string& path, bool requireOurinFormat) {
+    if (requireOurinFormat) {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) return std::nullopt;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    auto saved = nlohmann::json::parse(file, nullptr, false);
+    if (!saved.is_object()) return std::nullopt;
+    if (requireOurinFormat && !std::all_of(saved.begin(), saved.end(), ourinVariableRecord)) return std::nullopt;
+    return saved;
+}
+
+bool replaceVariableFile(const std::string& path, const std::string& data) {
+    std::string temporary = path + ".tmp.XXXXXX";
+    const int fd = mkstemp(temporary.data());
+    if (fd < 0) return false;
+    auto* stream = fdopen(fd, "wb");
+    if (!stream) {
+        close(fd);
+        unlink(temporary.c_str());
+        return false;
+    }
+    const bool written = fwrite(data.data(), 1, data.size(), stream) == data.size();
+    const bool closed = fclose(stream) == 0;
+    if (written && closed && rename(temporary.c_str(), path.c_str()) == 0) return true;
+    unlink(temporary.c_str());
+    return false;
+}
+
+} // namespace
+
+std::string VM::defaultVariablePath() const {
+    if (ghostRootPath_.empty()) return {};
+    return (std::filesystem::path(ghostRootPath_) / "yaya_variable.cfg").lexically_normal().string();
+}
+
+void VM::configureDefaultPersistence(bool hasConfiguration, bool autoSave, bool encodedSave) {
+    hasSaveConfiguration_ = hasConfiguration;
+    settings_["save.auto"] = Value(autoSave ? "on" : "off");
+    settings_["save.encode"] = Value(encodedSave ? "on" : "off");
+    if (hasConfiguration) restoreVariableFile("");
+}
+
+void VM::saveDefaultVariablesAutomatically() {
+    if (hasSaveConfiguration_ && settings_.at("save.auto").asString() != "off") saveVariableFile("");
+}
+
+bool VM::saveVariableFile(const std::string& name) {
+    if (name.find("..") != std::string::npos || (!name.empty() && name.front() == '/')) return false;
+    const auto full = name.empty() ? defaultVariablePath() : (std::filesystem::path(ghostRootPath_) / name).lexically_normal().string();
+    if (full.empty()) return false;
+    const bool isDefault = full == defaultVariablePath();
+    if (isDefault && (defaultSaveBlocked_ ||
+        (settings_.count("save.encode") && settings_.at("save.encode").asString() == "on") ||
+        variableFilePresent(full + ".ays") || (variableFilePresent(full) && !readVariableFile(full, true)))) {
+        return false;
+    }
+
+    std::function<nlohmann::json(const Value&)> toJson = [&toJson](const Value& value) -> nlohmann::json {
+        switch (value.getType()) {
+            case Value::Type::String: return {{"t", "s"}, {"v", value.asString()}};
+            case Value::Type::Integer: return {{"t", "i"}, {"v", value.asInt64()}};
+            case Value::Type::Real: return {{"t", "r"}, {"v", value.asReal()}};
+            case Value::Type::Array: {
+                auto array = nlohmann::json::array();
+                for (const auto& item : value.asArray()) array.push_back(toJson(item));
+                return {{"t", "a"}, {"v", std::move(array)}};
+            }
+            default: return {{"t", "v"}};
+        }
+    };
+    try {
+        auto saved = nlohmann::json::object();
+        const std::set<std::string> excluded(tempVarNames_.begin(), tempVarNames_.end());
+        for (const auto& [key, value] : variables_) {
+            if (!excluded.count(key)) saved[key] = toJson(value);
+        }
+        const auto bytes = saved.dump();
+        if (isDefault) {
+            if (!replaceVariableFile(full, bytes)) return false;
+            migrationSources_.clear();
+            return true;
+        }
+        std::ofstream file(full, std::ios::binary | std::ios::trunc);
+        file << bytes;
+        file.close();
+        return file.good();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+bool VM::restoreVariableFile(const std::string& name) {
+    if (name.find("..") != std::string::npos || (!name.empty() && name.front() == '/')) return false;
+    const auto full = name.empty() ? defaultVariablePath() : (std::filesystem::path(ghostRootPath_) / name).lexically_normal().string();
+    if (full.empty()) return false;
+    const bool isDefault = full == defaultVariablePath();
+    const bool migrating = name == "aya5_variable.cfg" || name == "aya_variable.cfg";
+    const auto saved = readVariableFile(full, isDefault || migrating);
+    if (migrating && variableFilePresent(full)) {
+        migrationSources_.insert(full);
+        if (!saved && !variableFilePresent(defaultVariablePath())) defaultSaveBlocked_ = true;
+    }
+    if (!saved) return false;
+
+    std::function<Value(const nlohmann::json&)> fromJson = [&fromJson](const nlohmann::json& record) -> Value {
+        const auto type = record.value("t", std::string("v"));
+        if (type == "s") return Value(record.value("v", std::string()));
+        if (type == "i") return Value(record.value("v", static_cast<std::int64_t>(0)));
+        if (type == "r") return Value(record.value("v", 0.0));
+        if (type == "a") {
+            std::vector<Value> array;
+            if (record.contains("v") && record["v"].is_array()) {
+                for (const auto& item : record["v"]) array.push_back(fromJson(item));
+            }
+            return Value(array);
+        }
+        return Value();
+    };
+    try {
+        std::map<std::string, Value> restored;
+        for (const auto& [key, record] : saved->items()) restored.emplace(key, fromJson(record));
+        for (auto& [key, value] : restored) variables_[key] = std::move(value);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 void VM::registerBuiltins() {
     // RAND(max) or RAND(array) - Returns a random number from 0 to max-1, or random element from array
     builtins_["RAND"] = [](const std::vector<Value>& args) -> Value {
@@ -2853,12 +3005,14 @@ void VM::registerBuiltins() {
     };
     
     // FSIZE(filename) - Get file size
-    builtins_["FSIZE"] = [resolveGhostPath](const std::vector<Value>& args) -> Value {
+    builtins_["FSIZE"] = [this, resolveGhostPath](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(-1);
         std::string filename = args[0].asString();
         
         // Security check
-        if (filename.empty() || filename[0] == '/' || filename.find("..") != std::string::npos) {
+        const auto defaultPath = defaultVariablePath();
+        const bool isDefault = !defaultPath.empty() && (filename == defaultPath || filename == defaultPath + ".ays");
+        if (!isDefault && (filename.empty() || filename[0] == '/' || filename.find("..") != std::string::npos)) {
             return Value(-1);
         }
         filename = resolveGhostPath(filename);
@@ -2949,7 +3103,7 @@ void VM::registerBuiltins() {
     };
     
     // FDEL(filename) - Delete file
-    builtins_["FDEL"] = [resolveGhostPath](const std::vector<Value>& args) -> Value {
+    builtins_["FDEL"] = [this, resolveGhostPath](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(0);
         std::string filename = args[0].asString();
         
@@ -2958,6 +3112,9 @@ void VM::registerBuiltins() {
             return Value(0);
         }
         filename = resolveGhostPath(filename);
+        // The Emily framework deletes the old file before calling SAVEVAR; keep it
+        // until its replacement is safely on disk, or indefinitely when unreadable.
+        if (migrationSources_.count(filename)) return Value(0);
         
         try {
             if (std::remove(filename.c_str()) == 0) {
@@ -3588,98 +3745,14 @@ void VM::registerBuiltins() {
     
     // ===== Additional Variable/Function Management =====
     
-    // SAVEVAR(filename) - グローバル変数を JSON で指定ファイルへ保存する。
-    // 型情報（s=文字列, i=整数, r=実数, a=配列, v=void）を保持し RESTOREVAR で復元可能にする。
-    // Phase 7: relative paths anchor under the ghost root; temp vars are excluded.
+    // The optional argument is a different save file; omission or an empty name uses YAYA's default.
     builtins_["SAVEVAR"] = [this](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value(0);
-        std::string filename = args[0].asString();
-        // Sandbox: relative paths only, no parent traversal.
-        if (filename.empty() || filename[0] == '/' || filename.find("..") != std::string::npos) {
-            return Value(0);
-        }
-        // Anchor under ghost root when available.
-        std::string full = filename;
-        if (!ghostRootPath_.empty()) {
-            std::string base = ghostRootPath_;
-            if (!base.empty() && base.back() != '/') base += '/';
-            full = base + filename;
-        }
-        std::function<nlohmann::json(const Value&)> toJson = [&toJson](const Value& v) -> nlohmann::json {
-            nlohmann::json j;
-            switch (v.getType()) {
-                case Value::Type::String: j["t"] = "s"; j["v"] = v.asString(); break;
-                case Value::Type::Integer: j["t"] = "i"; j["v"] = v.asInt64(); break;
-                case Value::Type::Real: j["t"] = "r"; j["v"] = v.asReal(); break;
-                case Value::Type::Array: {
-                    j["t"] = "a";
-                    nlohmann::json a = nlohmann::json::array();
-                    for (const auto& e : v.asArray()) a.push_back(toJson(e));
-                    j["v"] = a;
-                    break;
-                }
-                default: j["t"] = "v"; break;
-            }
-            return j;
-        };
-        nlohmann::json root = nlohmann::json::object();
-        // Build a set of temp-var names to exclude from persistence.
-        std::set<std::string> excluded(tempVarNames_.begin(), tempVarNames_.end());
-        for (const auto& kv : variables_) {
-            if (excluded.count(kv.first)) continue;  // registered temp vars are not persisted
-            root[kv.first] = toJson(kv.second);
-        }
-        try {
-            std::ofstream ofs(full, std::ios::binary | std::ios::trunc);
-            if (!ofs.is_open()) return Value(0);
-            ofs << root.dump();
-            return Value(ofs.good() ? 1 : 0);
-        } catch (...) {
-            return Value(0);
-        }
+        return Value(saveVariableFile(args.empty() ? "" : args[0].asString()) ? 1 : 0);
+    };
+    builtins_["RESTOREVAR"] = [this](const std::vector<Value>& args) -> Value {
+        return Value(restoreVariableFile(args.empty() ? "" : args[0].asString()) ? 1 : 0);
     };
 
-    // RESTOREVAR(filename) - SAVEVAR で保存した JSON からグローバル変数を復元する。
-    builtins_["RESTOREVAR"] = [this](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value(0);
-        std::string filename = args[0].asString();
-        if (filename.empty() || filename[0] == '/' || filename.find("..") != std::string::npos) {
-            return Value(0);
-        }
-        std::string full = filename;
-        if (!ghostRootPath_.empty()) {
-            std::string base = ghostRootPath_;
-            if (!base.empty() && base.back() != '/') base += '/';
-            full = base + filename;
-        }
-        std::function<Value(const nlohmann::json&)> fromJson = [&fromJson](const nlohmann::json& j) -> Value {
-            std::string t = j.value("t", std::string("v"));
-            if (t == "s") return Value(j.value("v", std::string()));
-            if (t == "i") return Value(j.value("v", static_cast<std::int64_t>(0)));
-            if (t == "r") return Value(j.value("v", 0.0));
-            if (t == "a") {
-                std::vector<Value> arr;
-                if (j.contains("v") && j["v"].is_array()) {
-                    for (const auto& e : j["v"]) arr.push_back(fromJson(e));
-                }
-                return Value(arr);
-            }
-            return Value();
-        };
-        try {
-            std::ifstream ifs(full, std::ios::binary);
-            if (!ifs.is_open()) return Value(0);
-            nlohmann::json root = nlohmann::json::parse(ifs);
-            if (!root.is_object()) return Value(0);
-            for (auto it = root.begin(); it != root.end(); ++it) {
-                variables_[it.key()] = fromJson(it.value());
-            }
-            return Value(1);
-        } catch (...) {
-            return Value(0);
-        }
-    };
-    
     // DUMPVAR() - Dump all variables (for debugging)
     builtins_["DUMPVAR"] = [this](const std::vector<Value>& args) -> Value {
         (void)args;
@@ -4049,6 +4122,7 @@ void VM::registerBuiltins() {
         if (key == "coreinfo.name") return Value("YAYA");
         if (key == "coreinfo.author") return Value("YAYA development team / Ourin yaya_core");
         if (key == "coreinfo.version") return Value("YAYA for Ourin");
+        if (key == "coreinfo.savefile") return Value(defaultVariablePath());
         if (key == "coreinfo.mode") return Value("normal");
         auto it = settings_.find(key);
         return (it != settings_.end()) ? it->second : Value("");
