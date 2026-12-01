@@ -212,10 +212,10 @@ struct FunctionNode : Node {
 
 struct SwitchNode : Node {
     std::shared_ptr<Node> expression;
-    std::vector<std::shared_ptr<Node>> cases;  // Each case is an expression (the value to return)
-    
-    SwitchNode(std::shared_ptr<Node> expr, const std::vector<std::shared_ptr<Node>>& c)
-        : expression(expr), cases(c) {
+    std::vector<std::vector<std::shared_ptr<Node>>> areas;
+
+    SwitchNode(std::shared_ptr<Node> expr, std::vector<std::vector<std::shared_ptr<Node>>> outputAreas)
+        : expression(std::move(expr)), areas(std::move(outputAreas)) {
         type = NodeType::Switch;
     }
 };

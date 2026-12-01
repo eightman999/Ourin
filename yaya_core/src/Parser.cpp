@@ -926,52 +926,28 @@ std::shared_ptr<AST::Node> Parser::parseSwitch() {
     consume(TokenType::LeftBrace, "Expected '{' after switch expression");
     skipNewlines();
     
-    // Collect case expressions. YAYA switch bodies use one of two idioms:
-    //   (1) one value per line            switch n { 'a' 'b' 'c' }
-    //   (2) '--'-separated block literal  switch n { 'a' -- 'b' -- 'c' }
-    //     and also a nested braced form   switch n { { 'a' -- 'b' -- 'c' } }
-    // '--' tokens are treated purely as separators here (never decrement operators),
-    // so case expressions are parsed in block-literal mode to suppress postfix --.
-    std::vector<std::shared_ptr<AST::Node>> cases;
+    // Top-level '--' starts a new output area. An inner block is one candidate and uses
+    // the regular statement grammar, including loops and postfix decrement.
+    std::vector<std::vector<std::shared_ptr<AST::Node>>> areas(1);
     bool prevMode = blockLiteralMode_;
     blockLiteralMode_ = true;
     while (!check(TokenType::RightBrace) && !check(TokenType::EndOfFile)) {
-        // Separator: consume stray '--' between cases.
-        if (check(TokenType::MinusMinus)) {
-            advance();
-            skipNewlines();
-            continue;
-        }
-        // A nested braced block literal: unwrap it so its '--'-separated elements
-        // become individual cases.
-        if (check(TokenType::LeftBrace)) {
-            consume(TokenType::LeftBrace, "Expected '{'");
-            skipNewlines();
-            while (!check(TokenType::RightBrace) && !check(TokenType::EndOfFile)) {
-                if (check(TokenType::MinusMinus)) { advance(); skipNewlines(); continue; }
-                auto caseExpr = parseExpression();
-                if (caseExpr) cases.push_back(caseExpr);
-                skipNewlines();
-                // tolerate trailing separators
-                if (check(TokenType::MinusMinus)) { advance(); skipNewlines(); }
-            }
-            consume(TokenType::RightBrace, "Expected '}' after switch block literal");
-            skipNewlines();
-            continue;
-        }
-        auto caseExpr = parseExpression();
-        if (caseExpr) {
-            cases.push_back(caseExpr);
+        if (match(TokenType::MinusMinus)) {
+            areas.emplace_back();
+        } else if (check(TokenType::LeftBrace)) {
+            blockLiteralMode_ = false;
+            areas.back().push_back(parseBlock());
+            blockLiteralMode_ = true;
+        } else if (auto candidate = parseExpression()) {
+            areas.back().push_back(std::move(candidate));
         }
         skipNewlines();
-        // tolerate '--' separator after a one-per-line value too
-        if (check(TokenType::MinusMinus)) { advance(); skipNewlines(); }
     }
     blockLiteralMode_ = prevMode;
 
     consume(TokenType::RightBrace, "Expected '}' after switch cases");
 
-    return std::make_shared<AST::SwitchNode>(expr, cases);
+    return std::make_shared<AST::SwitchNode>(std::move(expr), std::move(areas));
 }
 
 std::shared_ptr<AST::Node> Parser::parseCase() {

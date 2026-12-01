@@ -170,7 +170,7 @@ private:
     };
 
     // Loop control-flow exceptions (caught by While/For/Foreach loops)
-    struct BreakException {};
+    struct BreakException { Value output; };
     struct ContinueException {};
 
     // Execution helpers

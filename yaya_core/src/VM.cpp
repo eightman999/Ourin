@@ -974,7 +974,8 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
                     result = executeBlock(whileNode->body);
                 } catch (const ContinueException&) {
                     continue;
-                } catch (const BreakException&) {
+                } catch (const BreakException& control) {
+                    if (!control.output.isVoid()) result = control.output;
                     break;
                 }
             }
@@ -992,7 +993,8 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
                     result = executeBlock(forNode->body);
                 } catch (const ContinueException&) {
                     // fall through to increment
-                } catch (const BreakException&) {
+                } catch (const BreakException& control) {
+                    if (!control.output.isVoid()) result = control.output;
                     break;
                 }
                 if (forNode->incr) executeNode(forNode->incr);
@@ -1014,7 +1016,8 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
                         result = executeBlock(feNode->body);
                     } catch (const ContinueException&) {
                         continue;
-                    } catch (const BreakException&) {
+                    } catch (const BreakException& control) {
+                        if (!control.output.isVoid()) result = control.output;
                         break;
                     }
                 }
@@ -1346,15 +1349,22 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
         
         case AST::NodeType::Switch: {
             auto* switchNode = dynamic_cast<AST::SwitchNode*>(node.get());
-            auto switchVal = executeNode(switchNode->expression);
-            int index = switchVal.asInt();
-            
-            // Return the case at the given index
-            if (index >= 0 && index < static_cast<int>(switchNode->cases.size())) {
-                return executeNode(switchNode->cases[index]);
+            const auto index = executeNode(switchNode->expression).asInt64();
+            if (index < 0) return Value();
+
+            const auto position = static_cast<size_t>(index);
+            Value result;
+            for (const auto& area : switchNode->areas) {
+                if (position >= area.size()) continue;
+                auto value = executeNode(area[position]);
+                if (value.isVoid()) continue;
+                if (result.isVoid()) {
+                    result = std::move(value);
+                } else {
+                    result = Value(result.asString() + value.asString());
+                }
             }
-            
-            return Value();
+            return result;
         }
 
         case AST::NodeType::Case: {
@@ -1474,7 +1484,16 @@ Value VM::executeBlock(const std::vector<std::shared_ptr<AST::Node>>& statements
             throw ReturnException(hasAssembled ? assembled : Value());
         }
 
-        Value v = executeNode(stmt);
+        Value v;
+        try {
+            v = executeNode(stmt);
+        } catch (BreakException& control) {
+            // A break unwinds the branch without discarding already emitted candidates.
+            if (!control.output.isVoid()) areaCandidates.push_back(std::move(control.output));
+            selectArea();
+            control.output = std::move(assembled);
+            throw;
+        }
         // 代入文と void 式は出力候補にならない（本家YAYA準拠）。
         if (!isOutputSuppressedNode(stmt) && !v.isVoid()) {
             areaCandidates.push_back(v);

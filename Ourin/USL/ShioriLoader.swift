@@ -302,12 +302,24 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
 /// Expand a `dicdir` directory into ordered dic entries.
 /// If `_loading_order.txt` exists, honor its enable/disable + ordering; otherwise load `.dic`
 /// files in deterministic lexical order. Paths are returned relative to baseURL (ghost/master).
-private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, source: String, line: Int) -> [DicEntry] {
+private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, source: String, line: Int,
+                          ancestors: Set<String> = [], permittedRoot: String? = nil) -> [DicEntry] {
     let fm = FileManager.default
-    guard fm.fileExists(atPath: dirURL.path) else {
+    let physicalDirectory = dirURL.resolvingSymlinksInPath().standardizedFileURL.path
+    func isWithin(_ root: String) -> Bool {
+        physicalDirectory == root || physicalDirectory.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+    let physicalBase = baseURL.resolvingSymlinksInPath().standardizedFileURL.path
+    // The original top-level dicdir can name an existing shared directory via a symlink.
+    // Limit newly recursive lookups to the original base or that shared directory's root.
+    let expansionRoot = permittedRoot ?? (isWithin(physicalBase) ? physicalBase : physicalDirectory)
+    guard isWithin(expansionRoot), !ancestors.contains(physicalDirectory) else { return [] }
+    var isDirectory: ObjCBool = false
+    guard fm.fileExists(atPath: dirURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
         NSLog("[YayaBackend] dicdir not found: \(dirURL.path)")
         return []
     }
+    let descendants = ancestors.union([physicalDirectory])
 
     let loadingOrderURL = dirURL.appendingPathComponent("_loading_order.txt")
 
@@ -336,19 +348,30 @@ private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, sou
     //    The real yaya-dic format uses the SAME directives as yaya.txt:
     //      dic, filename, encoding     -> load (error if missing)
     //      dicif, filename, encoding   -> load if exists (skip silently if missing)
+    //      dicdir, subdirectory        -> expand its order at this position
     //    Bare filenames are also tolerated as a convenience.
     if let orderContent = (try? String(contentsOf: loadingOrderURL, encoding: .utf8)) ?? (try? String(contentsOf: loadingOrderURL, encoding: .shiftJIS)) {
         NSLog("[YayaBackend] dicdir: using _loading_order.txt in \(dirURL.lastPathComponent)")
         var result: [DicEntry] = []
         for rawLine in orderContent.components(separatedBy: .newlines) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix("//") { continue }
+            if trimmed.isEmpty || trimmed.hasPrefix("//") || trimmed.hasPrefix("#") { continue }
             // Strip inline comments
             var entryToken = trimmed
             if let c = trimmed.range(of: "//") { entryToken = String(trimmed[..<c.lowerBound]).trimmingCharacters(in: .whitespaces) }
             guard !entryToken.isEmpty else { continue }
 
             let lower = entryToken.lowercased()
+            if lower.hasPrefix("dicdir,") {
+                let name = entryToken.dropFirst("dicdir,".count).trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: "\\", with: "/")
+                guard !name.isEmpty else { continue }
+                let subdirectory = dirURL.appendingPathComponent(name, isDirectory: true)
+                result.append(contentsOf: expandDicDir(dirURL: subdirectory, baseURL: baseURL,
+                                                       globalCharset: globalCharset, source: source, line: line,
+                                                       ancestors: descendants, permittedRoot: expansionRoot))
+                continue
+            }
             // Parse "dic, filename[, encoding]" and "dicif, filename[, encoding]"
             if lower.hasPrefix("dic,") || lower.hasPrefix("dicif,") {
                 let isDicif = lower.hasPrefix("dicif,")

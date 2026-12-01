@@ -931,6 +931,39 @@ struct ShioriLoaderTests {
         #expect(collector.entries[2].encoding == nil)
     }
 
+    @Test(arguments: ["/", "\\"], [false, true])
+    func collectDicEntriesExpandsNestedDicDirsInLoadingOrder(separator: String, shared: Bool) throws {
+        let fm = FileManager.default
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("Ourin-DicOrder-\(UUID())")
+        let master = temp.appendingPathComponent("ghost/master", isDirectory: true)
+        let system = master.appendingPathComponent("system", isDirectory: true)
+        let physicalSystem = shared ? temp.appendingPathComponent("shared", isDirectory: true) : system
+        let framework = physicalSystem.appendingPathComponent("nested/base", isDirectory: true)
+        try fm.createDirectory(at: framework, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: temp) }
+        if shared {
+            try fm.createDirectory(at: master, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: system, withDestinationURL: physicalSystem)
+        }
+
+        try """
+        # dicdir, ignored
+        dic, setup.dic, UTF-8
+        dicdir, nested\(separator)base
+        dic, finish.dic, CP932
+        """.write(to: physicalSystem.appendingPathComponent("_loading_order.txt"), atomically: true, encoding: .utf8)
+        try """
+        dic, framework.dic, Shift_JIS
+        dicif, missing.dic, UTF-8
+        """.write(to: framework.appendingPathComponent("_loading_order.txt"), atomically: true, encoding: .utf8)
+
+        var collector = DicCollector()
+        collectDicEntries(content: "dicdir,system\ndic,system/nested/base/framework.dic\ndic,ghost.dic", baseURL: master,
+                          sourceName: "yaya.txt", collector: &collector, visited: [])
+        #expect(collector.entries.map(\.path) == ["system/setup.dic", "system/nested/base/framework.dic", "system/finish.dic", "ghost.dic"])
+        #expect(collector.entries.map(\.encoding) == ["UTF-8", "CP932", "CP932", nil])
+    }
+
     @Test
     func collectDicEntriesSuppressesDuplicates() throws {
         let tempDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
@@ -1026,7 +1059,7 @@ struct ShioriLoaderTests {
     }
 
     @Test
-    func yayaCoreSwitchWithDashDashBlockSelectsByIndex() throws {
+    func yayaCoreSwitchSelectsTheSameIndexInEveryOutputArea() throws {
         guard let exe = Self.locateYayaCore() else {
             print("[skip] yaya_core not found; skipping C++ parser integration test")
             return
@@ -1038,16 +1071,45 @@ struct ShioriLoaderTests {
         let dic = """
         SwitchStr {
             switch _argv[0] {
-                { "alpha" -- "beta" -- "gamma" }
+                'alpha'
+                {
+                    'nested'
+                    --
+                    'branch'
+                }
+                'gamma'
+                --
+                '-first'
+                --
+                --
+                '!'
+                '?'
+                '.'
             }
         }
         SwitchNoMutate {
             _x = 10
-            _y = 20
-            switch 0 {
-                _x -- _y -- _x
+            _position = 1
+            switch _position++ {
+                { _x = 100 }
+                { _x += 2 }
+                --
+                { _x = 200 }
+                { _x += 3 }
             }
-            _x
+            '' + _x + ':' + _position
+        }
+        SwitchArray {
+            switch 1 {
+                'wrong'
+                (10, 20)
+                --
+                'absent'
+            }
+        }
+        SwitchArrayValue {
+            _values = SwitchArray
+            _values[1]
         }
         """
         try dic.write(to: ghost.appendingPathComponent("t.dic"), atomically: true, encoding: .utf8)
@@ -1055,20 +1117,20 @@ struct ShioriLoaderTests {
         let entries: [[String: String]] = [["path": "t.dic", "encoding": "UTF-8"]]
         let loadReq: [String: Any] = ["cmd": "load", "ghost_root": ghost.path,
                                       "encoding": "UTF-8", "dic_entries": entries]
-        let r0: [String: Any] = ["cmd": "request", "method": "GET", "id": "SwitchStr",
-                                 "ref": ["0"], "headers": ["Charset": "UTF-8"]]
-        let r1: [String: Any] = ["cmd": "request", "method": "GET", "id": "SwitchStr",
-                                 "ref": ["1"], "headers": ["Charset": "UTF-8"]]
-        let r2: [String: Any] = ["cmd": "request", "method": "GET", "id": "SwitchStr",
-                                 "ref": ["2"], "headers": ["Charset": "UTF-8"]]
-        let rNm: [String: Any] = ["cmd": "request", "method": "GET", "id": "SwitchNoMutate",
-                                  "ref": [], "headers": ["Charset": "UTF-8"]]
+        func request(_ id: String, refs: [String] = []) -> String? {
+            let req: [String: Any] = ["cmd": "request", "method": "GET", "id": id,
+                                      "ref": refs, "headers": ["Charset": "UTF-8"]]
+            return Self.runYayaCore(exe: exe, requests: [loadReq, req])
+        }
 
-        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, r0]) == "alpha")
-        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, r1]) == "beta")
-        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, r2]) == "gamma")
-        // switch with variable elements must not mutate _x.
-        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, rNm]) == "10")
+        #expect(request("SwitchStr", refs: ["0"]) == "alpha-first!")
+        #expect(request("SwitchStr", refs: ["1"]) == "nestedbranch?")
+        #expect(request("SwitchStr", refs: ["2"]) == "gamma.")
+        #expect(request("SwitchStr", refs: ["3"]) == "")
+        #expect(request("SwitchStr", refs: ["-1"]) == "")
+        #expect(request("SwitchStr", refs: ["4294967296"]) == "")
+        #expect(request("SwitchNoMutate") == "15:2")
+        #expect(request("SwitchArrayValue") == "20")
     }
 
     @Test

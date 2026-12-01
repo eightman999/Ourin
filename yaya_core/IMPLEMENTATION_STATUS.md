@@ -52,7 +52,7 @@ limits instead of counting fixed-value compatibility stubs as implementation.
 | `while` | implemented | |
 | `for` (C-style) | implemented | |
 | `foreach` | implemented | |
-| `switch expr { ... }` | implemented | index-based selection; supports `--`-separated block literals and one-per-line forms |
+| `switch expr { ... }` | implemented | selects the same index in each `--`-separated output area. An inner statement block occupies one candidate position. |
 | `case expr { when .. { } others { } }` | implemented | Phase 3/4: dedicated AST, expr evaluated once, first-match semantics |
 | Standalone `when` (labeled blocks) | partial | parses as passthrough; no implicit switch dispatch |
 | Block literal `{ a -- b -- c }` | implemented | `--` lexed as operator after values; switch + block supported |
