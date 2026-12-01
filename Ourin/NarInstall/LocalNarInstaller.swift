@@ -277,55 +277,29 @@ final class NarInstaller {
         }
     }
 
-    /// install.txt の `accept`（対象ゴーストの descript.txt の name）を実ディレクトリ名へ解決する。
-    /// 1) ghost/<accept> がそのまま存在すればその名前を返す（ディレクトリ名と一致する一般的なケース）。
-    /// 2) 無ければ ghost/*/ghost/master/descript.txt を走査し name == accept のゴーストのディレクトリ名を返す。
-    /// 3) いずれも見つからなければ accept をそのまま返す（呼び出し側で警告。クラッシュさせない）。
+    /// UKADOC の `accept` は本体側名または descript.txt の `install.accept` を指す。
+    /// 規格名に一致しない場合は従来のディレクトリ名・ゴースト表示名も受け付ける。
     private func resolveAcceptDirectory(_ accept: String?) -> String? {
         guard let accept = accept?.trimmingCharacters(in: .whitespaces), !accept.isEmpty else { return accept }
         guard let base = try? OurinPaths.baseDirectory() else { return accept }
         let fm = FileManager.default
         let ghostDir = base.appendingPathComponent("ghost", isDirectory: true)
-
-        // 1) ディレクトリ名がそのまま一致
         let direct = ghostDir.appendingPathComponent(accept, isDirectory: true)
-        var isDir: ObjCBool = false
-        if fm.fileExists(atPath: direct.path, isDirectory: &isDir), isDir.boolValue {
-            return accept
-        }
 
-        // 2) descript.txt の name で逆引き
-        guard let entries = try? fm.contentsOfDirectory(at: ghostDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-            return accept
-        }
-        for entry in entries {
-            var entryIsDir: ObjCBool = false
-            guard fm.fileExists(atPath: entry.path, isDirectory: &entryIsDir), entryIsDir.boolValue else { continue }
-            let descript = entry.appendingPathComponent("ghost/master/descript.txt")
-            guard fm.fileExists(atPath: descript.path) else { continue }
-            guard let data = try? Data(contentsOf: descript), let text = TextEncodingDetector.decode(data) else { continue }
-            if descriptName(in: text) == accept {
-                log.info("accept=\(accept,) を ghost/\(entry.lastPathComponent,) へ解決しました")
-                return entry.lastPathComponent
+        let entries = (try? fm.contentsOfDirectory(at: ghostDir, includingPropertiesForKeys: nil,
+                                                   options: [.skipsHiddenFiles])) ?? []
+        var legacyMatch: String?
+        for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let master = entry.appendingPathComponent("ghost/master", isDirectory: true)
+            guard let config = GhostConfiguration.load(from: master) else { continue }
+            let directory = entry.lastPathComponent
+            if config.sakuraName == accept || config.installAccept.contains(accept) {
+                log.info("accept=\(accept,) を ghost/\(directory,) へ解決しました")
+                return directory
             }
+            if legacyMatch == nil, config.name == accept { legacyMatch = directory }
         }
-
-        // 3) 見つからず: そのまま返す
-        return accept
-    }
-
-    /// descript.txt 本文から `name` フィールドの値を取り出す。
-    private func descriptName(in text: String) -> String? {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
-        for raw in lines {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix(";") || line.hasPrefix("#") { continue }
-            let parts = line.split(separator: ",", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
-            if parts.count == 2, parts[0].lowercased() == "name" {
-                return parts[1]
-            }
-        }
-        return nil
+        return isDirectory(direct) ? accept : (legacyMatch ?? accept)
     }
 
     /// refresh,1 のインストール時に設置先を空にする。refreshundeletemask に合致するパスは残す。
@@ -360,17 +334,11 @@ final class NarInstaller {
     }
 
     /// 同梱バルーンを balloon/<dest> へ追加インストールする。
-    /// ソース位置は (1) balloon.source.directory が NAR ルート相対の有効なパスならそれを使い、
-    /// (2) 既定は <NAR root>/balloon/<balloonDirectory>、(3) なければ <NAR root>/<balloon.source.directory> を試す。
     private func installBundledBalloon(fromExtract extractRoot: URL, balloonDirectory: String, balloonSourceDirectory: String?) throws {
         let fm = FileManager.default
-        let trimmedSource = balloonSourceDirectory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let sourceName = trimmedSource.isEmpty ? balloonDirectory : trimmedSource
-        let candidates: [URL] = [
-            extractRoot.appendingPathComponent("balloon", isDirectory: true).appendingPathComponent(sourceName, isDirectory: true),
-            extractRoot.appendingPathComponent(sourceName, isDirectory: true)
-        ]
-        guard let srcDir = candidates.first(where: { isDirectory($0) }) else {
+        guard let srcDir = attachmentSource(in: extractRoot, source: balloonSourceDirectory,
+                                            directory: balloonDirectory, typeDirectory: "balloon",
+                                            prefersTypeDirectory: true) else {
             throw Error.attachedComponentSourceNotFound("balloon")
         }
         let balloonTarget = try OurinPaths.installTarget(forType: "balloon", directory: balloonDirectory)
@@ -382,6 +350,22 @@ final class NarInstaller {
     private func isDirectory(_ url: URL) -> Bool {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// SSP 2.9.00 の `*.source.directory` は NAR ルート相対で `/` と `\` を許容する。
+    private func attachmentSource(in root: URL, source: String?, directory: String,
+                                  typeDirectory: String, prefersTypeDirectory: Bool = false) -> URL? {
+        let source = source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = (source.isEmpty ? directory : source).replacingOccurrences(of: "\\", with: "/")
+        guard isSafeRelativePath(name) else { return nil }
+        let direct = root.appendingPathComponent(name, isDirectory: true)
+        let nested = root.appendingPathComponent(typeDirectory, isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
+        let candidates = prefersTypeDirectory && source.isEmpty ? [nested, direct] : [direct, nested]
+        let resolvedRoot = root.resolvingSymlinksInPath()
+        return candidates.first { candidate in
+            isDirectory(candidate) && isWithinRoot(candidate.resolvingSymlinksInPath(), root: resolvedRoot)
+        }
     }
 
     /// type=ghost / type=shell に同梱された付属コンポーネント（*.directory 系）を汎用的に展開する。
@@ -418,8 +402,6 @@ final class NarInstaller {
     ///   2. `<root>/<type-prefix>/<source.directory>` （installBundledBalloon 互換フォールバック）
     private func installAttachedComponent(fromExtract extractRoot: URL, component: AttachedComponent) throws {
         let fm = FileManager.default
-        let trimmedSource = component.sourceDirectory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let sourceName = trimmedSource.isEmpty ? component.directory : trimmedSource
 
         // OurinPaths.installTarget が受理する type へ正規化。
         // UKADOC の *.directory の * 部分は calendar.skin（ドット区切り）だが、
@@ -431,12 +413,8 @@ final class NarInstaller {
         //   一部慣行（installBundledBalloon 互換）で <root>/<type-prefix>/<source> もフォールバック候補に入れる。
         let typePrefix = component.type.split(separator: ".").first.map(String.init)?.lowercased()
             ?? component.type.lowercased()
-        let candidates: [URL] = [
-            extractRoot.appendingPathComponent(sourceName, isDirectory: true),
-            extractRoot.appendingPathComponent(typePrefix, isDirectory: true)
-                       .appendingPathComponent(sourceName, isDirectory: true)
-        ]
-        guard let srcDir = candidates.first(where: { isDirectory($0) }) else {
+        guard let srcDir = attachmentSource(in: extractRoot, source: component.sourceDirectory,
+                                            directory: component.directory, typeDirectory: typePrefix) else {
             throw Error.attachedComponentSourceNotFound(component.type)
         }
 

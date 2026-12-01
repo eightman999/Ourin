@@ -314,6 +314,73 @@ struct NarInstallTests {
         #expect(manifest.balloonDirectory == nil)
     }
 
+    @Test(arguments: ["shell", "supplement"], ["本体名", "別名乙", "ゴースト表示名", "fixture-id"])
+    func acceptUsesGhostCharacterNameAndInstallAliases(type: String, accept: String) throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Ourin-NarAccept-\(UUID())", isDirectory: true)
+        let previousBase = OurinPaths.testBaseOverride
+        OurinPaths.testBaseOverride = base
+        defer {
+            OurinPaths.testBaseOverride = previousBase
+            try? fm.removeItem(at: base)
+        }
+
+        let ghost = base.appendingPathComponent("ghost/fixture-id", isDirectory: true)
+        let master = ghost.appendingPathComponent("ghost/master", isDirectory: true)
+        try fm.createDirectory(at: master, withIntermediateDirectories: true)
+        let descriptor = "charset,Shift_JIS\nname,ゴースト表示名\nsakura.name,本体名\ninstall.accept,別名甲, 別名乙\n"
+        let data = try #require(descriptor.data(using: .ourinShiftJIS))
+        try data.write(to: master.appendingPathComponent("descript.txt"))
+        if accept == "本体名" || accept == "別名乙" {
+            // A matching character name or alias takes precedence over a legacy folder match.
+            try fm.createDirectory(at: base.appendingPathComponent("ghost/\(accept)"), withIntermediateDirectories: true)
+        }
+
+        let manifest = "type,\(type)\nname,fixture\naccept,\(accept)\n"
+            + (type == "shell" ? "directory,new-shell\n" : "")
+        let archive = try makeComplexNar(installTxt: manifest, attachedDirs: [("contents", "marker.txt", type)])
+        defer { try? fm.removeItem(at: archive.deletingLastPathComponent()) }
+        let expected = type == "shell" ? ghost.appendingPathComponent("shell/new-shell", isDirectory: true) : ghost
+        let result = try NarInstaller().installWithResult(fromNar: archive)
+        #expect(result.target.resolvingSymlinksInPath() == expected.resolvingSymlinksInPath())
+        let marker = expected.appendingPathComponent("contents/marker.txt")
+        #expect(try String(contentsOf: marker, encoding: .utf8) == type)
+    }
+
+    @Test(arguments: ["/", "\\"])
+    func bundledBalloonSourcesAcceptEitherSeparator(_ separator: String) throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Ourin-NarAttachments-\(UUID())", isDirectory: true)
+        let previousBase = OurinPaths.testBaseOverride
+        OurinPaths.testBaseOverride = base
+        defer {
+            OurinPaths.testBaseOverride = previousBase
+            try? fm.removeItem(at: base)
+        }
+
+        let manifest = """
+        type,ghost
+        name,fixture
+        directory,fixture
+        balloon.directory,main-balloon
+        balloon.source.directory,extra\(separator)main
+        balloon0.directory,spare-balloon
+        balloon0.source.directory,extra\(separator)spare
+        """
+        let archive = try makeComplexNar(installTxt: manifest, attachedDirs: [
+            ("extra/main", "descript.txt", "name,main"),
+            ("balloon/extra/main", "descript.txt", "name,legacy fallback"),
+            ("extra/spare", "descript.txt", "name,spare"),
+        ])
+        defer { try? fm.removeItem(at: archive.deletingLastPathComponent()) }
+
+        _ = try NarInstaller().installWithResult(fromNar: archive)
+        let main = base.appendingPathComponent("balloon/main-balloon/descript.txt")
+        let spare = base.appendingPathComponent("balloon/spare-balloon/descript.txt")
+        #expect(try String(contentsOf: main, encoding: .utf8) == "name,main")
+        #expect(try String(contentsOf: spare, encoding: .utf8) == "name,spare")
+    }
+
     /// `*.refresh` / `*.refreshundeletemask` のパース。
     @Test
     func parseAttachedComponentRefreshAndMask() throws {
