@@ -6,6 +6,7 @@
 #include <ctime>
 #include <cmath>
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cstdint>
 #include <limits>
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <string_view>
 #include <thread>
 #include <sys/wait.h>
 #include <regex>
@@ -35,6 +37,22 @@
 #endif
 
 namespace {
+
+constexpr std::size_t fixedSaoriValueCount = 16;
+
+std::optional<std::size_t> extendedSaoriValueIndex(std::string_view name) {
+    constexpr std::string_view prefix = "valueex";
+    if (name.substr(0, prefix.size()) != prefix) return std::nullopt;
+    name.remove_prefix(prefix.size());
+    if (name.empty() || name.front() == '0') return std::nullopt;
+    std::size_t index = 0;
+    const char* end = name.data() + name.size();
+    const auto parsed = std::from_chars(name.data(), end, index);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || index < fixedSaoriValueCount) {
+        return std::nullopt;
+    }
+    return index;
+}
 
 // yaya.txt の charset 表記ゆれを吸収する。戻り値: "UTF-8" / "CP932" / "AUTO"
 // (DictionaryManager.cpp の normalizeEncodingName と同等のロジック)
@@ -638,6 +656,11 @@ Value VM::execute(const std::string& functionName, const std::vector<Value>& arg
     // Check if it's a user-defined function
     auto it = functions_.find(functionName);
     if (it == functions_.end() || it->second.empty()) {
+        const auto index = extendedSaoriValueIndex(functionName);
+        if (index && *index < saoriValueex_.size()) {
+            recursion_depth_--;
+            return saoriValueex_[*index];
+        }
         std::cerr << "[VM::execute] WARNING: Function not found: \"" << functionName << "\", returning void" << std::endl;
         recursion_depth_--;
         return Value();
@@ -828,6 +851,10 @@ Value VM::getVariable(const std::string& name) const {
     auto it = variables_.find(name);
     if (it != variables_.end()) {
         return it->second;
+    }
+    const auto index = extendedSaoriValueIndex(name);
+    if (index && *index < saoriValueex_.size() && functions_.find(name) == functions_.end()) {
+        return saoriValueex_[*index];
     }
     return Value(); // Return void for undefined variables
 }
@@ -4209,13 +4236,13 @@ void VM::registerBuiltins() {
     };
 
     // valueexN accessors (valueex0, valueex1, ...)
-    auto makeValueexN = [this](int n) -> std::function<Value(const std::vector<Value>&)> {
+    auto makeValueexN = [this](std::size_t n) -> std::function<Value(const std::vector<Value>&)> {
         return [this, n](const std::vector<Value>&) -> Value {
-            if (n < static_cast<int>(saoriValueex_.size())) return saoriValueex_[n];
+            if (n < saoriValueex_.size()) return saoriValueex_[n];
             return Value("");
         };
     };
-    for (int i = 0; i < 16; ++i) {
+    for (std::size_t i = 0; i < fixedSaoriValueCount; ++i) {
         builtins_["valueex" + std::to_string(i)] = makeValueexN(i);
     }
 
@@ -4234,7 +4261,7 @@ void VM::registerBuiltins() {
         }
         req += "\r\n";
         std::vector<Value> libArgs = { forwarded.front(), Value(req) };
-        return builtins_["REQUESTLIB"](libArgs);
+        return callBuiltin("TOAUTOEX", {builtins_["REQUESTLIB"](libArgs)});
     };
     builtins_["SAORI"] = builtins_["FUNCTIONEX"];
     

@@ -2,6 +2,24 @@ import Foundation
 import Testing
 
 struct YayaSaoriResponseParsingTests {
+    @Test(arguments: ["310", "00310"])
+    func functionexPreservesNumericResultTypesAndLaterValueHeaders(count: String) throws {
+        let core = try YayaCoreLineHarness(name: "AllValues", dictionary: """
+        ReadRows {
+            _count = FUNCTIONEX('example', '-f')
+            GETTYPEEX(_count) + ':' + TOSTR(_count) + ':' + EVAL('valueex15') + ':' + valueex16 + ':' + valueex309()
+        }
+        """)
+        defer { core.close() }
+        #expect(try core.load()["ok"] as? Bool == true)
+        #expect(try core.request(id: "ReadRows")["host_op"] as? String == "plugin")
+
+        let headers = (0..<310).map { "Value\($0): row\($0)\r\n" }.joined()
+        let response = try core.reply("SAORI/1.0 200 OK\r\nResult: \(count)\r\n\(headers)\r\n")
+        let type = count == "310" ? "int" : "str"
+        #expect(response["value"] as? String == "\(type):\(count):row15:row16:row309")
+    }
+
     @Test(arguments: ["-f", "-j"])
     func functionexForwardsModuleAndAllArgumentsFromAnArray(flag: String) throws {
         let query = "SELECT (SELECT 1)"

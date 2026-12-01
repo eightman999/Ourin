@@ -126,7 +126,7 @@ dictionaries without parse failure (regression baseline after Phases 1/3/4).
 - **By-reference semantics**: user-function arguments and `E.Swap` support local/global/array-element storage. Nested computed l-values such as `&array[i][j]` still require compatibility coverage.
 - **Standalone `when` dispatch**: inside labeled blocks, `when` runs unconditionally (no implicit state switch). The `when` function attribute is recorded but does not add implicit dispatch.
 - **Directory ops**: `MKDIR`/`RMDIR`/`FENUM` are implemented via `std::filesystem` (relative-path sandbox; `..` traversal rejected). FENUM additionally accepts absolute paths under the macOS container sandbox.
-- **SAORI valueex as variables**: extras are exposed via `valueex`/`valueex0..15` builtins rather than implicit variables (framework scripts manage their own copy).
+- **SAORI returned values**: `valueex()` returns the complete list, and numbered names such as `valueex309` resolve against the latest reply. `FUNCTIONEX` preserves the numeric type of canonical results and retains strings such as `00310`.
 
 ## Integration
 
