@@ -4,9 +4,13 @@ import Testing
 
 @Suite(.serialized)
 struct ShioriEnginePluginTests {
-    private static let realEngineIDs = ["kawari", "aktk", "dktrtk", "krht", "dnproxy", "kanahebi", "rosalind",
-                                        "miyojs", "aosora", "sana", "sanajk", "phiori", "emo-rs", "emo-rs-lua54",
-                                        "yaya", "aya", "nashi"]
+    private static var realEngineIDs: [String] {
+        let existing = ["kawari", "aktk", "dktrtk", "krht", "dnproxy", "kanahebi", "rosalind",
+                        "miyojs", "aosora", "sana", "sanajk", "phiori", "emo-rs", "emo-rs-lua54",
+                        "yaya", "aya", "nashi"]
+        let tkytk = realPluginDirectory.appendingPathComponent("tkytk.plugin/Contents/Resources/engine.json")
+        return FileManager.default.fileExists(atPath: tkytk.path) ? existing + ["tkytk"] : existing
+    }
     private static var realPluginDirectory: URL {
         ProcessInfo.processInfo.environment["OURIN_ENGINE_PLUGIN_TEST_DIR"].map { URL(fileURLWithPath: $0) }
             ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

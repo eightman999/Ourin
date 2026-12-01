@@ -61,6 +61,8 @@ def recipes(arch: str, products: Path) -> list[Recipe]:
         Recipe("krht", krht, "krht-shiolink", "shiolink", "unconfirmed",
                build("krht", krht, "--arch", arch), ["krht.dll"], ["index.tcl"],
                extra_directories=["lib"]),
+        Recipe("tkytk", "tkytk", "tkytk-shiolink", "shiolink", "redistributable",
+               build("tkytk", "tkytk", "--arch", arch), ["tkytk.dll"], ["index.lua"]),
         Recipe("emo-rs", "emo-rs", "libemo.dylib", "native", "redistributable",
                [sys.executable, str(HERE / "emo-rs/build.py"), "--lua", "luajit52"],
                extra_files=["libemo.dylib.plist", "Cargo.lock", "DEPENDENCIES.json"],

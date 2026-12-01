@@ -1,0 +1,12 @@
+{
+  "tkytk_contract_reference": {
+    "url": "https://github.com/kinokon/tkytk/tree/898c887020d472ca09bfbfc0ec1d4328a9721bbf",
+    "reference_only": true
+  },
+  "lua": {
+    "version": "5.2.3",
+    "url": "https://www.lua.org/ftp/lua-5.2.3.tar.gz",
+    "sha256": "13c2fb97961381f7d06d5b5cea55b743c163800896fd5c5e2356201d3619002d",
+    "license_url": "https://www.lua.org/license.html"
+  }
+}
