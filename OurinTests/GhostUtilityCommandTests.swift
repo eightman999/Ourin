@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Testing
+import XCTest
 @testable import Ourin
 
 private final class CapturingUtilityRuntime: GhostShioriRuntime {
@@ -31,6 +32,35 @@ private final class CapturingUtilityRuntime: GhostShioriRuntime {
 
 @Suite(.serialized, .eventBridgeIsolated)
 struct GhostUtilityCommandTests {
+    @MainActor
+    @Test func shutdownClosesWindowsAndInvalidatesPendingSurfaceChanges() throws {
+        let root = try TestGhostFixture.makeRoot("ourin-window-close")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = GhostManager(ghostURL: root)
+        defer { manager.shutdown() }
+        manager.setupWindows()
+        for scope in 0..<2 { _ = manager.getBalloonVM(for: scope) }
+        let windows = Array(manager.characterWindows.values) + Array(manager.balloonWindows.values)
+        try #require(windows.count == 4)
+        let closed = XCTestExpectation(description: "All four ghost windows close")
+        closed.expectedFulfillmentCount = windows.count
+        let observers = windows.map { window in
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) { _ in
+                closed.fulfill()
+            }
+        }
+        defer { observers.forEach(NotificationCenter.default.removeObserver) }
+
+        manager.updateSurface(id: -1)
+        try #require(!manager.surfaceRequestGenerationByScope.isEmpty)
+        manager.shutdown()
+        #expect(XCTWaiter.wait(for: [closed], timeout: 0.1) == .completed)
+        #expect(manager.surfaceRequestGenerationByScope.isEmpty)
+        #expect(manager.balloonTextCancellables.isEmpty)
+        manager.updateSurface(id: 0)
+        #expect(manager.surfaceRequestGenerationByScope.isEmpty)
+    }
+
     @Test
     func displayTextRemovesControlTagsAndKeepsNewlines() {
         let engine = SakuraScriptEngine()

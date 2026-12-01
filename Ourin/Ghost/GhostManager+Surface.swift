@@ -106,6 +106,7 @@ extension GhostManager {
     }
 
     func updateSurface(id rawID: Int, resolveAlias: Bool = true, completion: (() -> Void)? = nil) {
+        guard !didShutdown else { return }
         let id = resolveAlias ? resolveNumericSurfaceAlias(rawID, scope: currentScope) : rawID
         let scope = currentScope
         let oldSurfaceID = characterViewModels[scope]?.currentSurfaceID ?? 0
@@ -228,11 +229,11 @@ extension GhostManager {
         // An element-only surface has no surfaceN.png fallback. Its definition
         // must be available before the first image, not after that image loads.
         // Keep this first-load snapshot local: image loading also runs off-main.
-        var definitions = parsedSurfaceDefs
+        var (definitions, table) = surfaceDefinitionSnapshot(for: shellURL)
         if definitions.isEmpty, let bundle = SurfaceDefinitionLoader.load(from: shellURL) {
             definitions = SerikoParser.parseSurfaces(bundle.content)
         }
-        let table = surfaceTable ?? SurfaceDefinitionLoader.loadSurfaceTable(from: shellURL)
+        table = table ?? SurfaceDefinitionLoader.loadSurfaceTable(from: shellURL)
         // surfacetable.txt の option,DisableNoDefineSurfaces:
         // surfaces.txt にも surfacetable.txt にも定義がないサーフェスIDは描画しない（UKADOC）。
         if let table, table.disableNoDefineSurfaces,

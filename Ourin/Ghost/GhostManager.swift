@@ -1084,7 +1084,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var eventToken: UUID?
     /// デスクトップ配置用の画面構成 observer。ゴースト終了時に必ず解除する。
     var screenChangeObserver: NSObjectProtocol?
-    private var didShutdown = false
+    private(set) var didShutdown = false
     // SHIORI Resource はゴースト別名前空間で保持する（複数ゴースト同時起動時の汚染防止）。
     // lazy: ghostURL 確定後（init 完了後）の初回アクセスで生成する。
     lazy var resourceManager = ResourceManager(ghostKey: ghostURL.lastPathComponent)
@@ -1295,14 +1295,43 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var surfaceAliasCandidatesByScope: [Int: [String: [Int]]] = [:]
     var surfaceAliasDefinitionContent: String?
     var surfaceAliasDefinitionPath: String?
-    var parsedSurfaceDefs: [Int: SerikoSurfaceDefinition] = [:]  // element 合成・アニメ定義のキャッシュ
+    private let surfaceDefinitionLock = NSLock()
+    private var surfaceDefinitionSource: (shell: URL, text: String)?
+    private var cachedSurfaceDefinitions: [Int: SerikoSurfaceDefinition] = [:]
+    private var cachedSurfaceTable: SurfaceTable?
+    var parsedSurfaceDefs: [Int: SerikoSurfaceDefinition] {
+        get { surfaceDefinitionLock.withLock { cachedSurfaceDefinitions } }
+        set {
+            surfaceDefinitionLock.withLock {
+                cachedSurfaceDefinitions = newValue
+                surfaceDefinitionSource = nil
+            }
+        }
+    }
+    var surfaceTable: SurfaceTable? { surfaceDefinitionLock.withLock { cachedSurfaceTable } }
+
+    func cacheSurfaceDefinitions(shell: URL, content: String, table: SurfaceTable?) {
+        surfaceDefinitionLock.withLock {
+            if surfaceDefinitionSource?.shell != shell || surfaceDefinitionSource?.text != content {
+                cachedSurfaceDefinitions = SerikoParser.parseSurfaces(content)
+                surfaceDefinitionSource = (shell, content)
+            }
+            cachedSurfaceTable = table
+        }
+    }
+
+    func surfaceDefinitionSnapshot(for shell: URL) -> (definitions: [Int: SerikoSurfaceDefinition], table: SurfaceTable?) {
+        surfaceDefinitionLock.withLock {
+            guard surfaceDefinitionSource?.shell == nil || surfaceDefinitionSource?.shell == shell else { return ([:], nil) }
+            return (cachedSurfaceDefinitions, cachedSurfaceTable)
+        }
+    }
     let surfaceImageCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 128
         cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
-    var surfaceTable: SurfaceTable? = nil  // surfacetable.txt のメタデータ（サーフィステスト用グループ定義）
     /// スコープごとの最新サーフェス要求。非同期ロード完了後に古い要求が表示を復活させないために使う。
     var surfaceRequestGenerationByScope: [Int: UInt64] = [:]
     var waitingForAnimation: Int? = nil  // Animation ID we're waiting for
@@ -2137,6 +2166,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         guard !didShutdown else { return nil }
         didShutdown = true
         discardPlayback()
+        surfaceRequestGenerationByScope.removeAll()
         cancelActiveURLDropDownload()
         cancelMoveWindowAsync(scope: nil)
         vanishSelectedSourceScript = nil
@@ -2188,6 +2218,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             NSStatusBar.system.removeStatusItem(taskTrayStatusItem)
             self.taskTrayStatusItem = nil
         }
+        balloonTextCancellables.removeAll()
         for viewModel in balloonViewModels.values {
             viewModel.onlineModeActive = false
             viewModel.onlineMarkerIndex = 0
@@ -2195,15 +2226,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         shutdownSerikoLoop()
         stopAllImportedSurfaceAnimations()
         stopAllAnimAddSurfaceAnimations()
-        for w in characterWindows.values { w.orderOut(nil) }
-        for w in balloonWindows.values { w.orderOut(nil) }
-        surfaceTestWindow?.orderOut(nil)
+        for window in Array(characterWindows.values) + Array(balloonWindows.values) {
+            closeOwnedWindow(window)
+        }
+        if let surfaceTestWindow { closeOwnedWindow(surfaceTestWindow) }
         surfaceTestWindow = nil
         teachBoxProgrammaticClose = true
         for dialog in scriptTextDialogs { dialog.dismiss() }
         for w in utilityWindows.values {
             w.orderOut(nil)
-            w.close()
+            closeOwnedWindow(w)
         }
         utilityWindows.removeAll()
         teachBoxTextField = nil
@@ -2256,6 +2288,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         yayaAdapter = nil
         if let token = eventToken { EventBridge.shared.unregister(token); eventToken = nil }
         return cached
+    }
+
+    private func closeOwnedWindow(_ window: NSWindow) {
+        // This manager owns the Swift reference until it clears the window collection.
+        window.isReleasedWhenClosed = false
+        window.close()
     }
 
     // MARK: - Scripting
@@ -5147,11 +5185,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
 
     private func startPlaybackIfNeeded() {
-        if !isPlaying {
-            isPlaying = true
-            let generation = playbackGeneration
-            DispatchQueue.main.async { self.processNextUnit(generation: generation) }
-        }
+        guard !didShutdown, !isPlaying else { return }
+        isPlaying = true
+        let generation = playbackGeneration
+        DispatchQueue.main.async { self.processNextUnit(generation: generation) }
     }
 
     // MARK: - \_a 範囲アンカー構築
@@ -5194,7 +5231,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     private func processNextUnit(generation: UInt64) {
         // A deferred command can synchronously replace the script mid-loop.
-        while generation == playbackGeneration {
+        while !didShutdown, generation == playbackGeneration {
             guard let unit = playbackQueue.popFirst() else {
                 isPlaying = false
                 resetScriptScopedBalloonSettings()

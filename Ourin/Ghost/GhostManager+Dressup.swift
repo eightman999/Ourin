@@ -365,18 +365,19 @@ extension GhostManager {
 
     /// UKADOC MAYUNA: plain bind composites *all* patterns immediately, ignoring waits.
     /// This per-scope static composition also survives scope switches and SERIKO loop shutdown.
-    func refreshSerikoDressupBindings(for scope: Int) {
+    func refreshSerikoDressupBindings(for scope: Int, enabled: Set<Int>) {
         guard let vm = characterViewModels[scope] else { return }
-        let enabled = enabledDressupAnimationIDs(for: scope)
-        vm.overlays.removeAll { $0.id.hasPrefix("dressup_seriko_") }
-        vm.displayedStaticBindAnimations.removeAll(keepingCapacity: true)
-        guard let definitions = parsedSurfaceDefs[vm.currentSurfaceID]?.animations else { return }
+        var overlays = vm.overlays.filter { !$0.id.hasPrefix("dressup_seriko_") }
+        var displayedAnimations: Set<Int> = []
+        var images: [Int: NSImage] = [:]
+        let definitions = parsedSurfaceDefs[vm.currentSurfaceID]?.animations ?? [:]
         for id in enabled.sorted() {
             guard let definition = definitions[id], definition.interval.components == [.bind] else { continue }
-            vm.displayedStaticBindAnimations.insert(id)
+            displayedAnimations.insert(id)
             for (index, pattern) in definition.patterns.enumerated() {
                 guard pattern.surfaceID >= 0,
-                      let image = loadImage(surfaceId: pattern.surfaceID, scope: scope) else { continue }
+                      let image = images[pattern.surfaceID] ?? loadImage(surfaceId: pattern.surfaceID, scope: scope) else { continue }
+                images[pattern.surfaceID] = image
                 let mode: SurfaceBlendMode
                 switch pattern.method {
                 case .overlayFast: mode = .overlayFast
@@ -387,7 +388,7 @@ extension GhostManager {
                 case .blend(let operation, let fast): mode = .blend(operation, destinationAlphaAware: fast)
                 default: mode = .normal
                 }
-                vm.overlays.append(SurfaceOverlay(
+                overlays.append(SurfaceOverlay(
                     id: "dressup_seriko_\(id)_\(index)", image: image,
                     offset: CGPoint(x: CGFloat(pattern.x), y: CGFloat(pattern.y)), alpha: 1,
                     zOrder: definition.options.contains("background") ? -100 : 0,
@@ -395,6 +396,8 @@ extension GhostManager {
                 ))
             }
         }
+        vm.displayedStaticBindAnimations = displayedAnimations
+        vm.overlays = overlays
     }
 
     func applyDefaultDressupBindings(for scope: Int) {

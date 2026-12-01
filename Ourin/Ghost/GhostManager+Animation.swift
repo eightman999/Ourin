@@ -369,16 +369,13 @@ extension GhostManager {
         Log.debug("[GhostManager] Loaded surface definition files: \(definitionBundle.sourceFileNames.joined(separator: ", "))")
 
         // surfacetable.txt は surfaces.txt と書式が非互換のため別途ロード。
-        if let table = SurfaceDefinitionLoader.loadSurfaceTable(from: shellPath) {
-            surfaceTable = table
+        let table = SurfaceDefinitionLoader.loadSurfaceTable(from: shellPath)
+        if let table {
             Log.debug("[GhostManager] Loaded surfacetable.txt: \(table.groups.count) groups, disableNoDefineSurfaces=\(table.disableNoDefineSurfaces)")
-        } else {
-            surfaceTable = nil
         }
 
         cacheSurfaceAliases(combined)
-        // 全サーフェス定義（element 合成・surface.append マージ込み）をキャッシュ
-        parsedSurfaceDefs = SerikoParser.parseSurfaces(combined)
+        cacheSurfaceDefinitions(shell: shellPath, content: combined, table: table)
 
         let scope = requestedScope ?? currentScope
         guard let vm = characterViewModels[scope] else { return }
@@ -395,8 +392,9 @@ extension GhostManager {
             serikoExecutor.replace(animations: [:])
         }
         applyDefaultDressupBindings(for: scope)
-        serikoExecutor.setEnabledBindAnimationIDs(enabledDressupAnimationIDs(for: scope))
-        refreshSerikoDressupBindings(for: scope)
+        let enabledAnimations = enabledDressupAnimationIDs(for: scope)
+        serikoExecutor.setEnabledBindAnimationIDs(enabledAnimations)
+        refreshSerikoDressupBindings(for: scope, enabled: enabledAnimations)
         // Combined bind intervals (runonce, always, random...) use the enabled
         // selection as a condition; plain binds are composed statically above.
         serikoExecutor.triggerBind()

@@ -5,6 +5,25 @@ import Testing
 
 @MainActor
 struct SurfaceImageCacheTests {
+    @Test func surfaceDefinitionsAreScopedToTheShellAndRefreshWhenTextChanges() throws {
+        let root = try TestGhostFixture.makeRoot("ourin-shell-definition-cache")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = GhostManager(ghostURL: root)
+        defer { manager.shutdown() }
+        let firstShell = root.appendingPathComponent("shell/master")
+        let secondShell = root.appendingPathComponent("shell/second")
+
+        for number in 0..<4 {
+            let content = "surface\(number)\n{\nelement0,base,part.png,0,0\n}\n"
+            manager.cacheSurfaceDefinitions(shell: firstShell, content: content, table: nil)
+            #expect(Set(manager.surfaceDefinitionSnapshot(for: firstShell).definitions.keys) == [number])
+            #expect(manager.surfaceDefinitionSnapshot(for: secondShell).definitions.isEmpty)
+            manager.cacheSurfaceDefinitions(shell: secondShell, content: content, table: nil)
+            #expect(manager.surfaceDefinitionSnapshot(for: firstShell).definitions.isEmpty)
+            #expect(Set(manager.surfaceDefinitionSnapshot(for: secondShell).definitions.keys) == [number])
+        }
+    }
+
     @Test func repeatedFramesReusePixelsAndSourceChangesInvalidateThem() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Ourin-SurfaceCache-\(UUID().uuidString)")
         let shell = root.appendingPathComponent("shell/master")

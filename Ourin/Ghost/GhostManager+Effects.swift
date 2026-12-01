@@ -227,9 +227,9 @@ extension GhostManager {
                       self.parsedSurfaceDefs[vm.currentSurfaceID]?.animations[id]?.interval.components.contains(.bind) == true else { return false }
                 return !enabledAnimations.contains(id)
             }
-            self.refreshSerikoDressupBindings(for: targetScope)
+            self.refreshSerikoDressupBindings(for: targetScope, enabled: enabledAnimations)
             if targetScope == self.currentScope {
-                self.serikoExecutor.setEnabledBindAnimationIDs(self.enabledDressupAnimationIDs(for: targetScope))
+                self.serikoExecutor.setEnabledBindAnimationIDs(enabledAnimations)
             }
 
             // SERIKO の bind interval は、SHIORI 通知の有無とは独立した描画イベント。

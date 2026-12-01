@@ -71,6 +71,7 @@ extension GhostManager {
         )
         let hc = NSHostingController(rootView: view)
         let win = NSWindow(contentViewController: hc)
+        win.isReleasedWhenClosed = false
         win.isOpaque = false
         win.backgroundColor = NSColor.clear
         win.styleMask = [NSWindow.StyleMask.borderless]
