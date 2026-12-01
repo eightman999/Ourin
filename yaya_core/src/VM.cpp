@@ -457,6 +457,96 @@ std::string formatPrintf(const std::string& format, const std::vector<Value>& ar
     return result;
 }
 
+// STRFORM uses one argument per dollar-delimited part and preserves parts without arguments.
+// The upstream buffer holds 1023 characters plus a terminator per conversion.
+std::string formatStrform(const std::string& format, const std::vector<Value>& args) {
+    constexpr size_t outputLimit = 1023;
+    constexpr size_t fieldLimit = outputLimit * 4 + 4;
+    size_t dollar = format.find('$');
+    std::string result = format.substr(0, dollar);
+    for (size_t argIndex = 1; dollar != std::string::npos && argIndex < args.size(); ++argIndex) {
+        const size_t next = format.find('$', dollar + 1);
+        std::string_view part(format.data() + dollar + 1,
+            std::min(next, format.size()) - dollar - 1);
+        auto takeLength = [&part, fieldLimit]() {
+            size_t length = 0;
+            while (!part.empty() && part.front() >= '0' && part.front() <= '9') {
+                length = std::min(fieldLimit, length * 10 + (part.front() - '0'));
+                part.remove_prefix(1);
+            }
+            return length;
+        };
+
+        std::string spec("%");
+        const bool leftAligned = !part.empty() && part.front() == '-';
+        if (!part.empty() && std::string_view("-+0 #").find(part.front()) != std::string_view::npos) {
+            spec += part.front();
+            part.remove_prefix(1);
+        }
+        if (!part.empty() && part.front() == '0') spec += '0';
+        const auto width = takeLength();
+        if (width != 0) spec += std::to_string(width);
+        size_t precision = fieldLimit;
+        if (!part.empty() && part.front() == '.') {
+            part.remove_prefix(1);
+            precision = takeLength();
+            spec += '.' + std::to_string(precision);
+        }
+        if (!part.empty() && std::string_view("hlL").find(part.front()) != std::string_view::npos) {
+            part.remove_prefix(1);
+        }
+        if (part.substr(0, 3) == "I64") part.remove_prefix(3);
+
+        const char conversion = part.empty() ? '\0' : part.front();
+        const auto& arg = args[argIndex];
+        char buffer[outputLimit + 1]{};
+        switch (conversion) {
+        case 'd': case 'i':
+            std::snprintf(buffer, sizeof(buffer), (spec + "lld").c_str(),
+                          static_cast<long long>(arg.asInt64()));
+            break;
+        case 'u': case 'o': case 'x': case 'X':
+            std::snprintf(buffer, sizeof(buffer), (spec + "ll" + conversion).c_str(),
+                          static_cast<unsigned long long>(arg.asInt64()));
+            break;
+        case 'e': case 'E': case 'f': case 'g': case 'G':
+            std::snprintf(buffer, sizeof(buffer), (spec + conversion).c_str(), arg.asReal());
+            break;
+        case 'c': case 'C': case 's': case 'S': {
+            std::string text;
+            if (conversion == 's' || conversion == 'S') {
+                text = arg.asString();
+                text.resize(utf8ByteIndexFromChar(text, precision));
+            } else {
+                const auto code = arg.asInt64();
+                if (code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) {
+                    appendUtf8(text, static_cast<uint32_t>(code));
+                }
+            }
+            const size_t length = utf8CharIndexFromByte(text, text.size());
+            const size_t padding = width > length ? width - length : 0;
+            if (!leftAligned) result.append(std::min(padding, outputLimit), ' ');
+            const size_t remaining = leftAligned ? outputLimit : outputLimit - std::min(padding, outputLimit);
+            result.append(text, 0, utf8ByteIndexFromChar(text, remaining));
+            if (leftAligned) result.append(std::min(padding, outputLimit - std::min(length, outputLimit)), ' ');
+            break;
+        }
+        case 'n': case 'p':
+            break;
+        default:
+            result.append(part);
+            dollar = next;
+            continue;
+        }
+        result += buffer;
+        part.remove_prefix(1);
+        result.append(part);
+        dollar = next;
+    }
+    if (dollar != std::string::npos) result.append(format, dollar, std::string::npos);
+    return result;
+}
+
 // YAYA の文字列疑似配列（text[index, delimiter]）を分解する。
 // 区切り文字は正規表現ではなくリテラル文字列で、空要素も保持する。
 // 空文字列の delimiter は SETDELIM() の既定区切りへ解決してから呼び出す。
@@ -1587,7 +1677,10 @@ Value VM::evaluateUnaryOp(const std::string& op, const Value& operand) {
     if (op == "!") return Value(!operand.toBool() ? 1 : 0);
     if (op == "-") {
         if (operand.isReal()) return Value(-operand.asReal());
-        return Value(-operand.asInt());
+        const auto integer = operand.asInt64();
+        // Match YAYA's 64-bit wrap at the only signed value whose negation is out of range.
+        if (integer == std::numeric_limits<std::int64_t>::min()) return Value(integer);
+        return Value(-integer);
     }
     // 前置 '&'（YAYA 参照演算子）: 汎用フォールバック。
     // 真の参照渡しは Call サイトで tryResolveReference 経由で解決し、参照を取る
@@ -1915,16 +2008,19 @@ void VM::registerBuiltins() {
         return Value(static_cast<int>(utf8Length(args[0].asString())));
     };
     
-    // STRFORM(format, ...) - printf 風の書式整形
-    // 指定子 %d %i %u %s %f %g %e %x %X %o %c %% をサポートし、フラグ/幅/精度を許容する。
-    builtins_["STRFORM"] = [](const std::vector<Value>& args) -> Value {
+    // SPRINTF retains the legacy Ourin percent-format extension.
+    builtins_["SPRINTF"] = [](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value("");
-        std::string format = args[0].asString();
-        return Value(formatPrintf(format, args, 1));
+        return Value(formatPrintf(args[0].asString(), args, 1));
     };
 
-    // SPRINTF(format, ...) - STRFORM と同一動作のエイリアス
-    builtins_["SPRINTF"] = builtins_["STRFORM"];
+    builtins_["STRFORM"] = [](const std::vector<Value>& args) -> Value {
+        if (args.empty()) return Value();
+        if (args[0].getType() != Value::Type::String) return args[0];
+        const auto format = args[0].asString();
+        if (format.find('$') != std::string::npos) return Value(formatStrform(format, args));
+        return Value(formatPrintf(format, args, 1));
+    };
     
     // GETTIME[index] - Get current time component
     // GETTIME([sec[, timezone]]) - 日時を汎用配列で返す（YAYA 準拠）。

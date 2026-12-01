@@ -418,6 +418,7 @@
 		};
 		FB9B89652D3B4A46A677B797 /* Build yaya_core */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);

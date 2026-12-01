@@ -1,5 +1,5 @@
 ; z3 scripts/prove_invariants.smt2
-; Each query asks for a counterexample. Expected output: seven unsat results.
+; Each query asks for a counterexample. Expected output: eight unsat results.
 (set-logic QF_LIA)
 
 ; GhostManager+Window.swift, clampToVisibleScreens: both axes use the same
@@ -138,4 +138,20 @@
 (declare-const optionOffset Real)
 (define-fun placedOrigin () Real (+ referenceOrigin (- referenceAnchor characterAnchor) optionOffset))
 (assert (not (= (+ placedOrigin characterAnchor) (+ referenceOrigin referenceAnchor optionOffset))))
+(check-sat)
+
+; VM::evaluateUnaryOp: the explicit minimum-value branch preserves YAYA's
+; signed wrap without relying on undefined C++ signed overflow.
+(reset)
+(set-logic QF_BV)
+(declare-const operand (_ BitVec 64))
+(define-fun zero64 () (_ BitVec 64) #x0000000000000000)
+(define-fun minimum64 () (_ BitVec 64) #x8000000000000000)
+(define-fun unaryMinus ((x (_ BitVec 64))) (_ BitVec 64)
+    (ite (= x minimum64) x (bvneg x)))
+(assert (not (and
+    (= (unaryMinus operand) (bvneg operand))
+    (= (unaryMinus (unaryMinus operand)) operand)
+    (=> (and (distinct operand zero64) (distinct operand minimum64))
+        (xor (bvslt operand zero64) (bvslt (unaryMinus operand) zero64))))))
 (check-sat)

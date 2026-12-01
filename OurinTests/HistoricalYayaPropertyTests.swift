@@ -104,6 +104,42 @@ struct HistoricalYayaPropertyTests {
         try check(examples)
     }
 
+    @Test func strformExpandsEmilyDatesAndPreservesLegacyPercentFormats() throws {
+        let dates = [0, 1, 9, 10, 59].map { value in
+            let fields = [value, 1, 10, value].map { String($0).count == 1 ? "0\($0)" : String($0) }
+            return Example(body: "STRFORM('$04d/$02d/$02d $02d:$02d', 2026, \(value), 1, 10, \(value))",
+                           expected: "2026/\(fields[0])/\(fields[1]) \(fields[2]):\(fields[3])")
+        }
+        let examples = [
+            Example(body: "STRFORM('$d|$u|$#x|$I64d', -2147483649, -1, 4294967296, 9223372036854775807)",
+                    expected: "-2147483649|18446744073709551615|0x100000000|9223372036854775807"),
+            Example(body: "STRFORM('[$+05d|$-5i|$.2f|$.2E]', 7, -3, 1.25, 0.125)",
+                    expected: "[+0007|-3   |1.25|1.25E-01]"),
+            Example(body: "STRFORM('[$5.2s|$-4S|$c|$C]', '桜🙂鈴', '鈴', 65, 26716)",
+                    expected: "[   桜🙂|鈴   |A|桜]"),
+            Example(body: "STRFORM('A$$d|$n|$p|$q|$d|$02d %x', 1, 2, 3, 4, 5, 6)",
+                    expected: "A2|||q|6|$02d %x"),
+            Example(body: "STRFORM('a$$b$04d%')", expected: "a$$b$04d%"),
+            Example(body: "STRFORM('$02d/%04d/$d', 5, 7, 3)", expected: "05/%04d/7"),
+            Example(body: "STRFORM('$2147483647d/$d', 12, 3)",
+                    expected: String(repeating: " ", count: 1023) + "/3"),
+            Example(body: "STRFORM('date %04d %-4s %%', 12, 'ab')", expected: "date 0012 ab   %"),
+            Example(body: "SPRINTF('USD $%04d %.1f%%', 12, 3.25)", expected: "USD $0012 3.2%"),
+        ]
+        try check(dates + examples)
+    }
+
+    @Test func unaryNegationKeepsIntegerPrecision() throws {
+        let values: [Int64] = [0, 1, 2_147_483_647, 2_147_483_648, 2_147_483_649, 4_294_967_296, .max]
+        let examples = values.flatMap { value in
+            [Example(body: "'' + (-\(value))", expected: String(-value)),
+             Example(body: "'' + (-(-\(value)))", expected: String(value))]
+        }
+        try check(examples + [
+            Example(body: "'' + (-(0 - 9223372036854775807 - 1))", expected: String(Int64.min)),
+        ])
+    }
+
     // Fixes: 4a695cf, 691fd98.
     @Test func nestedReferencesWriteBackOnlyToTheirTargets() throws {
         let cells = ["a", "b", "c", "d", "e", "f"]
