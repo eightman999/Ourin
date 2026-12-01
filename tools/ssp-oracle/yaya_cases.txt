@@ -1,0 +1,620 @@
+# YAYA の比較用ケース。
+# "## <id> <category>" の行で区切り、続く行を関数本体にする。
+# 本体は出力候補をちょうど 1 つだけ持つように書く（候補が複数あると YAYA は無作為に選ぶ）。
+# 公式 yaya.dll（SSP 2.9.41 同梱）の戻り値を正解として fixture に記録する。
+
+## str_strlen_ascii string
+STRLEN('abcdef')
+## str_strlen_japanese string
+STRLEN('あいうえお')
+## str_strlen_mixed string
+STRLEN('aあbい') + ',' + STRLEN('')
+## str_substr_basic string
+SUBSTR('abcdef', 2, 3)
+## str_substr_japanese string
+SUBSTR('あいうえお', 1, 2)
+## str_substr_overrun string
+'[' + SUBSTR('abc', 1, 10) + ']'
+## str_substr_start_past_end string
+'[' + SUBSTR('abc', 5, 2) + ']'
+## str_substr_negative_start string
+'[' + SUBSTR('abcdef', -2, 2) + ']'
+## str_substr_zero_length string
+'[' + SUBSTR('abcdef', 2, 0) + ']'
+## str_substr_negative_length string
+'[' + SUBSTR('abcdef', 2, -1) + ']'
+## str_strstr_basic string
+STRSTR('abcabc', 'c', 0) + ',' + STRSTR('abcabc', 'c', 3) + ',' + STRSTR('abcabc', 'z', 0)
+## str_strstr_japanese string
+STRSTR('あいうあいう', 'う', 3)
+## str_strstr_empty_needle string
+STRSTR('abc', '', 0)
+## str_replace_basic string
+REPLACE('a-b-c', '-', '+')
+## str_replace_empty_target string
+'[' + REPLACE('abc', '', 'x') + ']'
+## str_replace_count string
+REPLACE('aaaa', 'a', 'b', 2)
+## str_replace_overlapping string
+REPLACE('aaaa', 'aa', 'b')
+## str_toupper_tolower string
+TOUPPER('abcXYZあ') + ',' + TOLOWER('ABCxyzＡ')
+## str_erase string
+ERASE('abcdef', 1, 2)
+## str_erase_overrun string
+ERASE('abcdef', 4, 10)
+## str_insert string
+INSERT('abcdef', 2, 'XY')
+## str_insert_past_end string
+INSERT('abc', 10, 'XY')
+## str_insert_negative string
+INSERT('abc', -1, 'XY')
+## str_cutspace string
+'[' + CUTSPACE('  a b  ') + ']'
+## str_cutspace_fullwidth string
+'[' + CUTSPACE('　a　') + ']'
+## str_cutspace_tabs_newlines string
+'[' + CUTSPACE(CHR(9) + 'a' + CHR(13) + CHR(10)) + ']'
+## str_zen2han_default string
+ZEN2HAN('ＡＢＣ１２３　アイウ')
+## str_zen2han_num string
+ZEN2HAN('ＡＢＣ１２３', 'num')
+## str_zen2han_alpha string
+ZEN2HAN('ＡＢＣ１２３', 'alpha')
+## str_zen2han_kana string
+ZEN2HAN('アイウガパ', 'kana')
+## str_han2zen_default string
+HAN2ZEN('ABC123 ｱｲｳ')
+## str_han2zen_num string
+HAN2ZEN('ABC123', 'num')
+## str_han2zen_kana_dakuten string
+HAN2ZEN('ｶﾞﾊﾟ', 'kana')
+## str_chr_chrcode string
+CHR(65) + CHR(0x3042) + ',' + CHRCODE('A') + ',' + CHRCODE('あ')
+## str_chrcode_index string
+CHRCODE('abc', 1)
+## str_chr_multiple string
+CHR(65, 66, 67)
+## str_getstrbytes string
+GETSTRBYTES('aあ') + ',' + GETSTRBYTES('aあ', 'UTF-8') + ',' + GETSTRBYTES('aあ', 'Shift_JIS')
+## str_tohexstr string
+TOHEXSTR(255) + ',' + TOHEXSTR(-1) + ',' + TOHEXSTR(0)
+## str_tohexstr_width string
+TOHEXSTR(255, 4)
+## str_hexstrtoi string
+HEXSTRTOI('ff') + ',' + HEXSTRTOI('FF') + ',' + HEXSTRTOI('0x10') + ',' + HEXSTRTOI('zz')
+## str_tobinstr string
+TOBINSTR(5) + ',' + TOBINSTR(0)
+## str_binstrtoi string
+BINSTRTOI('101') + ',' + BINSTRTOI('2')
+## str_strencode_url string
+STRENCODE('a b&あ', 'UTF-8', 'url')
+## str_strdecode_url string
+STRDECODE('a%20b%26%E3%81%82', 'UTF-8', 'url')
+## str_strencode_base64 string
+STRENCODE('hello あ', 'UTF-8', 'base64')
+## str_strdecode_base64 string
+STRDECODE('aGVsbG8g44GC', 'UTF-8', 'base64')
+## str_strencode_html string
+STRENCODE('<a href="x">&</a>', 'UTF-8', 'html')
+## str_getstrurlencode string
+GETSTRURLENCODE('a b/あ', 'UTF-8')
+## str_getstrurldecode string
+GETSTRURLDECODE('a+b%2F%E3%81%82', 'UTF-8')
+## str_strdigest_md5 string
+STRDIGEST('abc', 'md5')
+## str_strdigest_sha1 string
+STRDIGEST('abc', 'sha1')
+## str_strdigest_crc32 string
+STRDIGEST('abc', 'crc32')
+## str_strdigest_sha256 string
+STRDIGEST('abc', 'sha256')
+## str_strdigest_japanese string
+STRDIGEST('あ', 'md5')
+## str_splitpath string
+_p = SPLITPATH('C:\dir\sub\file.txt')
+ARRAYSIZE(_p) + ':' + _p[0] + '|' + _p[1] + '|' + _p[2] + '|' + _p[3]
+## str_isintstr string
+ISINTSTR('123') + ISINTSTR('-5') + ISINTSTR('1.5') + ISINTSTR('abc') + ISINTSTR('') + ISINTSTR('0x10')
+## str_isrealstr string
+ISREALSTR('1.5') + ISREALSTR('1') + ISREALSTR('-0.5') + ISREALSTR('1e3') + ISREALSTR('x')
+## str_strform string
+STRFORM('$%5d$', 12)
+## str_strform_multiple string
+STRFORM('$%s-%d$', 'a', 3)
+## str_lso string
+_x = 'abc' + 'def'
+LSO
+## str_multiply string
+'ab' * 3
+## str_compare_lexical string
+('abc' < 'abd') + ',' + ('b' > 'a') + ',' + ('a' == 'a') + ',' + ('A' == 'a')
+## str_contains_operator string
+('bc' _in_ 'abcd') + ',' + ('x' _in_ 'abcd') + ',' + ('x' !_in_ 'abcd')
+## str_concat_number string
+'a' + 1 + 2
+## str_number_concat_order string
+1 + 2 + 'a'
+## str_embedded_expr string
+_x = 3
+"x=%(_x + 1)"
+## str_embedded_function string
+"len=%(STRLEN('abc'))"
+## str_double_quote_escape string
+"a""b"
+## str_single_quote_escape string
+'a''b'
+## str_backslash_literal string
+'\n\t' + "\\"
+## str_percent_literal string
+"100%"
+## num_int_division number
+(7 / 2) + ',' + (-7 / 2) + ',' + (7 % 3) + ',' + (-7 % 3)
+## num_real_division number
+7.0 / 2
+## num_real_output_third number
+1.0 / 3
+## num_real_output_whole number
+2.0 + 1
+## num_real_output_large number
+1234567.0 * 10
+## num_real_output_small number
+0.0001 * 1
+## num_real_output_negative number
+-1.5 * 2
+## num_int_real_mix number
+1 + 0.5
+## num_string_auto_convert number
+'3' * 2
+## num_string_plus_int number
+'3' + 2
+## num_toint number
+TOINT('42') + ',' + TOINT('4.9') + ',' + TOINT('-4.9') + ',' + TOINT('abc') + ',' + TOINT('12abc') + ',' + TOINT(4.9)
+## num_toint_hex number
+TOINT('0x1F') + ',' + TOINT('0b101')
+## num_toreal number
+TOREAL('1.5') + ',' + TOREAL('3') + ',' + TOREAL('x')
+## num_tostr number
+TOSTR(12) + TOSTR(1.25)
+## num_round_ceil_floor number
+ROUND(2.5) + ',' + ROUND(-2.5) + ',' + CEIL(1.1) + ',' + FLOOR(-1.1) + ',' + ROUND(3)
+## num_sqrt_pow number
+SQRT(16) + ',' + POW(2, 10) + ',' + POW(2, 0.5)
+## num_trig number
+SIN(0) + ',' + COS(0) + ',' + TAN(0)
+## num_bitwise number
+BITWISE_AND(12, 10) + ',' + BITWISE_OR(12, 10) + ',' + BITWISE_XOR(12, 10) + ',' + BITWISE_NOT(0) + ',' + BITWISE_SHIFT(1, 4) + ',' + BITWISE_SHIFT(16, -2)
+## num_compare_int_string number
+(10 == '10') + ',' + (2 < 10) + ',' + ('2' < '10')
+## num_unary number
+_x = 5
+-_x + ',' + !0 + ',' + !5
+## num_increment number
+_x = 5
+_x++
+_x += 10
+_x -= 3
+_x *= 2
+_x /= 3
+_x
+## num_modulo_assign number
+_x = 17
+_x %= 5
+_x
+## num_precedence number
+1 + 2 * 3 - 4 / 2
+## num_parens number
+(1 + 2) * 3
+## num_logical number
+(1 && 0) + ',' + (1 || 0) + ',' + (0 || 0) + ',' + (2 && 3)
+## num_comparison_chain number
+(3 > 2) + ',' + (3 >= 3) + ',' + (2 != 3) + ',' + (2 <= 1)
+## num_int_overflow number
+2147483647 + 1
+## num_large_int number
+9999999999 + 1
+## num_hex_literal number
+0x10 + 0b11
+## num_negative_literal number
+-5 + 3
+## num_real_compare number
+(0.1 + 0.2 == 0.3) + ',' + (1.0 == 1)
+## num_string_real number
+'1.5' + 1
+## num_divide_by_zero number
+'[' + (1 / 0) + ']'
+## num_modulo_by_zero number
+'[' + (1 % 0) + ']'
+## arr_comma_size array
+_a = (1, 2, 3)
+ARRAYSIZE(_a)
+## arr_index array
+_a = ('a', 'b', 'c')
+_a[0] + _a[2]
+## arr_index_out_of_range array
+_a = ('a', 'b')
+'[' + _a[5] + ']'
+## arr_negative_index array
+_a = ('a', 'b', 'c')
+'[' + _a[-1] + ']'
+## arr_assign_extends array
+_a = ('a')
+_a[3] = 'd'
+ARRAYSIZE(_a) + ':' + _a[3]
+## arr_slice array
+_a = (0, 1, 2, 3, 4)
+_b = _a[1, 3]
+ARRAYSIZE(_b) + ':' + _b[0] + _b[1]
+## arr_nested_flatten array
+_a = (1, (2, 3), 4)
+ARRAYSIZE(_a)
+## arr_empty array
+_a = IARRAY
+ARRAYSIZE(_a)
+## arr_append_comma array
+_a = (1, 2)
+_a = (_a, 3)
+ARRAYSIZE(_a) + ':' + _a[2]
+## arr_split_basic array
+_a = SPLIT('a,b,,c', ',')
+ARRAYSIZE(_a) + ':' + _a[2] + _a[3]
+## arr_split_limit array
+_a = SPLIT('a,b,c,d', ',', 2)
+ARRAYSIZE(_a) + ':' + _a[1]
+## arr_split_empty_string array
+ARRAYSIZE(SPLIT('', ','))
+## arr_split_multichar array
+_a = SPLIT('a<>b<>c', '<>')
+ARRAYSIZE(_a) + ':' + _a[1]
+## arr_split_empty_delim array
+ARRAYSIZE(SPLIT('abc', ''))
+## arr_string_index_comma array
+_s = 'a,b,c'
+_s[1]
+## arr_string_index_delim array
+_s = 'a|b|c'
+_s[2, '|']
+## arr_string_assign_index array
+_s = 'a,b,c'
+_s[1] = 'X'
+_s
+## arr_setdelim array
+_s = 'a:b:c'
+_d = SETDELIM(_s, ':')
+_s[1] + ',' + GETDELIM(_s)
+## arr_asearch array
+_a = ('a', 'b', 'c', 'b')
+ASEARCH('b', _a) + ',' + ASEARCH('z', _a)
+## arr_asearchex array
+_a = ('a', 'b', 'c', 'b')
+_r = ASEARCHEX('b', _a)
+ARRAYSIZE(_r) + ':' + _r[0] + _r[1]
+## arr_asort_string array
+_a = ASORT('string', ('c', 'a', 'b'))
+_a[0] + _a[1] + _a[2]
+## arr_asort_int_desc array
+_a = ASORT('int,descend', (3, 10, 1))
+_a[0] + ',' + _a[1] + ',' + _a[2]
+## arr_asort_index array
+_a = ASORT('string,index', ('c', 'a', 'b'))
+_a[0] + _a[1] + _a[2]
+## arr_arraydedup array
+_a = ARRAYDEDUP(('a', 'b', 'a', 'c', 'b'))
+ARRAYSIZE(_a) + ':' + _a[0] + _a[1] + _a[2]
+## arr_foreach array
+_r = ''
+foreach ('a', 'b', 'c'); _v {
+	_r += _v
+}
+_r
+## arr_foreach_string array
+_r = ''
+_s = 'x,y,z'
+foreach _s; _v {
+	_r += _v + '.'
+}
+_r
+## arr_search_nonnegative array
+_a = ('a', 'b')
+ASEARCH('a', _a) >= 0
+## arr_arraysize_string array
+ARRAYSIZE('a,b,c') + ',' + ARRAYSIZE('abc') + ',' + ARRAYSIZE('')
+## arr_mixed_types array
+_a = (1, 'x', 2.5)
+GETTYPE(_a[0]) + ',' + GETTYPE(_a[1]) + ',' + GETTYPE(_a[2])
+## arr_erasevar_element array
+_a = (1, 2, 3)
+_a[1] = IARRAY
+ARRAYSIZE(_a)
+## hash_missing_key hash
+_h = IHASH
+'[' + _h['none'] + ']'
+## hash_int_key hash
+_h = IHASH
+_h[1] = 'one'
+_h['1']
+## type_gettype type
+GETTYPE(1) + ',' + GETTYPE(1.5) + ',' + GETTYPE('a') + ',' + GETTYPE((1, 2)) + ',' + GETTYPE(IHASH)
+## type_gettypeex type
+_x = 1
+GETTYPEEX('_x') + ',' + GETTYPEEX('_undefined_var')
+## type_cvint type
+_x = '42'
+_d = CVINT(_x)
+GETTYPE(_x) + ':' + _x
+## type_cvstr type
+_x = 42
+_d = CVSTR(_x)
+GETTYPE(_x) + ':' + _x
+## type_cvreal type
+_x = '2'
+_d = CVREAL(_x)
+GETTYPE(_x) + ':' + _x
+## type_toauto type
+GETTYPE(TOAUTO('12')) + ',' + GETTYPE(TOAUTO('1.5')) + ',' + GETTYPE(TOAUTO('x'))
+## type_cvauto type
+_x = '7'
+_d = CVAUTO(_x)
+GETTYPE(_x)
+## type_empty_var type
+GETTYPE(_never_assigned) + ',[' + _never_assigned + ']'
+## type_isvar_isfunc type
+_x = 1
+ISVAR('_x') + ',' + ISVAR('_none') + ',' + ISFUNC('STRLEN') + ',' + ISFUNC('NoSuchFunction') + ',' + ISFUNC('Helper')
+## type_bool_output type
+(1 == 1) + ',' + GETTYPE(1 == 1)
+## re_search re
+RE_SEARCH('abc123def', '[0-9]+') + ',' + RE_GETSTR[0] + ',' + RE_GETPOS[0] + ',' + RE_GETLEN[0]
+## re_match re
+RE_MATCH('abc', 'a.c') + ',' + RE_MATCH('abcd', 'a.c') + ',' + RE_MATCH('xabc', 'a.c')
+## re_groups re
+_d = RE_SEARCH('key=value', '(\w+)=(\w+)')
+RE_GETSTR[1] + '|' + RE_GETSTR[2] + '|' + ARRAYSIZE(RE_GETSTR)
+## re_grep re
+RE_GREP('a1b22c333', '[0-9]+') + ',' + RE_GETSTR[2]
+## re_replace re
+RE_REPLACE('a1b22c333', '[0-9]+', '#')
+## re_replace_backref re
+RE_REPLACE('john smith', '(\w+) (\w+)', '$2 $1')
+## re_replaceex re
+RE_REPLACEEX('a1b2', '([a-z])([0-9])', '$2$1')
+## re_split re
+_a = RE_SPLIT('a1b22c', '[0-9]+')
+ARRAYSIZE(_a) + ':' + _a[0] + _a[1] + _a[2]
+## re_japanese re
+RE_SEARCH('こんにちは世界', '世.') + ',' + RE_GETSTR[0] + ',' + RE_GETPOS[0]
+## re_case_insensitive re
+_d = RE_OPTION('i')
+_r = RE_SEARCH('ABC', 'b')
+_d = RE_OPTION('')
+_r
+## re_no_match_clears re
+_d = RE_SEARCH('abc', 'b')
+_d = RE_SEARCH('abc', 'z')
+ARRAYSIZE(RE_GETSTR)
+## re_asearch re
+_a = ('apple', 'banana', 'cherry')
+RE_ASEARCH('an', _a) + ',' + RE_ASEARCH('zz', _a)
+## re_asearchex re
+_a = ('apple', 'banana', 'cherry', 'mango')
+_r = RE_ASEARCHEX('an', _a)
+ARRAYSIZE(_r) + ':' + _r[0] + _r[1]
+## re_greedy re
+_d = RE_SEARCH('<a><b>', '<.+>')
+RE_GETSTR[0]
+## re_lazy re
+_d = RE_SEARCH('<a><b>', '<.+?>')
+RE_GETSTR[0]
+## re_anchor re
+RE_SEARCH('abc', '^b') + ',' + RE_SEARCH('abc', 'c$')
+## re_replace_empty_match re
+RE_REPLACE('abc', 'x*', '-')
+## ctl_if_else control
+_x = 5
+if _x > 3 {
+	'big'
+}
+else {
+	'small'
+}
+## ctl_elseif control
+_x = 2
+if _x == 1 {
+	'one'
+}
+elseif _x == 2 {
+	'two'
+}
+else {
+	'other'
+}
+## ctl_if_string_truthy control
+_r = ''
+if 'a' { _r += 'A' }
+if '' { _r += 'B' }
+if '0' { _r += 'C' }
+if 0.0 { _r += 'D' }
+_r + '.'
+## ctl_while control
+_i = 0
+_r = ''
+while _i < 4 {
+	_r += _i
+	_i++
+}
+_r
+## ctl_for control
+_r = ''
+for _i = 0; _i < 3; _i++ {
+	_r += _i
+}
+_r
+## ctl_break_continue control
+_r = ''
+for _i = 0; _i < 6; _i++ {
+	if _i == 1 { continue }
+	if _i == 4 { break }
+	_r += _i
+}
+_r
+## ctl_case_when control
+_x = 2
+case _x {
+	when 1 { 'one' }
+	when 2, 3 { 'two-three' }
+	others { 'other' }
+}
+## ctl_case_when_range control
+_x = 7
+case _x {
+	when 1-5 { 'low' }
+	when 6-10 { 'high' }
+	others { 'other' }
+}
+## ctl_case_string control
+_x = 'b'
+case _x {
+	when 'a' { 'A' }
+	when 'b' { 'B' }
+	others { 'O' }
+}
+## ctl_switch control
+_x = 1
+switch _x {
+	'zero'
+	'one'
+	'two'
+}
+## ctl_nested_function control
+'[' + Helper('x') + ']'
+## ctl_argv control
+Helper2('a', 'b', 3)
+## ctl_return_value_type control
+GETTYPE(ReturnInt)
+## ctl_void control
+_r = 'kept'
+_d = VoidFunc
+_r
+## ctl_sequential_output control
+_r = ''
+for _i = 0; _i < 3; _i++ {
+	_r += SeqFunc
+}
+_r
+## ctl_join_output control
+JoinFunc
+## ctl_empty_function control
+'[' + EmptyFunc + ']'
+## ctl_global_var control
+_d = GlobalSetter
+global_probe_value + '|' + GETTYPE(global_probe_value)
+## ctl_local_scope control
+_x = 'outer'
+{
+	_x = 'inner'
+}
+_x
+## ctl_local_shadow_on_call control
+_x = 'caller'
+_d = LocalShadow
+_x
+## ctl_string_switch_index control
+_x = '2'
+switch _x {
+	'zero'
+	'one'
+	'two'
+}
+## ctl_eval control
+EVAL('1 + 2') + ',' + EVAL("'a' + 'b'")
+## ctl_isevaluable control
+ISEVALUABLE('1 + 2') + ',' + ISEVALUABLE('1 +')
+## ctl_lettoname control
+_name = LETTONAME('Helper')
+_name
+## ctl_recursion control
+Factorial(6)
+## ctl_percent_argv_embed control
+Helper3('x', 'y')
+## ctl_dynamic_call control
+_f = 'Helper'
+EVAL(_f + "('dyn')")
+## json_parse json
+_h = PARSEJSON('{"a":1,"b":"x","c":[1,2,3]}')
+GETTYPE(_h) + ':' + _h['a'] + _h['b']
+## json_parse_array json
+_a = PARSEJSON('[1,"two",3.5]')
+ARRAYSIZE(_a) + ':' + _a[1] + ',' + GETTYPE(_a[2])
+## json_dump_array json
+DUMPJSON((1, 'a', 2.5))
+## json_dump_hash json
+_h = IHASH
+_h['k'] = 'v'
+DUMPJSON(_h)
+## json_dump_string_escape json
+DUMPJSON('a"b\c' + CHR(10))
+## json_parse_unicode json
+_h = PARSEJSON('{"s":"\u3042"}')
+_h['s']
+## json_parse_bool_null json
+_a = PARSEJSON('[true,false,null]')
+ARRAYSIZE(_a) + ':' + _a[0] + ',' + _a[1] + ',' + GETTYPE(_a[2])
+## misc_parseheader misc
+_h = PARSEHEADER("GET SHIORI/3.0\r\nID: OnBoot\r\nReference0: x\r\n\r\n")
+GETTYPE(_h)
+## misc_getsetting misc
+GETTYPE(GETSETTING('coreinfo.version'))
+## misc_getsecount misc
+GETTYPE(GETSECCOUNT)
+## misc_gettime_size misc
+ARRAYSIZE(GETTIME)
+## misc_gettime_epoch misc
+_t = GETTIME(0)
+_t[0] < 1971
+## misc_getseccount_args misc
+GETSECCOUNT(2000, 1, 1, 0, 0, 0) - GETSECCOUNT(2000, 1, 2, 0, 0, 0)
+## misc_rand_range misc
+_ok = 1
+for _i = 0; _i < 50; _i++ {
+	_r = RAND(3)
+	if _r < 0 || _r > 2 { _ok = 0 }
+}
+_ok
+## misc_srand_repeat misc
+_d = SRAND(123)
+_a = RAND(1000000)
+_d = SRAND(123)
+_b = RAND(1000000)
+_a == _b
+## misc_chr_zero misc
+STRLEN('a' + CHR(0) + 'b')
+## misc_getenv misc
+GETTYPE(GETENV('PATH'))
+## misc_eval_undefined misc
+'[' + EVAL('NoSuchFunctionXYZ') + ']'
+## num_log_only number
+LOG(1) + ',' + LOG10(1000)
+## str_nested_embed_simple string
+_x = 2
+"a%(_x * 2)b%(_x)c"
+## hash_basic hash
+_h = IHASH
+_h['a'] = 1
+_h['b'] = 2
+HASH_SIZE(_h) + ':' + _h['a'] + _h['b']
+## hash_exist hash
+_h = IHASH
+_h['k'] = 'v'
+HASH_EXIST(_h, 'k') + ',' + HASH_EXIST(_h, 'z')
+## hash_keys_sorted hash
+_h = IHASH
+_h['b'] = 2
+_h['a'] = 1
+_k = ASORT('string', HASH_KEYS(_h))
+_k[0] + _k[1]
+## hash_values_sum hash
+_h = IHASH
+_h['x'] = 3
+_h['y'] = 4
+_v = HASH_VALUES(_h)
+_v[0] + _v[1]

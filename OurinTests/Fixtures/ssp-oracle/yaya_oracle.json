@@ -1,0 +1,1515 @@
+{
+ "reference": {
+  "product": "official YAYA Tc608-6 yaya.dll (github.com/YAYA-shiori/yaya-shiori release Tc608-6)",
+  "sha256": "1a6470a1635b85e31713e3739a34046a8c7464852e2039f35c261bb799e4b7ce",
+  "runner": "tools/ssp-oracle/shiori_probe.exe on CrossOver 26.3"
+ },
+ "support": "Helper\n{\n\t'h:' + _argv[0]\n}\n\nHelper2\n{\n\t_argc + ':' + _argv[0] + _argv[1] + _argv[2]\n}\n\nHelper3\n{\n\t\"%(_argv[1])-%(_argv[0])\"\n}\n\nReturnInt\n{\n\t42\n}\n\nVoidFunc : void\n{\n\t_r = 'changed'\n}\n\nSeqFunc : sequential\n{\n\t'a'\n\t'b'\n\t'c'\n}\n\nJoinFunc\n{\n\t'a'\n\t--\n\t'b'\n\t--\n\t'c'\n}\n\nEmptyFunc\n{\n}\n\nGlobalSetter\n{\n\tglobal_probe_value = 'g'\n}\n\nLocalShadow\n{\n\t_x = 'callee'\n}\n\nFactorial\n{\n\tif _argv[0] <= 1 {\n\t\t1\n\t}\n\telse {\n\t\t_argv[0] * Factorial(_argv[0] - 1)\n\t}\n}\n",
+ "cases": [
+  {
+   "id": "str_strlen_ascii",
+   "category": "string",
+   "body": "STRLEN('abcdef')",
+   "expected": "6",
+   "expectedType": 1
+  },
+  {
+   "id": "str_strlen_japanese",
+   "category": "string",
+   "body": "STRLEN('あいうえお')",
+   "expected": "5",
+   "expectedType": 1
+  },
+  {
+   "id": "str_strlen_mixed",
+   "category": "string",
+   "body": "STRLEN('aあbい') + ',' + STRLEN('')",
+   "expected": "4,0",
+   "expectedType": 3
+  },
+  {
+   "id": "str_substr_basic",
+   "category": "string",
+   "body": "SUBSTR('abcdef', 2, 3)",
+   "expected": "cde",
+   "expectedType": 3
+  },
+  {
+   "id": "str_substr_japanese",
+   "category": "string",
+   "body": "SUBSTR('あいうえお', 1, 2)",
+   "expected": "いう",
+   "expectedType": 3
+  },
+  {
+   "id": "str_substr_overrun",
+   "category": "string",
+   "body": "'[' + SUBSTR('abc', 1, 10) + ']'",
+   "expected": "[bc]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_substr_start_past_end",
+   "category": "string",
+   "body": "'[' + SUBSTR('abc', 5, 2) + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_substr_negative_start",
+   "category": "string",
+   "body": "'[' + SUBSTR('abcdef', -2, 2) + ']'",
+   "expected": "[ef]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_substr_zero_length",
+   "category": "string",
+   "body": "'[' + SUBSTR('abcdef', 2, 0) + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_substr_negative_length",
+   "category": "string",
+   "body": "'[' + SUBSTR('abcdef', 2, -1) + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strstr_basic",
+   "category": "string",
+   "body": "STRSTR('abcabc', 'c', 0) + ',' + STRSTR('abcabc', 'c', 3) + ',' + STRSTR('abcabc', 'z', 0)",
+   "expected": "2,5,-1",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strstr_japanese",
+   "category": "string",
+   "body": "STRSTR('あいうあいう', 'う', 3)",
+   "expected": "5",
+   "expectedType": 1
+  },
+  {
+   "id": "str_strstr_empty_needle",
+   "category": "string",
+   "body": "STRSTR('abc', '', 0)",
+   "expected": "0",
+   "expectedType": 1
+  },
+  {
+   "id": "str_replace_basic",
+   "category": "string",
+   "body": "REPLACE('a-b-c', '-', '+')",
+   "expected": "a+b+c",
+   "expectedType": 3
+  },
+  {
+   "id": "str_replace_empty_target",
+   "category": "string",
+   "body": "'[' + REPLACE('abc', '', 'x') + ']'",
+   "expected": "[abc]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_replace_count",
+   "category": "string",
+   "body": "REPLACE('aaaa', 'a', 'b', 2)",
+   "expected": "bbaa",
+   "expectedType": 3
+  },
+  {
+   "id": "str_replace_overlapping",
+   "category": "string",
+   "body": "REPLACE('aaaa', 'aa', 'b')",
+   "expected": "bb",
+   "expectedType": 3
+  },
+  {
+   "id": "str_toupper_tolower",
+   "category": "string",
+   "body": "TOUPPER('abcXYZあ') + ',' + TOLOWER('ABCxyzＡ')",
+   "expected": "ABCXYZあ,abcxyzＡ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_erase",
+   "category": "string",
+   "body": "ERASE('abcdef', 1, 2)",
+   "expected": "adef",
+   "expectedType": 3
+  },
+  {
+   "id": "str_erase_overrun",
+   "category": "string",
+   "body": "ERASE('abcdef', 4, 10)",
+   "expected": "abcd",
+   "expectedType": 3
+  },
+  {
+   "id": "str_insert",
+   "category": "string",
+   "body": "INSERT('abcdef', 2, 'XY')",
+   "expected": "abXYcdef",
+   "expectedType": 3
+  },
+  {
+   "id": "str_insert_past_end",
+   "category": "string",
+   "body": "INSERT('abc', 10, 'XY')",
+   "expected": "abcXY",
+   "expectedType": 3
+  },
+  {
+   "id": "str_insert_negative",
+   "category": "string",
+   "body": "INSERT('abc', -1, 'XY')",
+   "expected": "abXYc",
+   "expectedType": 3
+  },
+  {
+   "id": "str_cutspace",
+   "category": "string",
+   "body": "'[' + CUTSPACE('  a b  ') + ']'",
+   "expected": "[a b]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_cutspace_fullwidth",
+   "category": "string",
+   "body": "'[' + CUTSPACE('　a　') + ']'",
+   "expected": "[a]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_cutspace_tabs_newlines",
+   "category": "string",
+   "body": "'[' + CUTSPACE(CHR(9) + 'a' + CHR(13) + CHR(10)) + ']'",
+   "expected": "[a\r\n]",
+   "expectedType": 3
+  },
+  {
+   "id": "str_zen2han_default",
+   "category": "string",
+   "body": "ZEN2HAN('ＡＢＣ１２３　アイウ')",
+   "expected": "ABC123 ｱｲｳ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_zen2han_num",
+   "category": "string",
+   "body": "ZEN2HAN('ＡＢＣ１２３', 'num')",
+   "expected": "ＡＢＣ123",
+   "expectedType": 3
+  },
+  {
+   "id": "str_zen2han_alpha",
+   "category": "string",
+   "body": "ZEN2HAN('ＡＢＣ１２３', 'alpha')",
+   "expected": "ABC１２３",
+   "expectedType": 3
+  },
+  {
+   "id": "str_zen2han_kana",
+   "category": "string",
+   "body": "ZEN2HAN('アイウガパ', 'kana')",
+   "expected": "ｱｲｳｶﾞﾊﾟ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_han2zen_default",
+   "category": "string",
+   "body": "HAN2ZEN('ABC123 ｱｲｳ')",
+   "expected": "ＡＢＣ１２３　アイウ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_han2zen_num",
+   "category": "string",
+   "body": "HAN2ZEN('ABC123', 'num')",
+   "expected": "ABC１２３",
+   "expectedType": 3
+  },
+  {
+   "id": "str_han2zen_kana_dakuten",
+   "category": "string",
+   "body": "HAN2ZEN('ｶﾞﾊﾟ', 'kana')",
+   "expected": "ガパ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_chr_chrcode",
+   "category": "string",
+   "body": "CHR(65) + CHR(0x3042) + ',' + CHRCODE('A') + ',' + CHRCODE('あ')",
+   "expected": "Aあ,65,12354",
+   "expectedType": 3
+  },
+  {
+   "id": "str_chrcode_index",
+   "category": "string",
+   "body": "CHRCODE('abc', 1)",
+   "expected": "98",
+   "expectedType": 1
+  },
+  {
+   "id": "str_chr_multiple",
+   "category": "string",
+   "body": "CHR(65, 66, 67)",
+   "expected": "ABC",
+   "expectedType": 3
+  },
+  {
+   "id": "str_getstrbytes",
+   "category": "string",
+   "body": "GETSTRBYTES('aあ') + ',' + GETSTRBYTES('aあ', 'UTF-8') + ',' + GETSTRBYTES('aあ', 'Shift_JIS')",
+   "expected": "3,4,3",
+   "expectedType": 3
+  },
+  {
+   "id": "str_tohexstr",
+   "category": "string",
+   "body": "TOHEXSTR(255) + ',' + TOHEXSTR(-1) + ',' + TOHEXSTR(0)",
+   "expected": "FF,-1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "str_tohexstr_width",
+   "category": "string",
+   "body": "TOHEXSTR(255, 4)",
+   "expected": "FF",
+   "expectedType": 3
+  },
+  {
+   "id": "str_hexstrtoi",
+   "category": "string",
+   "body": "HEXSTRTOI('ff') + ',' + HEXSTRTOI('FF') + ',' + HEXSTRTOI('0x10') + ',' + HEXSTRTOI('zz')",
+   "expected": "255,255,16,0",
+   "expectedType": 3
+  },
+  {
+   "id": "str_tobinstr",
+   "category": "string",
+   "body": "TOBINSTR(5) + ',' + TOBINSTR(0)",
+   "expected": "101,0",
+   "expectedType": 3
+  },
+  {
+   "id": "str_binstrtoi",
+   "category": "string",
+   "body": "BINSTRTOI('101') + ',' + BINSTRTOI('2')",
+   "expected": "5,0",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strencode_url",
+   "category": "string",
+   "body": "STRENCODE('a b&あ', 'UTF-8', 'url')",
+   "expected": "a%20b%26%E3%81%82",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strdecode_url",
+   "category": "string",
+   "body": "STRDECODE('a%20b%26%E3%81%82', 'UTF-8', 'url')",
+   "expected": "a b&あ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strencode_base64",
+   "category": "string",
+   "body": "STRENCODE('hello あ', 'UTF-8', 'base64')",
+   "expected": "aGVsbG8g44GC",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strdecode_base64",
+   "category": "string",
+   "body": "STRDECODE('aGVsbG8g44GC', 'UTF-8', 'base64')",
+   "expected": "hello あ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strencode_html",
+   "category": "string",
+   "body": "STRENCODE('<a href=\"x\">&</a>', 'UTF-8', 'html')",
+   "expected": "%3Ca%20href%3D%22x%22%3E%26%3C%2Fa%3E",
+   "expectedType": 3
+  },
+  {
+   "id": "str_getstrurlencode",
+   "category": "string",
+   "body": "GETSTRURLENCODE('a b/あ', 'UTF-8')",
+   "expected": "a%20b%2F%E3%81%82",
+   "expectedType": 3
+  },
+  {
+   "id": "str_getstrurldecode",
+   "category": "string",
+   "body": "GETSTRURLDECODE('a+b%2F%E3%81%82', 'UTF-8')",
+   "expected": "a+b/あ",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strdigest_md5",
+   "category": "string",
+   "body": "STRDIGEST('abc', 'md5')",
+   "expected": "CE1473CF80C6B3FDA8E3DFC006ADC315",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strdigest_sha1",
+   "category": "string",
+   "body": "STRDIGEST('abc', 'sha1')",
+   "expected": "9F04F41A848514162050E3D68C1A7ABB441DC2B5",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strdigest_crc32",
+   "category": "string",
+   "body": "STRDIGEST('abc', 'crc32')",
+   "expected": "B07A95AD",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strdigest_sha256",
+   "category": "string",
+   "body": "STRDIGEST('abc', 'sha256')",
+   "expected": "13E228567E8249FCE53337F25D7970DE3BD68AB2653424C7B8F9FD05E33CAEDF",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strdigest_japanese",
+   "category": "string",
+   "body": "STRDIGEST('あ', 'md5')",
+   "expected": "4C769C2C9989ABB9FA024AB9930270E5",
+   "expectedType": 3
+  },
+  {
+   "id": "str_splitpath",
+   "category": "string",
+   "body": "_p = SPLITPATH('C:\\dir\\sub\\file.txt')\nARRAYSIZE(_p) + ':' + _p[0] + '|' + _p[1] + '|' + _p[2] + '|' + _p[3]",
+   "expected": "4:C:|\\dir\\sub\\|file|.txt",
+   "expectedType": 3
+  },
+  {
+   "id": "str_isintstr",
+   "category": "string",
+   "body": "ISINTSTR('123') + ISINTSTR('-5') + ISINTSTR('1.5') + ISINTSTR('abc') + ISINTSTR('') + ISINTSTR('0x10')",
+   "expected": "2",
+   "expectedType": 1
+  },
+  {
+   "id": "str_isrealstr",
+   "category": "string",
+   "body": "ISREALSTR('1.5') + ISREALSTR('1') + ISREALSTR('-0.5') + ISREALSTR('1e3') + ISREALSTR('x')",
+   "expected": "3",
+   "expectedType": 1
+  },
+  {
+   "id": "str_strform",
+   "category": "string",
+   "body": "STRFORM('$%5d$', 12)",
+   "expected": "%5d$",
+   "expectedType": 3
+  },
+  {
+   "id": "str_strform_multiple",
+   "category": "string",
+   "body": "STRFORM('$%s-%d$', 'a', 3)",
+   "expected": "%s-%d",
+   "expectedType": 3
+  },
+  {
+   "id": "str_lso",
+   "category": "string",
+   "body": "_x = 'abc' + 'def'\nLSO",
+   "expected": "0",
+   "expectedType": 1
+  },
+  {
+   "id": "str_multiply",
+   "category": "string",
+   "body": "'ab' * 3",
+   "expected": "0",
+   "expectedType": 1
+  },
+  {
+   "id": "str_compare_lexical",
+   "category": "string",
+   "body": "('abc' < 'abd') + ',' + ('b' > 'a') + ',' + ('a' == 'a') + ',' + ('A' == 'a')",
+   "expected": "1,1,1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "str_contains_operator",
+   "category": "string",
+   "body": "('bc' _in_ 'abcd') + ',' + ('x' _in_ 'abcd') + ',' + ('x' !_in_ 'abcd')",
+   "expected": "1,0,1",
+   "expectedType": 3
+  },
+  {
+   "id": "str_concat_number",
+   "category": "string",
+   "body": "'a' + 1 + 2",
+   "expected": "a12",
+   "expectedType": 3
+  },
+  {
+   "id": "str_number_concat_order",
+   "category": "string",
+   "body": "1 + 2 + 'a'",
+   "expected": "3a",
+   "expectedType": 3
+  },
+  {
+   "id": "str_embedded_expr",
+   "category": "string",
+   "body": "_x = 3\n\"x=%(_x + 1)\"",
+   "expected": "x=4",
+   "expectedType": 3
+  },
+  {
+   "id": "str_embedded_function",
+   "category": "string",
+   "body": "\"len=%(STRLEN('abc'))\"",
+   "expected": "len=3",
+   "expectedType": 3
+  },
+  {
+   "id": "str_double_quote_escape",
+   "category": "string",
+   "body": "\"a\"\"b\"",
+   "expected": "a\"b",
+   "expectedType": 3
+  },
+  {
+   "id": "str_single_quote_escape",
+   "category": "string",
+   "body": "'a''b'",
+   "expected": "a'b",
+   "expectedType": 3
+  },
+  {
+   "id": "str_backslash_literal",
+   "category": "string",
+   "body": "'\\n\\t' + \"\\\\\"",
+   "expected": "\\n\\t\\\\",
+   "expectedType": 3
+  },
+  {
+   "id": "str_percent_literal",
+   "category": "string",
+   "body": "\"100%\"",
+   "expected": "100%",
+   "expectedType": 3
+  },
+  {
+   "id": "num_int_division",
+   "category": "number",
+   "body": "(7 / 2) + ',' + (-7 / 2) + ',' + (7 % 3) + ',' + (-7 % 3)",
+   "expected": "3,-3,1,-1",
+   "expectedType": 3
+  },
+  {
+   "id": "num_real_division",
+   "category": "number",
+   "body": "7.0 / 2",
+   "expected": "3.500000",
+   "expectedType": 2
+  },
+  {
+   "id": "num_real_output_third",
+   "category": "number",
+   "body": "1.0 / 3",
+   "expected": "0.333333",
+   "expectedType": 2
+  },
+  {
+   "id": "num_real_output_whole",
+   "category": "number",
+   "body": "2.0 + 1",
+   "expected": "3.000000",
+   "expectedType": 2
+  },
+  {
+   "id": "num_real_output_large",
+   "category": "number",
+   "body": "1234567.0 * 10",
+   "expected": "12345670.000000",
+   "expectedType": 2
+  },
+  {
+   "id": "num_real_output_small",
+   "category": "number",
+   "body": "0.0001 * 1",
+   "expected": "0.000100",
+   "expectedType": 2
+  },
+  {
+   "id": "num_real_output_negative",
+   "category": "number",
+   "body": "-1.5 * 2",
+   "expected": "-3.000000",
+   "expectedType": 2
+  },
+  {
+   "id": "num_int_real_mix",
+   "category": "number",
+   "body": "1 + 0.5",
+   "expected": "1.500000",
+   "expectedType": 2
+  },
+  {
+   "id": "num_string_auto_convert",
+   "category": "number",
+   "body": "'3' * 2",
+   "expected": "6",
+   "expectedType": 1
+  },
+  {
+   "id": "num_string_plus_int",
+   "category": "number",
+   "body": "'3' + 2",
+   "expected": "32",
+   "expectedType": 3
+  },
+  {
+   "id": "num_toint",
+   "category": "number",
+   "body": "TOINT('42') + ',' + TOINT('4.9') + ',' + TOINT('-4.9') + ',' + TOINT('abc') + ',' + TOINT('12abc') + ',' + TOINT(4.9)",
+   "expected": "42,4,-4,0,12,4",
+   "expectedType": 3
+  },
+  {
+   "id": "num_toint_hex",
+   "category": "number",
+   "body": "TOINT('0x1F') + ',' + TOINT('0b101')",
+   "expected": "31,5",
+   "expectedType": 3
+  },
+  {
+   "id": "num_toreal",
+   "category": "number",
+   "body": "TOREAL('1.5') + ',' + TOREAL('3') + ',' + TOREAL('x')",
+   "expected": "1.500000,3.000000,0.000000",
+   "expectedType": 3
+  },
+  {
+   "id": "num_tostr",
+   "category": "number",
+   "body": "TOSTR(12) + TOSTR(1.25)",
+   "expected": "121.250000",
+   "expectedType": 3
+  },
+  {
+   "id": "num_round_ceil_floor",
+   "category": "number",
+   "body": "ROUND(2.5) + ',' + ROUND(-2.5) + ',' + CEIL(1.1) + ',' + FLOOR(-1.1) + ',' + ROUND(3)",
+   "expected": "3.000000,-2.000000,2.000000,-2.000000,3.000000",
+   "expectedType": 3
+  },
+  {
+   "id": "num_sqrt_pow",
+   "category": "number",
+   "body": "SQRT(16) + ',' + POW(2, 10) + ',' + POW(2, 0.5)",
+   "expected": "4.000000,1024.000000,1.414214",
+   "expectedType": 3
+  },
+  {
+   "id": "num_trig",
+   "category": "number",
+   "body": "SIN(0) + ',' + COS(0) + ',' + TAN(0)",
+   "expected": "0.000000,1.000000,0.000000",
+   "expectedType": 3
+  },
+  {
+   "id": "num_bitwise",
+   "category": "number",
+   "body": "BITWISE_AND(12, 10) + ',' + BITWISE_OR(12, 10) + ',' + BITWISE_XOR(12, 10) + ',' + BITWISE_NOT(0) + ',' + BITWISE_SHIFT(1, 4) + ',' + BITWISE_SHIFT(16, -2)",
+   "expected": "8,14,6,-1,16,4",
+   "expectedType": 3
+  },
+  {
+   "id": "num_compare_int_string",
+   "category": "number",
+   "body": "(10 == '10') + ',' + (2 < 10) + ',' + ('2' < '10')",
+   "expected": "1,1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "num_unary",
+   "category": "number",
+   "body": "_x = 5\n-_x + ',' + !0 + ',' + !5",
+   "expected": "-5,1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "num_increment",
+   "category": "number",
+   "body": "_x = 5\n_x++\n_x += 10\n_x -= 3\n_x *= 2\n_x /= 3\n_x",
+   "expected": "8",
+   "expectedType": 1
+  },
+  {
+   "id": "num_modulo_assign",
+   "category": "number",
+   "body": "_x = 17\n_x %= 5\n_x",
+   "expected": "2",
+   "expectedType": 1
+  },
+  {
+   "id": "num_precedence",
+   "category": "number",
+   "body": "1 + 2 * 3 - 4 / 2",
+   "expected": "5",
+   "expectedType": 1
+  },
+  {
+   "id": "num_parens",
+   "category": "number",
+   "body": "(1 + 2) * 3",
+   "expected": "9",
+   "expectedType": 1
+  },
+  {
+   "id": "num_logical",
+   "category": "number",
+   "body": "(1 && 0) + ',' + (1 || 0) + ',' + (0 || 0) + ',' + (2 && 3)",
+   "expected": "0,1,0,1",
+   "expectedType": 3
+  },
+  {
+   "id": "num_comparison_chain",
+   "category": "number",
+   "body": "(3 > 2) + ',' + (3 >= 3) + ',' + (2 != 3) + ',' + (2 <= 1)",
+   "expected": "1,1,1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "num_int_overflow",
+   "category": "number",
+   "body": "2147483647 + 1",
+   "expected": "2147483648",
+   "expectedType": 1
+  },
+  {
+   "id": "num_large_int",
+   "category": "number",
+   "body": "9999999999 + 1",
+   "expected": "10000000000",
+   "expectedType": 1
+  },
+  {
+   "id": "num_hex_literal",
+   "category": "number",
+   "body": "0x10 + 0b11",
+   "expected": "19",
+   "expectedType": 1
+  },
+  {
+   "id": "num_negative_literal",
+   "category": "number",
+   "body": "-5 + 3",
+   "expected": "-2",
+   "expectedType": 1
+  },
+  {
+   "id": "num_real_compare",
+   "category": "number",
+   "body": "(0.1 + 0.2 == 0.3) + ',' + (1.0 == 1)",
+   "expected": "0,1",
+   "expectedType": 3
+  },
+  {
+   "id": "num_string_real",
+   "category": "number",
+   "body": "'1.5' + 1",
+   "expected": "1.51",
+   "expectedType": 3
+  },
+  {
+   "id": "num_divide_by_zero",
+   "category": "number",
+   "body": "'[' + (1 / 0) + ']'",
+   "expected": "[1]",
+   "expectedType": 3
+  },
+  {
+   "id": "num_modulo_by_zero",
+   "category": "number",
+   "body": "'[' + (1 % 0) + ']'",
+   "expected": "[1]",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_comma_size",
+   "category": "array",
+   "body": "_a = (1, 2, 3)\nARRAYSIZE(_a)",
+   "expected": "3",
+   "expectedType": 1
+  },
+  {
+   "id": "arr_index",
+   "category": "array",
+   "body": "_a = ('a', 'b', 'c')\n_a[0] + _a[2]",
+   "expected": "ac",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_index_out_of_range",
+   "category": "array",
+   "body": "_a = ('a', 'b')\n'[' + _a[5] + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_negative_index",
+   "category": "array",
+   "body": "_a = ('a', 'b', 'c')\n'[' + _a[-1] + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_assign_extends",
+   "category": "array",
+   "body": "_a = ('a')\n_a[3] = 'd'\nARRAYSIZE(_a) + ':' + _a[3]",
+   "expected": "4:d",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_slice",
+   "category": "array",
+   "body": "_a = (0, 1, 2, 3, 4)\n_b = _a[1, 3]\nARRAYSIZE(_b) + ':' + _b[0] + _b[1]",
+   "expected": "3:12",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_nested_flatten",
+   "category": "array",
+   "body": "_a = (1, (2, 3), 4)\nARRAYSIZE(_a)",
+   "expected": "4",
+   "expectedType": 1
+  },
+  {
+   "id": "arr_empty",
+   "category": "array",
+   "body": "_a = IARRAY\nARRAYSIZE(_a)",
+   "expected": "0",
+   "expectedType": 1
+  },
+  {
+   "id": "arr_append_comma",
+   "category": "array",
+   "body": "_a = (1, 2)\n_a = (_a, 3)\nARRAYSIZE(_a) + ':' + _a[2]",
+   "expected": "3:3",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_split_basic",
+   "category": "array",
+   "body": "_a = SPLIT('a,b,,c', ',')\nARRAYSIZE(_a) + ':' + _a[2] + _a[3]",
+   "expected": "4:c",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_split_limit",
+   "category": "array",
+   "body": "_a = SPLIT('a,b,c,d', ',', 2)\nARRAYSIZE(_a) + ':' + _a[1]",
+   "expected": "2:b,c,d",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_split_empty_string",
+   "category": "array",
+   "body": "ARRAYSIZE(SPLIT('', ','))",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "arr_split_multichar",
+   "category": "array",
+   "body": "_a = SPLIT('a<>b<>c', '<>')\nARRAYSIZE(_a) + ':' + _a[1]",
+   "expected": "3:b",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_split_empty_delim",
+   "category": "array",
+   "body": "ARRAYSIZE(SPLIT('abc', ''))",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "arr_string_index_comma",
+   "category": "array",
+   "body": "_s = 'a,b,c'\n_s[1]",
+   "expected": "b",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_string_index_delim",
+   "category": "array",
+   "body": "_s = 'a|b|c'\n_s[2, '|']",
+   "expected": "c",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_string_assign_index",
+   "category": "array",
+   "body": "_s = 'a,b,c'\n_s[1] = 'X'\n_s",
+   "expected": "a,X,c",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_setdelim",
+   "category": "array",
+   "body": "_s = 'a:b:c'\n_d = SETDELIM(_s, ':')\n_s[1] + ',' + GETDELIM(_s)",
+   "expected": "b,:",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_asearch",
+   "category": "array",
+   "body": "_a = ('a', 'b', 'c', 'b')\nASEARCH('b', _a) + ',' + ASEARCH('z', _a)",
+   "expected": "1,-1",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_asearchex",
+   "category": "array",
+   "body": "_a = ('a', 'b', 'c', 'b')\n_r = ASEARCHEX('b', _a)\nARRAYSIZE(_r) + ':' + _r[0] + _r[1]",
+   "expected": "2:13",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_asort_string",
+   "category": "array",
+   "body": "_a = ASORT('string', ('c', 'a', 'b'))\n_a[0] + _a[1] + _a[2]",
+   "expected": "abc",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_asort_int_desc",
+   "category": "array",
+   "body": "_a = ASORT('int,descend', (3, 10, 1))\n_a[0] + ',' + _a[1] + ',' + _a[2]",
+   "expected": "10,3,1",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_asort_index",
+   "category": "array",
+   "body": "_a = ASORT('string,index', ('c', 'a', 'b'))\n_a[0] + _a[1] + _a[2]",
+   "expected": "3",
+   "expectedType": 1
+  },
+  {
+   "id": "arr_arraydedup",
+   "category": "array",
+   "body": "_a = ARRAYDEDUP(('a', 'b', 'a', 'c', 'b'))\nARRAYSIZE(_a) + ':' + _a[0] + _a[1] + _a[2]",
+   "expected": "3:abc",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_foreach",
+   "category": "array",
+   "body": "_r = ''\nforeach ('a', 'b', 'c'); _v {\n\t_r += _v\n}\n_r",
+   "expected": "abc",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_foreach_string",
+   "category": "array",
+   "body": "_r = ''\n_s = 'x,y,z'\nforeach _s; _v {\n\t_r += _v + '.'\n}\n_r",
+   "expected": "x.y.z.",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_search_nonnegative",
+   "category": "array",
+   "body": "_a = ('a', 'b')\nASEARCH('a', _a) >= 0",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "arr_arraysize_string",
+   "category": "array",
+   "body": "ARRAYSIZE('a,b,c') + ',' + ARRAYSIZE('abc') + ',' + ARRAYSIZE('')",
+   "expected": "3,1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_mixed_types",
+   "category": "array",
+   "body": "_a = (1, 'x', 2.5)\nGETTYPE(_a[0]) + ',' + GETTYPE(_a[1]) + ',' + GETTYPE(_a[2])",
+   "expected": "1,3,2",
+   "expectedType": 3
+  },
+  {
+   "id": "arr_erasevar_element",
+   "category": "array",
+   "body": "_a = (1, 2, 3)\n_a[1] = IARRAY\nARRAYSIZE(_a)",
+   "expected": "2",
+   "expectedType": 1
+  },
+  {
+   "id": "hash_missing_key",
+   "category": "hash",
+   "body": "_h = IHASH\n'[' + _h['none'] + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "hash_int_key",
+   "category": "hash",
+   "body": "_h = IHASH\n_h[1] = 'one'\n_h['1']",
+   "expected": "one",
+   "expectedType": 3
+  },
+  {
+   "id": "type_gettype",
+   "category": "type",
+   "body": "GETTYPE(1) + ',' + GETTYPE(1.5) + ',' + GETTYPE('a') + ',' + GETTYPE((1, 2)) + ',' + GETTYPE(IHASH)",
+   "expected": "1,2,3,4,5",
+   "expectedType": 3
+  },
+  {
+   "id": "type_gettypeex",
+   "category": "type",
+   "body": "_x = 1\nGETTYPEEX('_x') + ',' + GETTYPEEX('_undefined_var')",
+   "expected": "1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "type_cvint",
+   "category": "type",
+   "body": "_x = '42'\n_d = CVINT(_x)\nGETTYPE(_x) + ':' + _x",
+   "expected": "1:42",
+   "expectedType": 3
+  },
+  {
+   "id": "type_cvstr",
+   "category": "type",
+   "body": "_x = 42\n_d = CVSTR(_x)\nGETTYPE(_x) + ':' + _x",
+   "expected": "3:42",
+   "expectedType": 3
+  },
+  {
+   "id": "type_cvreal",
+   "category": "type",
+   "body": "_x = '2'\n_d = CVREAL(_x)\nGETTYPE(_x) + ':' + _x",
+   "expected": "2:2.000000",
+   "expectedType": 3
+  },
+  {
+   "id": "type_toauto",
+   "category": "type",
+   "body": "GETTYPE(TOAUTO('12')) + ',' + GETTYPE(TOAUTO('1.5')) + ',' + GETTYPE(TOAUTO('x'))",
+   "expected": "1,2,3",
+   "expectedType": 3
+  },
+  {
+   "id": "type_cvauto",
+   "category": "type",
+   "body": "_x = '7'\n_d = CVAUTO(_x)\nGETTYPE(_x)",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "type_empty_var",
+   "category": "type",
+   "body": "GETTYPE(_never_assigned) + ',[' + _never_assigned + ']'",
+   "expected": "0,[]",
+   "expectedType": 3
+  },
+  {
+   "id": "type_isvar_isfunc",
+   "category": "type",
+   "body": "_x = 1\nISVAR('_x') + ',' + ISVAR('_none') + ',' + ISFUNC('STRLEN') + ',' + ISFUNC('NoSuchFunction') + ',' + ISFUNC('Helper')",
+   "expected": "2,0,2,0,1",
+   "expectedType": 3
+  },
+  {
+   "id": "type_bool_output",
+   "category": "type",
+   "body": "(1 == 1) + ',' + GETTYPE(1 == 1)",
+   "expected": "1,1",
+   "expectedType": 3
+  },
+  {
+   "id": "re_search",
+   "category": "re",
+   "body": "RE_SEARCH('abc123def', '[0-9]+') + ',' + RE_GETSTR[0] + ',' + RE_GETPOS[0] + ',' + RE_GETLEN[0]",
+   "expected": "1,123,3,3",
+   "expectedType": 3
+  },
+  {
+   "id": "re_match",
+   "category": "re",
+   "body": "RE_MATCH('abc', 'a.c') + ',' + RE_MATCH('abcd', 'a.c') + ',' + RE_MATCH('xabc', 'a.c')",
+   "expected": "1,0,0",
+   "expectedType": 3
+  },
+  {
+   "id": "re_groups",
+   "category": "re",
+   "body": "_d = RE_SEARCH('key=value', '(\\w+)=(\\w+)')\nRE_GETSTR[1] + '|' + RE_GETSTR[2] + '|' + ARRAYSIZE(RE_GETSTR)",
+   "expected": "key|value|3",
+   "expectedType": 3
+  },
+  {
+   "id": "re_grep",
+   "category": "re",
+   "body": "RE_GREP('a1b22c333', '[0-9]+') + ',' + RE_GETSTR[2]",
+   "expected": "3,333",
+   "expectedType": 3
+  },
+  {
+   "id": "re_replace",
+   "category": "re",
+   "body": "RE_REPLACE('a1b22c333', '[0-9]+', '#')",
+   "expected": "a#b#c#",
+   "expectedType": 3
+  },
+  {
+   "id": "re_replace_backref",
+   "category": "re",
+   "body": "RE_REPLACE('john smith', '(\\w+) (\\w+)', '$2 $1')",
+   "expected": "$2 $1",
+   "expectedType": 3
+  },
+  {
+   "id": "re_replaceex",
+   "category": "re",
+   "body": "RE_REPLACEEX('a1b2', '([a-z])([0-9])', '$2$1')",
+   "expected": "1a2b",
+   "expectedType": 3
+  },
+  {
+   "id": "re_split",
+   "category": "re",
+   "body": "_a = RE_SPLIT('a1b22c', '[0-9]+')\nARRAYSIZE(_a) + ':' + _a[0] + _a[1] + _a[2]",
+   "expected": "3:abc",
+   "expectedType": 3
+  },
+  {
+   "id": "re_japanese",
+   "category": "re",
+   "body": "RE_SEARCH('こんにちは世界', '世.') + ',' + RE_GETSTR[0] + ',' + RE_GETPOS[0]",
+   "expected": "1,世界,5",
+   "expectedType": 3
+  },
+  {
+   "id": "re_case_insensitive",
+   "category": "re",
+   "body": "_d = RE_OPTION('i')\n_r = RE_SEARCH('ABC', 'b')\n_d = RE_OPTION('')\n_r",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "re_no_match_clears",
+   "category": "re",
+   "body": "_d = RE_SEARCH('abc', 'b')\n_d = RE_SEARCH('abc', 'z')\nARRAYSIZE(RE_GETSTR)",
+   "expected": "0",
+   "expectedType": 1
+  },
+  {
+   "id": "re_asearch",
+   "category": "re",
+   "body": "_a = ('apple', 'banana', 'cherry')\nRE_ASEARCH('an', _a) + ',' + RE_ASEARCH('zz', _a)",
+   "expected": "1,-1",
+   "expectedType": 3
+  },
+  {
+   "id": "re_asearchex",
+   "category": "re",
+   "body": "_a = ('apple', 'banana', 'cherry', 'mango')\n_r = RE_ASEARCHEX('an', _a)\nARRAYSIZE(_r) + ':' + _r[0] + _r[1]",
+   "expected": "2:13",
+   "expectedType": 3
+  },
+  {
+   "id": "re_greedy",
+   "category": "re",
+   "body": "_d = RE_SEARCH('<a><b>', '<.+>')\nRE_GETSTR[0]",
+   "expected": "<a><b>",
+   "expectedType": 3
+  },
+  {
+   "id": "re_lazy",
+   "category": "re",
+   "body": "_d = RE_SEARCH('<a><b>', '<.+?>')\nRE_GETSTR[0]",
+   "expected": "<a>",
+   "expectedType": 3
+  },
+  {
+   "id": "re_anchor",
+   "category": "re",
+   "body": "RE_SEARCH('abc', '^b') + ',' + RE_SEARCH('abc', 'c$')",
+   "expected": "0,1",
+   "expectedType": 3
+  },
+  {
+   "id": "re_replace_empty_match",
+   "category": "re",
+   "body": "RE_REPLACE('abc', 'x*', '-')",
+   "expected": "-a-b-c-",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_if_else",
+   "category": "control",
+   "body": "_x = 5\nif _x > 3 {\n\t'big'\n}\nelse {\n\t'small'\n}",
+   "expected": "big",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_elseif",
+   "category": "control",
+   "body": "_x = 2\nif _x == 1 {\n\t'one'\n}\nelseif _x == 2 {\n\t'two'\n}\nelse {\n\t'other'\n}",
+   "expected": "two",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_if_string_truthy",
+   "category": "control",
+   "body": "_r = ''\nif 'a' { _r += 'A' }\nif '' { _r += 'B' }\nif '0' { _r += 'C' }\nif 0.0 { _r += 'D' }\n_r + '.'",
+   "expected": "AC.",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_while",
+   "category": "control",
+   "body": "_i = 0\n_r = ''\nwhile _i < 4 {\n\t_r += _i\n\t_i++\n}\n_r",
+   "expected": "0123",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_for",
+   "category": "control",
+   "body": "_r = ''\nfor _i = 0; _i < 3; _i++ {\n\t_r += _i\n}\n_r",
+   "expected": "012",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_break_continue",
+   "category": "control",
+   "body": "_r = ''\nfor _i = 0; _i < 6; _i++ {\n\tif _i == 1 { continue }\n\tif _i == 4 { break }\n\t_r += _i\n}\n_r",
+   "expected": "023",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_case_when",
+   "category": "control",
+   "body": "_x = 2\ncase _x {\n\twhen 1 { 'one' }\n\twhen 2, 3 { 'two-three' }\n\tothers { 'other' }\n}",
+   "expected": "two-three",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_case_when_range",
+   "category": "control",
+   "body": "_x = 7\ncase _x {\n\twhen 1-5 { 'low' }\n\twhen 6-10 { 'high' }\n\tothers { 'other' }\n}",
+   "expected": "high",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_case_string",
+   "category": "control",
+   "body": "_x = 'b'\ncase _x {\n\twhen 'a' { 'A' }\n\twhen 'b' { 'B' }\n\tothers { 'O' }\n}",
+   "expected": "B",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_switch",
+   "category": "control",
+   "body": "_x = 1\nswitch _x {\n\t'zero'\n\t'one'\n\t'two'\n}",
+   "expected": "one",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_nested_function",
+   "category": "control",
+   "body": "'[' + Helper('x') + ']'",
+   "expected": "[h:x]",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_argv",
+   "category": "control",
+   "body": "Helper2('a', 'b', 3)",
+   "expected": "3:ab3",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_return_value_type",
+   "category": "control",
+   "body": "GETTYPE(ReturnInt)",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "ctl_void",
+   "category": "control",
+   "body": "_r = 'kept'\n_d = VoidFunc\n_r",
+   "expected": "kept",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_sequential_output",
+   "category": "control",
+   "body": "_r = ''\nfor _i = 0; _i < 3; _i++ {\n\t_r += SeqFunc\n}\n_r",
+   "expected": "abc",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_join_output",
+   "category": "control",
+   "body": "JoinFunc",
+   "expected": "abc",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_empty_function",
+   "category": "control",
+   "body": "'[' + EmptyFunc + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_global_var",
+   "category": "control",
+   "body": "_d = GlobalSetter\nglobal_probe_value + '|' + GETTYPE(global_probe_value)",
+   "expected": "g|3",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_local_scope",
+   "category": "control",
+   "body": "_x = 'outer'\n{\n\t_x = 'inner'\n}\n_x",
+   "expected": "inner",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_local_shadow_on_call",
+   "category": "control",
+   "body": "_x = 'caller'\n_d = LocalShadow\n_x",
+   "expected": "caller",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_string_switch_index",
+   "category": "control",
+   "body": "_x = '2'\nswitch _x {\n\t'zero'\n\t'one'\n\t'two'\n}",
+   "expected": "two",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_eval",
+   "category": "control",
+   "body": "EVAL('1 + 2') + ',' + EVAL(\"'a' + 'b'\")",
+   "expected": "3,ab",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_isevaluable",
+   "category": "control",
+   "body": "ISEVALUABLE('1 + 2') + ',' + ISEVALUABLE('1 +')",
+   "expected": "1,0",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_lettoname",
+   "category": "control",
+   "body": "_name = LETTONAME('Helper')\n_name",
+   "expected": "",
+   "expectedType": 0
+  },
+  {
+   "id": "ctl_recursion",
+   "category": "control",
+   "body": "Factorial(6)",
+   "expected": "720",
+   "expectedType": 1
+  },
+  {
+   "id": "ctl_percent_argv_embed",
+   "category": "control",
+   "body": "Helper3('x', 'y')",
+   "expected": "y-x",
+   "expectedType": 3
+  },
+  {
+   "id": "ctl_dynamic_call",
+   "category": "control",
+   "body": "_f = 'Helper'\nEVAL(_f + \"('dyn')\")",
+   "expected": "h:dyn",
+   "expectedType": 3
+  },
+  {
+   "id": "json_parse",
+   "category": "json",
+   "body": "_h = PARSEJSON('{\"a\":1,\"b\":\"x\",\"c\":[1,2,3]}')\nGETTYPE(_h) + ':' + _h['a'] + _h['b']",
+   "expected": "5:1x",
+   "expectedType": 3
+  },
+  {
+   "id": "json_parse_array",
+   "category": "json",
+   "body": "_a = PARSEJSON('[1,\"two\",3.5]')\nARRAYSIZE(_a) + ':' + _a[1] + ',' + GETTYPE(_a[2])",
+   "expected": "3:two,2",
+   "expectedType": 3
+  },
+  {
+   "id": "json_dump_array",
+   "category": "json",
+   "body": "DUMPJSON((1, 'a', 2.5))",
+   "expected": "[1,\"a\",2.5]",
+   "expectedType": 3
+  },
+  {
+   "id": "json_dump_hash",
+   "category": "json",
+   "body": "_h = IHASH\n_h['k'] = 'v'\nDUMPJSON(_h)",
+   "expected": "{\"k\":\"v\"}",
+   "expectedType": 3
+  },
+  {
+   "id": "json_dump_string_escape",
+   "category": "json",
+   "body": "DUMPJSON('a\"b\\c' + CHR(10))",
+   "expected": "\"a\\\"b\\\\c\\n\"",
+   "expectedType": 3
+  },
+  {
+   "id": "json_parse_unicode",
+   "category": "json",
+   "body": "_h = PARSEJSON('{\"s\":\"\\u3042\"}')\n_h['s']",
+   "expected": "あ",
+   "expectedType": 3
+  },
+  {
+   "id": "json_parse_bool_null",
+   "category": "json",
+   "body": "_a = PARSEJSON('[true,false,null]')\nARRAYSIZE(_a) + ':' + _a[0] + ',' + _a[1] + ',' + GETTYPE(_a[2])",
+   "expected": "3:1,0,0",
+   "expectedType": 3
+  },
+  {
+   "id": "misc_parseheader",
+   "category": "misc",
+   "body": "_h = PARSEHEADER(\"GET SHIORI/3.0\\r\\nID: OnBoot\\r\\nReference0: x\\r\\n\\r\\n\")\nGETTYPE(_h)",
+   "expected": "5",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_getsetting",
+   "category": "misc",
+   "body": "GETTYPE(GETSETTING('coreinfo.version'))",
+   "expected": "3",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_getsecount",
+   "category": "misc",
+   "body": "GETTYPE(GETSECCOUNT)",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_gettime_size",
+   "category": "misc",
+   "body": "ARRAYSIZE(GETTIME)",
+   "expected": "9",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_gettime_epoch",
+   "category": "misc",
+   "body": "_t = GETTIME(0)\n_t[0] < 1971",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_getseccount_args",
+   "category": "misc",
+   "body": "GETSECCOUNT(2000, 1, 1, 0, 0, 0) - GETSECCOUNT(2000, 1, 2, 0, 0, 0)",
+   "expected": "-86400",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_rand_range",
+   "category": "misc",
+   "body": "_ok = 1\nfor _i = 0; _i < 50; _i++ {\n\t_r = RAND(3)\n\tif _r < 0 || _r > 2 { _ok = 0 }\n}\n_ok",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_srand_repeat",
+   "category": "misc",
+   "body": "_d = SRAND(123)\n_a = RAND(1000000)\n_d = SRAND(123)\n_b = RAND(1000000)\n_a == _b",
+   "expected": "1",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_chr_zero",
+   "category": "misc",
+   "body": "STRLEN('a' + CHR(0) + 'b')",
+   "expected": "3",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_getenv",
+   "category": "misc",
+   "body": "GETTYPE(GETENV('PATH'))",
+   "expected": "3",
+   "expectedType": 1
+  },
+  {
+   "id": "misc_eval_undefined",
+   "category": "misc",
+   "body": "'[' + EVAL('NoSuchFunctionXYZ') + ']'",
+   "expected": "[]",
+   "expectedType": 3
+  },
+  {
+   "id": "num_log_only",
+   "category": "number",
+   "body": "LOG(1) + ',' + LOG10(1000)",
+   "expected": "0.000000,3.000000",
+   "expectedType": 3
+  },
+  {
+   "id": "str_nested_embed_simple",
+   "category": "string",
+   "body": "_x = 2\n\"a%(_x * 2)b%(_x)c\"",
+   "expected": "a4b2c",
+   "expectedType": 3
+  },
+  {
+   "id": "hash_basic",
+   "category": "hash",
+   "body": "_h = IHASH\n_h['a'] = 1\n_h['b'] = 2\nHASH_SIZE(_h) + ':' + _h['a'] + _h['b']",
+   "expected": "2:12",
+   "expectedType": 3
+  },
+  {
+   "id": "hash_exist",
+   "category": "hash",
+   "body": "_h = IHASH\n_h['k'] = 'v'\nHASH_EXIST(_h, 'k') + ',' + HASH_EXIST(_h, 'z')",
+   "expected": ",",
+   "expectedType": 3
+  },
+  {
+   "id": "hash_keys_sorted",
+   "category": "hash",
+   "body": "_h = IHASH\n_h['b'] = 2\n_h['a'] = 1\n_k = ASORT('string', HASH_KEYS(_h))\n_k[0] + _k[1]",
+   "expected": "ab",
+   "expectedType": 3
+  },
+  {
+   "id": "hash_values_sum",
+   "category": "hash",
+   "body": "_h = IHASH\n_h['x'] = 3\n_h['y'] = 4\n_v = HASH_VALUES(_h)\n_v[0] + _v[1]",
+   "expected": "7",
+   "expectedType": 1
+  }
+ ]
+}

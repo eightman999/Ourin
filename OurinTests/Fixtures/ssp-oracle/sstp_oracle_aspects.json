@@ -1,0 +1,8 @@
+{
+ "compared": [
+  "status",
+  "shioriEventIDs",
+  "shioriReferences",
+  "shioriSecurityLevel"
+ ]
+}

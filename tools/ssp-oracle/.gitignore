@@ -1,0 +1,5 @@
+# CrossOver 用にビルドした Windows バイナリと記録時のログ
+*.exe
+*.dll
+last_yaya_oracle.log
+__pycache__/
