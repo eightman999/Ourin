@@ -22,6 +22,7 @@ public final class SerikoExecutor {
 
     public private(set) var activeAnimations: [Int: AnimationState] = [:]
     private var definitions: [Int: SerikoParser.AnimationDefinition] = [:]
+    private var configuredOffsets: [Int: (x: Int, y: Int)] = [:]
     /// 手動停止後に `interval,always` が次の tick で自動再起動するのを防ぐ。
     /// サーフェス定義の置換または明示的な再生で解除する。
     private var suppressedAlwaysAnimationIDs: Set<Int> = []
@@ -114,15 +115,18 @@ public final class SerikoExecutor {
         let now = nowProvider()
         var preserved: [Int: AnimationState] = [:]
         var stoppedIDs: [Int] = []
+        let sharedIDs = Set(animations.compactMap { id, replacement -> Int? in
+            guard let previous = previousDefinitions[id], !replacement.patterns.isEmpty,
+                  hasOption("shared-index", in: previous), hasOption("shared-index", in: replacement) else { return nil }
+            return id
+        })
 
         // SSP's shared-index is the one exception to the normal surface
         // transition reset: both the source and destination definitions must
         // opt in, and the current pattern index must exist in the destination.
         for (animationID, var state) in activeAnimations {
-            guard let previous = previousDefinitions[animationID],
+            guard sharedIDs.contains(animationID),
                   let replacement = animations[animationID],
-                  hasOption("shared-index", in: previous),
-                  hasOption("shared-index", in: replacement),
                   state.currentPatternIndex >= 0,
                   state.currentPatternIndex < replacement.patterns.count else {
                 stoppedIDs.append(animationID)
@@ -137,6 +141,7 @@ public final class SerikoExecutor {
 
         definitions = animations
         activeAnimations = preserved
+        configuredOffsets = configuredOffsets.filter { sharedIDs.contains($0.key) }
         // 抑制状態は現サーフェスに属するため、定義を置き換えたら新しい
         // サーフェスの always アニメーションを通常どおり自動起動できる。
         suppressedAlwaysAnimationIDs.removeAll()
@@ -166,6 +171,10 @@ public final class SerikoExecutor {
         definitions[id]
     }
 
+    func animationID(named name: String) -> Int? {
+        definitions.compactMap { $0.value.name == name ? $0.key : nil }.min()
+    }
+
     @discardableResult
     public func executeAnimation(id: Int) -> Bool {
         guard let definition = definitions[id], !definition.patterns.isEmpty else { return false }
@@ -181,13 +190,14 @@ public final class SerikoExecutor {
             stopAnimations(except: id)
         }
         let now = nowProvider()
+        let offset = configuredOffsets[id]
         let state = AnimationState(
             animationID: id,
             definition: definition,
             currentPatternIndex: 0,
             isPaused: false,
-            offsetX: 0,
-            offsetY: 0,
+            offsetX: offset?.x ?? 0,
+            offsetY: offset?.y ?? 0,
             lastTickAt: now,
             stepDirection: 1,
             currentDuration: duration(for: definition.patterns[0])
@@ -507,10 +517,17 @@ public final class SerikoExecutor {
     }
 
     public func offsetAnimation(id: Int, x: Int, y: Int) {
+        guard definitions[id] != nil else { return }
+        configuredOffsets[id] = (x, y)
         guard var state = activeAnimations[id] else { return }
         state.offsetX = x
         state.offsetY = y
         activeAnimations[id] = state
+    }
+
+    func offset(for id: Int) -> CGPoint? {
+        if let state = activeAnimations[id] { return CGPoint(x: state.offsetX, y: state.offsetY) }
+        return configuredOffsets[id].map { CGPoint(x: $0.x, y: $0.y) }
     }
 
     public func triggerYenE() { pendingIntervalEvents.insert(.yenE) }
@@ -544,13 +561,14 @@ public final class SerikoExecutor {
                 stopAnimations(except: id)
             }
 
+            let offset = configuredOffsets[id]
             let state = AnimationState(
                 animationID: id,
                 definition: definition,
                 currentPatternIndex: 0,
                 isPaused: false,
-                offsetX: 0,
-                offsetY: 0,
+                offsetX: offset?.x ?? 0,
+                offsetY: offset?.y ?? 0,
                 lastTickAt: now,
                 stepDirection: 1,
                 currentDuration: duration(for: definition.patterns[0])

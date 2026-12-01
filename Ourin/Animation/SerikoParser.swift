@@ -365,6 +365,7 @@ public enum SerikoParser {
         public enum VerticalAlignment: String { case top, center, bottom }
         public var alignX: HorizontalAlignment?
         public var alignY: VerticalAlignment?
+        public var name: String?
 
         public init(
             id: Int,
@@ -375,7 +376,8 @@ public enum SerikoParser {
             seriesOption: String? = nil,
             pingPong: Bool = false,
             alignX: HorizontalAlignment? = nil,
-            alignY: VerticalAlignment? = nil
+            alignY: VerticalAlignment? = nil,
+            name: String? = nil
         ) {
             self.id = id
             self.interval = interval
@@ -386,6 +388,7 @@ public enum SerikoParser {
             self.pingPong = pingPong
             self.alignX = alignX
             self.alignY = alignY
+            self.name = name
         }
     }
 
@@ -438,7 +441,7 @@ public enum SerikoParser {
             return
         }
 
-        if let (animID, intervalRaw) = parseAnimationInterval(line) {
+        if let (animID, intervalRaw) = parseAnimationProperty(line, marker: ".interval,") {
             var definition = surface.animations[animID] ?? AnimationDefinition(
                 id: animID,
                 interval: .never,
@@ -450,7 +453,21 @@ public enum SerikoParser {
             return
         }
 
-        if let (animID, optionRaw) = parseAnimationOption(line) {
+        if let (animID, nameRaw) = parseAnimationProperty(line, marker: ".name,") {
+            let name = nameRaw.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return }
+            var definition = surface.animations[animID] ?? AnimationDefinition(
+                id: animID,
+                interval: .never,
+                options: [],
+                patterns: []
+            )
+            definition.name = name
+            surface.animations[animID] = definition
+            return
+        }
+
+        if let (animID, optionRaw) = parseAnimationProperty(line, marker: ".option,") {
             var definition = surface.animations[animID] ?? AnimationDefinition(
                 id: animID,
                 interval: .never,
@@ -556,24 +573,12 @@ public enum SerikoParser {
         }
     }
 
-    private static func parseAnimationInterval(_ line: String) -> (Int, String)? {
+    private static func parseAnimationProperty(_ line: String, marker: String) -> (Int, String)? {
         let prefix = "animation"
-        let marker = ".interval,"
         guard line.hasPrefix(prefix), let markerRange = line.range(of: marker) else { return nil }
         let idPart = String(line[line.index(line.startIndex, offsetBy: prefix.count)..<markerRange.lowerBound])
         guard let id = Int(idPart) else { return nil }
-        let value = String(line[markerRange.upperBound...])
-        return (id, value)
-    }
-
-    private static func parseAnimationOption(_ line: String) -> (Int, String)? {
-        let prefix = "animation"
-        let marker = ".option,"
-        guard line.hasPrefix(prefix), let markerRange = line.range(of: marker) else { return nil }
-        let idPart = String(line[line.index(line.startIndex, offsetBy: prefix.count)..<markerRange.lowerBound])
-        guard let id = Int(idPart) else { return nil }
-        let value = String(line[markerRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-        return (id, value)
+        return (id, String(line[markerRange.upperBound...]))
     }
 
     private static func parseOptionTokens(_ raw: String) -> [String] {
@@ -584,14 +589,8 @@ public enum SerikoParser {
     }
 
     private static func parseAnimationOverlay(_ line: String) -> (Int, [String])? {
-        let prefix = "animation"
-        let marker = ".overlay,"
-        guard line.hasPrefix(prefix), let markerRange = line.range(of: marker) else { return nil }
-        let idPart = String(line[line.index(line.startIndex, offsetBy: prefix.count)..<markerRange.lowerBound])
-        guard let id = Int(idPart) else { return nil }
-        let argsPart = String(line[markerRange.upperBound...])
-        let rawArgs = splitArguments(argsPart)
-        return (id, rawArgs)
+        guard let (id, args) = parseAnimationProperty(line, marker: ".overlay,") else { return nil }
+        return (id, splitArguments(args))
     }
 
     private static func parseAnimationPattern(_ line: String) -> (Int, SerikoPattern)? {

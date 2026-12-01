@@ -427,6 +427,34 @@ struct SerikoExecutorTests {
         #expect(stopped == 1)
     }
 
+    @Test(arguments: [false, true])
+    func namedRunonceOffsetRemainsAbsoluteAndOnlyCrossesSharedDefinitions(shared: Bool) throws {
+        var now = Date(timeIntervalSince1970: 0)
+        let executor = SerikoExecutor(nowProvider: { now })
+        let frame = SerikoPattern(index: 0, method: .overlayFast, surfaceID: 10, duration: 10,
+                                  x: 2, y: 320, rawArguments: [])
+        let source = SerikoParser.AnimationDefinition(id: 100, interval: .runonce, options: ["shared-index"],
+                                                      patterns: [frame], name: "stone0")
+        let destination = SerikoParser.AnimationDefinition(id: 100, interval: .runonce,
+            options: shared ? ["shared-index"] : [], patterns: [frame], name: "stone0")
+        executor.register(animations: [100: source])
+        let id = try #require(executor.animationID(named: "stone0"))
+        #expect(id == 100)
+        var drawn: [CGPoint] = []
+        executor.onMethodInvoked = { _, _, _, x, y in drawn.append(CGPoint(x: x, y: y)) }
+        executor.offsetAnimation(id: id, x: 30, y: -200)
+        executor.startLoop()
+        #expect(drawn.last == CGPoint(x: 32, y: 120))
+        now = now.addingTimeInterval(0.020)
+        executor.startLoop()
+        #expect(executor.activeAnimations[id] == nil)
+        #expect(executor.offset(for: id) == CGPoint(x: 30, y: -200))
+        executor.offsetAnimation(id: id, x: 60, y: -150)
+        executor.replace(animations: [id: destination])
+        executor.startLoop()
+        #expect(drawn.last == (shared ? CGPoint(x: 62, y: 170) : CGPoint(x: 2, y: 320)))
+    }
+
     @Test
     func intervalTriggersForTalkBindYenE() async throws {
         let executor = SerikoExecutor(nowProvider: Date.init, randomProvider: { 1.0 })

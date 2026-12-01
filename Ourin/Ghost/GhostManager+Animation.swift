@@ -617,12 +617,7 @@ extension GhostManager {
 
     /// Handle \![anim,offset,ID,x,y] command
     func handleAnimOffset(id: Int, x: Int, y: Int) {
-        let previousOffset: CGPoint
-        if let state = serikoExecutor.activeAnimations[id] {
-            previousOffset = CGPoint(x: state.offsetX, y: state.offsetY)
-        } else {
-            previousOffset = animationEngine.offset(for: id) ?? .zero
-        }
+        let previousOffset = serikoExecutor.offset(for: id) ?? animationEngine.offset(for: id) ?? .zero
         serikoExecutor.offsetAnimation(id: id, x: x, y: y)
         animationEngine.offsetAnimation(id: id, x: Double(x), y: Double(y))
         let delta = CGPoint(

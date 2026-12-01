@@ -2575,28 +2575,32 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     private func executeAnimationCommand(args: [String]) {
         guard args.count >= 2 else { return }
         let subcmd = args[1].lowercased()
+        func animationID() -> Int? {
+            guard args.count >= 3 else { return nil }
+            return Int(args[2]) ?? serikoExecutor.animationID(named: args[2])
+        }
         switch subcmd {
         case "clear":
-            if args.count >= 3, let animID = Int(args[2]) {
+            if let animID = animationID() {
                 handleAnimClear(id: animID)
             }
         case "pause":
-            if args.count >= 3, let animID = Int(args[2]) {
+            if let animID = animationID() {
                 handleAnimPause(id: animID)
             }
         case "resume":
-            if args.count >= 3, let animID = Int(args[2]) {
+            if let animID = animationID() {
                 handleAnimResume(id: animID)
             }
         case "stop":
-            if args.count >= 3, let animID = Int(args[2]) {
+            if let animID = animationID() {
                 handleAnimClear(id: animID)
-            } else {
+            } else if args.count == 2 {
                 handleAnimStop()
             }
         case "offset":
             if args.count >= 5,
-               let overlayID = Int(args[2]),
+               let overlayID = animationID(),
                let x = Int(args[3]),
                let y = Int(args[4]) {
                 handleAnimOffset(id: overlayID, x: x, y: y)

@@ -42,6 +42,44 @@ struct SerikoParserTests {
     }
 
     @Test
+    func animationNamesStayWithTheirSurfaceAndNumericDefinition() throws {
+        let text = """
+        surface0
+        {
+          animation108.interval,runonce
+          animation108.name, Stone8
+          animation108.option,shared-index
+          animation108.pattern0,overlayfast,108,0,0,320
+          animation109.interval,never
+          animation109.name,
+        }
+        surface1
+        {
+          animation108.interval,always
+          animation108.name,点滅
+        }
+        surface.append0
+        {
+          animation110.interval,never
+          animation110.name,Stone10
+        }
+        """
+
+        let parsed = SerikoParser.parseSurfaces(text)
+        let stone = try #require(parsed[0]?.animations[108])
+        #expect(stone.name == "Stone8")
+        #expect(stone.id == 108)
+        #expect(stone.interval == .runonce)
+        #expect(stone.options == ["shared-index"])
+        #expect(stone.patterns.first?.method == .overlayFast)
+        #expect(parsed[0]?.animations[109]?.name == nil)
+        #expect(parsed[0]?.animations[110]?.name == "Stone10")
+        #expect(parsed[1]?.animations[108]?.name == "点滅")
+        #expect(parsed[1]?.animations[110] == nil)
+        #expect(SerikoParser.parseSurfaces(text) == parsed)
+    }
+
+    @Test
     func parsePatternLegacyFormat() async throws {
         let text = """
         surface0
