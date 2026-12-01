@@ -959,7 +959,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         case executeSNTP
         case playSound(String)
         case deferredCommand(() -> Void) // Deferred command to execute after script completes
-        case embeddedEvent(event: String, references: [String])
+        case embeddedEvent(event: String, references: [String], security: ShioriSecurityContext)
     }
     /// The next unit is at the end of the front stack. Each appended unit crosses
     /// stacks at most once and releases its captures as soon as playback consumes it.
@@ -1008,6 +1008,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var vanishLastClickScope: Int?
     /// 非同期待機コールバックが古いスクリプトのキューを再開しないための世代番号。
     private var playbackGeneration: UInt64 = 0
+    /// Scoped to token emission; each queued event captures its source independently.
+    private var emittedScriptSecurity: ShioriSecurityContext = .local
     private var quickMode: Bool = false
     private var preciseBase: Date = Date()
     private let defaultTypingInterval: TimeInterval = 0.1
@@ -2145,7 +2147,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             .appendingPathComponent(relativePath)
     }
 
-    func handleJumpCommand(args: [String]) {
+    func handleJumpCommand(args: [String], security: ShioriSecurityContext = .local) {
         guard let target = args.first?.trimmingCharacters(in: .whitespaces), !target.isEmpty else {
             Log.info("[GhostManager] \\j with no target (ignored)")
             return
@@ -2170,11 +2172,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             // IDジャンプ: On* に限定せず、指定された任意の SHIORI ID へ GET する。
             // 旧実装は On* 以外を無視しており、ゴースト固有イベントを壊していた。
             let references = Array(args.dropFirst())
+            let headers = security == .local ? ["Charset": "UTF-8"] : security.shioriHeaders()
             playbackQueue.append(.deferredCommand { [weak self] in
                 guard let self else { return }
                 DispatchQueue.global(qos: .userInitiated).async {
                     guard let runtime = self.shioriRuntime,
-                          let r = runtime.request(method: "GET", id: target, headers: ["Charset": "UTF-8"], refs: references, timeout: 3.0),
+                          let r = runtime.request(method: "GET", id: target, headers: headers, refs: references, timeout: 3.0),
                           r.ok, let v = r.value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else {
                         Log.info("[GhostManager] \\j[\(target)] event jump returned no script")
                         return
@@ -2182,7 +2185,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                     DispatchQueue.main.async {
                         self.runScript(
                             v,
-                            translationContext: .init(eventID: target, references: references)
+                            translationContext: .init(eventID: target, references: references,
+                                                      securityLevel: security.level, securityOrigin: security.origin)
                         )
                     }
                 }
@@ -2278,7 +2282,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             return
         }
         let translated = translateForDisplay(script, context: translationContext)
-        runTranslatedScript(translated)
+        runTranslatedScript(translated, security: .init(level: translationContext.securityLevel,
+                                                        origin: translationContext.securityOrigin))
     }
 
     /// SHIORIのイベント応答はSakura Scriptであり、裸の数値は会話本文ではなく
@@ -2309,7 +2314,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     /// 既にOnTranslate/MAKOTOを通過したスクリプトを再生する。
     /// SSTP応答と実再生で同じ翻訳結果を共有し、二重翻訳を避けるための内部境界。
-    func runTranslatedScript(_ script: String) {
+    func runTranslatedScript(_ script: String, security: ShioriSecurityContext = .local) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         choiceSourceScript = trimmed
@@ -2344,7 +2349,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         resetScriptScopedBalloonSettings()
         let previousPluginOrigin = currentScriptIsPluginOrigin
         currentScriptIsPluginOrigin = false
-        sakuraEngine.emit(tokens)
+        emitPlaybackTokens(tokens, security: security)
         currentScriptIsPluginOrigin = previousPluginOrigin
         startPlaybackIfNeeded()
     }
@@ -2357,11 +2362,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             return
         }
         let translated = translateForDisplay(script, context: translationContext)
-        runTranslatedNotifyScript(translated)
+        runTranslatedNotifyScript(translated, security: .init(level: translationContext.securityLevel,
+                                                              origin: translationContext.securityOrigin))
     }
 
     /// 既に翻訳済みのNOTIFY由来スクリプトを、再翻訳せず適用する。
-    func runTranslatedNotifyScript(_ script: String) {
+    func runTranslatedNotifyScript(_ script: String, security: ShioriSecurityContext = .local) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         choiceSourceScript = trimmed
@@ -2389,9 +2395,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         }
         let previousPluginOrigin = currentScriptIsPluginOrigin
         currentScriptIsPluginOrigin = false
-        sakuraEngine.runPreprocessed(script: trimmed)
+        emitPlaybackTokens(sakuraEngine.parse(script: trimmed, expandEnvironment: false), security: security)
         currentScriptIsPluginOrigin = previousPluginOrigin
         startPlaybackIfNeeded()
+    }
+
+    func emitPlaybackTokens(_ tokens: [SakuraScriptEngine.Token], security: ShioriSecurityContext) {
+        let previous = emittedScriptSecurity
+        emittedScriptSecurity = security
+        defer { emittedScriptSecurity = previous }
+        sakuraEngine.emit(tokens)
     }
 
     func runPluginScript(_ script: String, options: Set<String>, originPluginID: String? = nil) {
@@ -2754,7 +2767,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
 
     /// `\![clipboard,*]` を実行時に評価する。
-    private func executeClipboardCommand(args: [String]) {
+    private func executeClipboardCommand(args: [String], security: ShioriSecurityContext) {
         guard args.count >= 2 else { return }
         let subcmd = args[1].lowercased()
         if subcmd == "set" || subcmd == "copy" {
@@ -2762,9 +2775,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         } else if subcmd == "get" || subcmd == "paste" {
             let text = getClipboardText()
             if args.count >= 3 {
-                _ = requestDialogEvent(eventID: args[2], references: [text])
+                _ = requestDialogEvent(eventID: args[2], references: [text], security: security == .local ? nil : security)
             } else {
-                EventBridge.shared.notifyCustom("OnClipboardRead", refs: ["text": text])
+                EventBridge.shared.notifyCustom("OnClipboardRead", refs: ["text": text], security: security)
             }
         } else if subcmd == "clear" {
             clearClipboard()
@@ -3019,6 +3032,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 playbackQueue.append(.voiceCommand(args))
             case "!":
                 NSLog("[GhostManager] ! command with args: \(args)")
+                let security = emittedScriptSecurity
                 if let first = args.first?.lowercased() {
                     NSLog("[GhostManager] ! command first arg: \(first)")
                     if first == "raise" {
@@ -3032,7 +3046,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                     event: eventName,
                                     references: refs,
                                     notifyOnly: false,
-                                    preserveFollowingPlayback: true
+                                    preserveFollowingPlayback: true,
+                                    security: security
                                 )
                             })
                         }
@@ -3041,7 +3056,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[1]
                         let refs = Array(args.dropFirst(2))
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.dispatchLocalEvent(event: eventName, references: refs, notifyOnly: true)
+                            self?.dispatchLocalEvent(event: eventName, references: refs, notifyOnly: true,
+                                                     security: security)
                         })
                     } else if first == "raiseother", args.count >= 3 {
                         // \![raiseother,ghost,event,ref0,ref1,...]
@@ -3049,13 +3065,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[2]
                         let refs = Array(args.dropFirst(3))
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: eventName, references: refs, notifyOnly: false)
+                            self?.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: eventName, references: refs,
+                                                       notifyOnly: false, security: security)
                         })
                     } else if first == "embed", args.count >= 2 {
                         // \![embed,event,ref0,ref1,...]
                         let eventName = args[1]
                         let refs = Array(args.dropFirst(2))
-                        playbackQueue.append(.embeddedEvent(event: eventName, references: refs))
+                        playbackQueue.append(.embeddedEvent(event: eventName, references: refs, security: security))
                     } else if first == "timerraise", args.count >= 4 {
                         // \![timerraise,ms,repeat,event,ref0,ref1,...]
                         let intervalMs = Int(args[1]) ?? 0
@@ -3063,7 +3080,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[3]
                         let refs = Array(args.dropFirst(4))
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.scheduleLocalEventTimer(intervalMs: intervalMs, repeatSpec: repeatSpec, event: eventName, references: refs, notifyOnly: false)
+                            self?.scheduleLocalEventTimer(intervalMs: intervalMs, repeatSpec: repeatSpec, event: eventName,
+                                                          references: refs, notifyOnly: false, security: security)
                         })
                     } else if first == "timernotify", args.count >= 4 {
                         // \![timernotify,ms,repeat,event,ref0,ref1,...]
@@ -3072,7 +3090,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[3]
                         let refs = Array(args.dropFirst(4))
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.scheduleLocalEventTimer(intervalMs: intervalMs, repeatSpec: repeatSpec, event: eventName, references: refs, notifyOnly: true)
+                            self?.scheduleLocalEventTimer(intervalMs: intervalMs, repeatSpec: repeatSpec, event: eventName,
+                                                          references: refs, notifyOnly: true, security: security)
                         })
                     } else if first == "timerraiseother", args.count >= 5 {
                         // \![timerraiseother,ms,repeat,ghost,event,ref0,ref1,...]
@@ -3082,7 +3101,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[4]
                         let refs = Array(args.dropFirst(5))
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.scheduleTimerRaiseOther(intervalMs: intervalMs, repeatSpec: repeatSpec, ghostSpec: ghostSpec, event: eventName, references: refs, notifyOnly: false)
+                            self?.scheduleTimerRaiseOther(intervalMs: intervalMs, repeatSpec: repeatSpec, ghostSpec: ghostSpec,
+                                                         event: eventName, references: refs, notifyOnly: false, security: security)
                         })
                     } else if first == "raiseplugin", args.count >= 3 {
                         // \![raiseplugin,plugin,event,ref0,ref1,...]
@@ -3108,7 +3128,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[2]
                         let refs = Array(args.dropFirst(3))
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: eventName, references: refs, notifyOnly: true)
+                            self?.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: eventName, references: refs,
+                                                       notifyOnly: true, security: security)
                         })
                     } else if first == "timernotifyother", args.count >= 5 {
                         // \![timernotifyother,ms,repeat,ghost,event,ref0,ref1,...]
@@ -3118,7 +3139,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[4]
                         let refs = Array(args.dropFirst(5))
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.scheduleTimerRaiseOther(intervalMs: intervalMs, repeatSpec: repeatSpec, ghostSpec: ghostSpec, event: eventName, references: refs, notifyOnly: true)
+                            self?.scheduleTimerRaiseOther(intervalMs: intervalMs, repeatSpec: repeatSpec, ghostSpec: ghostSpec,
+                                                         event: eventName, references: refs, notifyOnly: true, security: security)
                         })
                     } else if first == "notifyplugin", args.count >= 3 {
                         // \![notifyplugin,plugin,event,ref0,ref1,...]
@@ -3177,7 +3199,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                 guard let self else { return }
                                 let references = propertyKeys.map { self.sakuraEngine.propertyManager.get($0) ?? "" }
                                 Log.debug("[GhostManager] Property get: \(propertyKeys.count) values, raising GET event: \(eventName)")
-                                _ = self.requestDialogEvent(eventID: eventName, references: references)
+                                _ = self.requestDialogEvent(eventID: eventName, references: references,
+                                                            security: security == .local ? nil : security)
                             })
                         } else {
                             let eventByGetType: [String: String] = [
@@ -3192,7 +3215,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                 playbackQueue.append(.deferredCommand { [weak self] in
                                     guard let self else { return }
                                     Log.debug("[GhostManager] Dispatching SHIORI GET event: \(eventID), refs=\(references.count)")
-                                    _ = self.requestDialogEvent(eventID: eventID, references: references)
+                                    _ = self.requestDialogEvent(eventID: eventID, references: references,
+                                                                security: security == .local ? nil : security)
                                 })
                             }
                         }
@@ -3976,7 +4000,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         }
                     } else if first == "clipboard", args.count >= 2 {
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.executeClipboardCommand(args: args)
+                            self?.executeClipboardCommand(args: args, security: security)
                         })
                     } else if first == "systemmessage" || (first == "system" && args.count >= 2 && args[1].lowercased() == "message") {
                         playbackQueue.append(.deferredCommand { [weak self] in
@@ -4240,8 +4264,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
             case "j":
                 // \j[ID] - ジャンプ（UKADOC）。URL はブラウザで開く。イベントIDは raise 相当。
+                let security = emittedScriptSecurity
                 playbackQueue.append(.deferredCommand { [weak self] in
-                    self?.handleJumpCommand(args: args)
+                    self?.handleJumpCommand(args: args, security: security)
                 })
 
             case "m":
@@ -4249,8 +4274,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 if let umsg = args.first, !umsg.isEmpty {
                     var refs = [umsg]
                     refs.append(contentsOf: Array(args.dropFirst()))
+                    let security = emittedScriptSecurity
                     playbackQueue.append(.deferredCommand { [weak self] in
-                        _ = self?.requestDialogEvent(eventID: "OnMessage", references: refs)
+                        _ = self?.requestDialogEvent(eventID: "OnMessage", references: refs,
+                                                     security: security == .local ? nil : security)
                     })
                 }
             
@@ -5101,12 +5128,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 // Execute deferred command immediately (it's already at the right time in the queue)
                 command()
                 continue
-            case .embeddedEvent(let event, let references):
+            case .embeddedEvent(let event, let references, let security):
                 // `\![embed]` の結果は、タグの後ろに既に積まれている本文より先に
                 // 再生する。応答側のトークンを一時キューへ収集して先頭へ戻す。
                 let followingPlayback = playbackQueue
                 playbackQueue.removeAll()
-                executeEmbeddedEvent(event: event, references: references)
+                executeEmbeddedEvent(event: event, references: references, security: security)
                 playbackQueue.append(contentsOf: followingPlayback)
                 continue
             }

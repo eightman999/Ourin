@@ -2,13 +2,15 @@ import Foundation
 
 /// Windows 専用の汎用 SAORI を、Ourin 内で同じ振る舞いをする実装へ置き換える。
 ///
-/// 対象は機能が OS に依存しない仲介系だけ。現在は `proxy_ex.dll`（ukatech/csaori の impl_saori/proxy_ex）。
 enum BuiltinSaori {
     /// SAORI 名（`proxy_ex.dll`、`dll\proxy_ex.dll` 等）から内蔵実装の種類を判定する。
     static func kind(forModuleName name: String) -> String? {
         let normalized = name.replacingOccurrences(of: "\\", with: "/")
         let stem = URL(fileURLWithPath: normalized).deletingPathExtension().lastPathComponent.lowercased()
-        return stem == "proxy_ex" ? "proxy_ex" : nil
+        switch stem {
+        case "proxy_ex", "fill_desktop": return stem
+        default: return nil
+        }
     }
 
     static func makeHandler(kind: String, moduleDirectory: URL) -> ((String) -> String)? {
@@ -16,6 +18,9 @@ enum BuiltinSaori {
         case "proxy_ex":
             let proxy = ProxyExSaori(moduleDirectory: moduleDirectory)
             return { proxy.handle($0) }
+        case "fill_desktop":
+            let fillDesktop = FillDesktopSaori()
+            return { fillDesktop.handle($0) }
         default:
             return nil
         }

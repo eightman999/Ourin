@@ -389,7 +389,8 @@ final class EventBridge {
                 guard !trimmed.isEmpty else { continue }
                 let context = Self.translationContext(
                     eventID: EventID.OnOtherSurfaceChange.rawValue,
-                    params: params
+                    params: params,
+                    security: security
                 )
                 DispatchQueue.main.async {
                     target.runScript(trimmed, translationContext: context)
@@ -426,7 +427,7 @@ final class EventBridge {
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 producedScript = true
-                let context = Self.translationContext(eventID: id.rawValue, params: params)
+                let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
                 let manager = session.ghostManager
                 DispatchQueue.main.async {
                     manager?.runScript(trimmed, translationContext: context)
@@ -464,7 +465,7 @@ final class EventBridge {
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             if playResponse {
-                target.runScript(trimmed, translationContext: Self.translationContext(eventID: id.rawValue, params: params))
+                target.runScript(trimmed, translationContext: Self.translationContext(eventID: id.rawValue, params: params, security: security))
             }
             return trimmed
         }
@@ -505,7 +506,7 @@ final class EventBridge {
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 producedScript = true
-                let context = Self.translationContext(eventID: id.rawValue, params: params)
+                let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
                 if Thread.isMainThread {
                     manager.runScript(trimmed, translationContext: context)
                 } else {
@@ -655,11 +656,13 @@ final class EventBridge {
                 guard !translated.isEmpty else { continue }
                 jobs.append((gm, translated))
             }
+            let security = ShioriSecurityContext(level: translationContext.securityLevel,
+                                                 origin: translationContext.securityOrigin)
             for (gm, translated) in jobs {
                 if notify {
-                    gm.runTranslatedNotifyScript(translated)
+                    gm.runTranslatedNotifyScript(translated, security: security)
                 } else {
-                    gm.runTranslatedScript(translated)
+                    gm.runTranslatedScript(translated, security: security)
                 }
             }
             return jobs.first?.1
@@ -844,7 +847,7 @@ final class EventBridge {
             let script = session.dispatcher.sendGetCustom(eventName: eventName, params: params, security: security)
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return false }
-            target.runScript(trimmed, translationContext: Self.translationContext(eventID: eventName, params: params))
+            target.runScript(trimmed, translationContext: Self.translationContext(eventID: eventName, params: params, security: security))
             return true
         }
         if Thread.isMainThread {
@@ -1109,7 +1112,9 @@ final class EventBridge {
         .OnMouseMultipleClick, .OnMouseMultipleClickEx
     ]
 
-    private static func translationContext(eventID: String, params: [String: String]) -> ScriptTranslationContext {
+    private static func translationContext(
+        eventID: String, params: [String: String], security: ShioriSecurityContext
+    ) -> ScriptTranslationContext {
         var indexed: [Int: String] = [:]
         var maxIndex = -1
         for (key, value) in params where key.hasPrefix("Reference") {
@@ -1119,7 +1124,8 @@ final class EventBridge {
             }
         }
         let refs = maxIndex < 0 ? [] : (0...maxIndex).map { indexed[$0] ?? "" }
-        return ScriptTranslationContext(eventID: eventID, references: refs)
+        return ScriptTranslationContext(eventID: eventID, references: refs,
+                                        securityLevel: security.level, securityOrigin: security.origin)
     }
 
     // \t タイムクリティカルセクション中に通知を抑止するマウス系イベント（UKADOC: \t）
@@ -1167,7 +1173,7 @@ final class EventBridge {
                     let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         let gm = s.ghostManager
-                        let context = Self.translationContext(eventID: id.rawValue, params: p)
+                        let context = Self.translationContext(eventID: id.rawValue, params: p, security: security)
                         DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
                     }
                 } else {
@@ -1193,7 +1199,7 @@ final class EventBridge {
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     let gm = s.ghostManager
-                    let context = Self.translationContext(eventID: id.rawValue, params: params)
+                    let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
                     DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
                 }
                 continue
@@ -1225,7 +1231,7 @@ final class EventBridge {
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let gm = s.ghostManager
-            let context = Self.translationContext(eventID: id.rawValue, params: params)
+            let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
             DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
         }
 
@@ -1251,7 +1257,7 @@ final class EventBridge {
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     let gm = s.ghostManager
-                    let context = Self.translationContext(eventID: id.rawValue, params: p)
+                    let context = Self.translationContext(eventID: id.rawValue, params: p, security: security)
                     DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
                 }
             } else {
@@ -1274,7 +1280,7 @@ final class EventBridge {
                 let script = s.dispatcher.sendGet(id: ev.id, params: ev.params, security: security)
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    let context = Self.translationContext(eventID: ev.id.rawValue, params: ev.params)
+                    let context = Self.translationContext(eventID: ev.id.rawValue, params: ev.params, security: security)
                     DispatchQueue.main.async { gm.runScript(trimmed, translationContext: context) }
                 }
             }
@@ -1320,7 +1326,7 @@ final class EventBridge {
                 let script = s.dispatcher.sendGet(id: ev.id, params: ev.params, security: security)
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    let context = Self.translationContext(eventID: ev.id.rawValue, params: ev.params)
+                    let context = Self.translationContext(eventID: ev.id.rawValue, params: ev.params, security: security)
                     DispatchQueue.main.async { gm.runScript(trimmed, translationContext: context) }
                 }
             }
@@ -1344,7 +1350,7 @@ final class EventBridge {
             if !trimmed.isEmpty {
                 producedScript = true
                 let gm = s.ghostManager
-                let context = Self.translationContext(eventID: eventName, params: params)
+                let context = Self.translationContext(eventID: eventName, params: params, security: security)
                 DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
             }
         }
@@ -1511,7 +1517,8 @@ final class ShioriDispatcher {
         if ignoreResponseScript { return }
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty && !ShioriDispatcher.notifyReturnIgnored.contains(id.rawValue) {
-            let context = ScriptTranslationContext(eventID: id.rawValue, references: refs)
+            let context = ScriptTranslationContext(eventID: id.rawValue, references: refs,
+                                                   securityLevel: security.level, securityOrigin: security.origin)
             DispatchQueue.main.async {
                 self.ghostManager?.runNotifyScript(trimmed, translationContext: context)
             }
@@ -1538,7 +1545,8 @@ final class ShioriDispatcher {
         }
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            let context = ScriptTranslationContext(eventID: eventName, references: refs)
+            let context = ScriptTranslationContext(eventID: eventName, references: refs,
+                                                   securityLevel: security.level, securityOrigin: security.origin)
             DispatchQueue.main.async {
                 self.ghostManager?.runNotifyScript(trimmed, translationContext: context)
             }

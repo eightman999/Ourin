@@ -843,6 +843,7 @@ extension GhostManager: NSWindowDelegate {
         event: String,
         references: [String: String],
         receiverGhostName: String? = nil,
+        security: ShioriSecurityContext = .local,
         completion: ((SSTPEventDeliveryResult) -> Void)? = nil
     ) {
         DispatchQueue.global(qos: .utility).async {
@@ -850,7 +851,8 @@ extension GhostManager: NSWindowDelegate {
                 method: method,
                 event: event,
                 references: references,
-                receiverGhostName: receiverGhostName
+                receiverGhostName: receiverGhostName,
+                security: security
             )
             let result = self.sendSSTPToLocalhost(
                 request: request,
@@ -864,12 +866,20 @@ extension GhostManager: NSWindowDelegate {
         method: String,
         event: String,
         references: [String: String],
-        receiverGhostName: String? = nil
+        receiverGhostName: String? = nil,
+        security: ShioriSecurityContext = .local
     ) -> String {
         var request = "\(method.uppercased()) SSTP/1.1\r\n"
         request += "Sender: Ourin\r\n"
         request += "Event: \(event)\r\n"
         request += "Charset: UTF-8\r\n"
+        if security != .local {
+            let level = security.level.caseInsensitiveCompare("local") == .orderedSame ? "local" : "external"
+            request += "SecurityLevel: \(level)\r\n"
+            if let origin = security.origin, !origin.isEmpty, !origin.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) }) {
+                request += "SecurityOrigin: \(origin)\r\n"
+            }
+        }
         if let receiverGhostName, !receiverGhostName.isEmpty {
             request += "ReceiverGhostName: \(receiverGhostName)\r\n"
         }
@@ -932,7 +942,8 @@ extension GhostManager: NSWindowDelegate {
         return result
     }
 
-    func raiseOtherGhostEvent(ghostSpec: String, event: String, references: [String], notifyOnly: Bool) {
+    func raiseOtherGhostEvent(ghostSpec: String, event: String, references: [String], notifyOnly: Bool,
+                              security: ShioriSecurityContext = .local) {
         let requestedTargets = parseGhostTargets(ghostSpec)
         guard !requestedTargets.isEmpty else {
             Log.info("[GhostManager] raiseother/notifyother failed: empty ghost target")
@@ -940,7 +951,8 @@ extension GhostManager: NSWindowDelegate {
                 notifyOnly: notifyOnly,
                 failures: [OtherGhostFailure(reason: "notfound", ghostName: ghostSpec)],
                 event: event,
-                references: references
+                references: references,
+                security: security
             )
             return
         }
@@ -965,7 +977,8 @@ extension GhostManager: NSWindowDelegate {
                 method: method,
                 event: event,
                 references: referenceMap,
-                receiverGhostName: receiver
+                receiverGhostName: receiver,
+                security: security
             ) { result in
                 defer { dispatchGroup.leave() }
                 guard let reason = Self.otherGhostFailureReason(for: result) else { return }
@@ -986,7 +999,8 @@ extension GhostManager: NSWindowDelegate {
                 notifyOnly: notifyOnly,
                 failures: orderedFailures,
                 event: event,
-                references: references
+                references: references,
+                security: security
             )
         }
 
@@ -1036,7 +1050,8 @@ extension GhostManager: NSWindowDelegate {
         notifyOnly: Bool,
         failures: [OtherGhostFailure],
         event: String,
-        references: [String]
+        references: [String],
+        security: ShioriSecurityContext = .local
     ) {
         guard !failures.isEmpty else { return }
         let failureEvent: EventID = notifyOnly ? .OnNotifyOtherFailure : .OnRaiseOtherFailure
@@ -1049,10 +1064,11 @@ extension GhostManager: NSWindowDelegate {
             Dictionary(uniqueKeysWithValues: references.enumerated().map { ("Reference\($0.offset + 3)", $0.element) })
         ) { _, value in value }
         let params = EventReferenceTable.params(forEvent: failureEvent.rawValue, refs: refs)
-        _ = EventBridge.shared.request(failureEvent, params: params, to: self)
+        _ = EventBridge.shared.request(failureEvent, params: params, to: self, security: security)
     }
 
-    func scheduleTimerRaiseOther(intervalMs: Int, repeatSpec: String, ghostSpec: String, event: String, references: [String], notifyOnly: Bool) {
+    func scheduleTimerRaiseOther(intervalMs: Int, repeatSpec: String, ghostSpec: String, event: String, references: [String],
+                                 notifyOnly: Bool, security: ShioriSecurityContext = .local) {
         let timerKey = remoteEventTimerKey(ghostSpec: ghostSpec, event: event, notifyOnly: notifyOnly)
 
         DispatchQueue.main.async {
@@ -1073,13 +1089,15 @@ extension GhostManager: NSWindowDelegate {
             DispatchQueue.main.async {
                 let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                     guard let self else { return }
-                    self.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: event, references: references, notifyOnly: notifyOnly)
+                    self.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: event, references: references,
+                                              notifyOnly: notifyOnly, security: security)
                 }
                 self.remoteEventTimers[timerKey] = timer
             }
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self] in
-                self?.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: event, references: references, notifyOnly: notifyOnly)
+                self?.raiseOtherGhostEvent(ghostSpec: ghostSpec, event: event, references: references,
+                                           notifyOnly: notifyOnly, security: security)
             }
         }
     }
@@ -1470,7 +1488,7 @@ extension GhostManager: NSWindowDelegate {
         switch Self.choiceSelectionDispatch(title: choice.title, action: choice.action) {
         case .directEvent(let id, let references):
             // \q[title,OnID,r0,...] は指定イベントだけを直接発火する。
-            _ = requestDialogEvent(eventID: id, references: references)
+            _ = requestDialogEvent(eventID: id, references: references, security: .local)
             if choice.pluginOrigin {
                 forwardEventToPlugins(id: id, references: references)
             }
@@ -1479,8 +1497,8 @@ extension GhostManager: NSWindowDelegate {
             // UKADOC: 通常の選択肢は OnChoiceSelectEx を先に発火し、続いて
             // OnChoiceSelect を発火する。choiceID 自体を GET する仕様ではない。
             let selectExReferences = [label, choiceID] + extendedReferences
-            _ = requestDialogEvent(eventID: "OnChoiceSelectEx", references: selectExReferences)
-            _ = requestDialogEvent(eventID: "OnChoiceSelect", references: [choiceID])
+            _ = requestDialogEvent(eventID: "OnChoiceSelectEx", references: selectExReferences, security: .local)
+            _ = requestDialogEvent(eventID: "OnChoiceSelect", references: [choiceID], security: .local)
             if choice.pluginOrigin {
                 forwardEventToPlugins(id: "OnChoiceSelectEx", references: selectExReferences)
                 forwardEventToPlugins(id: "OnChoiceSelect", references: [choiceID])
@@ -1493,8 +1511,10 @@ extension GhostManager: NSWindowDelegate {
 
     /// Execute an embedded event and inline its script result.
     /// ukadoc: \![embed,event,ref0,ref1,...]
-    func executeEmbeddedEvent(event: String, references: [String]) {
-        guard let response = shioriRuntime?.request(method: "GET", id: event, refs: references, timeout: 4.0),
+    func executeEmbeddedEvent(event: String, references: [String], security: ShioriSecurityContext = .local) {
+        let headers = security == .local ? [:] : security.shioriHeaders()
+        guard let response = shioriRuntime?.request(method: "GET", id: event, headers: headers,
+                                                    refs: references, timeout: 4.0),
               response.ok,
               let script = response.value,
               !script.isEmpty else {
@@ -1508,16 +1528,15 @@ extension GhostManager: NSWindowDelegate {
         }
 
         let embeddedTokens = sakuraEngine.parse(script: script)
-        for token in embeddedTokens {
-            sakuraEngine(sakuraEngine, didEmit: token)
-        }
+        emitPlaybackTokens(embeddedTokens, security: security)
     }
 
     func dispatchLocalEvent(
         event: String,
         references: [String],
         notifyOnly: Bool,
-        preserveFollowingPlayback: Bool = false
+        preserveFollowingPlayback: Bool = false,
+        security: ShioriSecurityContext = .local
     ) {
         guard !event.isEmpty else { return }
 
@@ -1526,11 +1545,10 @@ extension GhostManager: NSWindowDelegate {
         // raise/notify を受け取ってしまう。
         if let runtime = shioriRuntime {
             let method = notifyOnly ? "NOTIFY" : "GET"
-            let headers = ["Charset": "UTF-8", "Sender": "Ourin", "SecurityLevel": "local"]
             let response = runtime.request(
                 method: method,
                 id: event,
-                headers: headers,
+                headers: security.shioriHeaders(),
                 refs: references,
                 timeout: notifyOnly ? 2.0 : 4.0
             )
@@ -1539,43 +1557,40 @@ extension GhostManager: NSWindowDelegate {
                   response.ok,
                   let script = response.value?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !script.isEmpty else { return }
+            let context = ScriptTranslationContext(eventID: event, references: references,
+                                                   securityLevel: security.level, securityOrigin: security.origin)
             if preserveFollowingPlayback {
                 // SakuraScript の `raise` は再生位置で発火するが、同じスクリプトに
                 // 後続タグがある場合は、そのタグをイベント応答の初期化で捨てない。
                 // 応答スクリプトを先に再生し、保存した後続キューをその後へ戻す。
                 let followingPlayback = playbackQueue
                 playbackQueue.removeAll()
-                runScript(
-                    script,
-                    translationContext: .init(eventID: event, references: references)
-                )
+                runScript(script, translationContext: context)
                 playbackQueue.append(contentsOf: followingPlayback)
             } else {
-                runScript(
-                    script,
-                    translationContext: .init(eventID: event, references: references)
-                )
+                runScript(script, translationContext: context)
             }
             return
         }
 
         let params = Dictionary(uniqueKeysWithValues: references.enumerated().map { ("Reference\($0.offset)", $0.element) })
         if notifyOnly {
-            EventBridge.shared.notifyCustom(event, params: params, to: self, ignoreResponseScript: true)
+            EventBridge.shared.notifyCustom(event, params: params, to: self, ignoreResponseScript: true, security: security)
             return
         }
         if let eventID = EventID(rawValue: event) {
             // `raise` は GET。SHIORI の返答スクリプトを再生する。
-            _ = EventBridge.shared.request(eventID, params: params, to: self)
+            _ = EventBridge.shared.request(eventID, params: params, to: self, security: security)
         } else {
             // EventID にないカスタム名も raise では GET として実行する。
-            _ = EventBridge.shared.requestCustom(event, params: params, to: self)
+            _ = EventBridge.shared.requestCustom(event, params: params, to: self, security: security)
         }
     }
 
     /// Schedule delayed local event dispatch.
     /// ukadoc: \![timerraise|timernotify,ms,repeat,event,ref0,ref1,...]
-    func scheduleLocalEventTimer(intervalMs: Int, repeatSpec: String, event: String, references: [String], notifyOnly: Bool) {
+    func scheduleLocalEventTimer(intervalMs: Int, repeatSpec: String, event: String, references: [String],
+                                 notifyOnly: Bool, security: ShioriSecurityContext = .local) {
         let timerKey = localEventTimerKey(event: event, notifyOnly: notifyOnly)
 
         DispatchQueue.main.async {
@@ -1592,7 +1607,7 @@ extension GhostManager: NSWindowDelegate {
             let interval = TimeInterval(intervalMs) / 1000.0
             let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: shouldRepeat) { [weak self] _ in
                 guard let self else { return }
-                self.dispatchLocalEvent(event: event, references: references, notifyOnly: notifyOnly)
+                self.dispatchLocalEvent(event: event, references: references, notifyOnly: notifyOnly, security: security)
                 if !shouldRepeat {
                     self.localEventTimers.removeValue(forKey: timerKey)
                 }
@@ -7223,15 +7238,18 @@ extension GhostManager: NSWindowDelegate {
     }
 
     @discardableResult
-    func requestDialogEvent(eventID: String, references: [String]) -> Bool {
+    func requestDialogEvent(eventID: String, references: [String], security: ShioriSecurityContext? = nil) -> Bool {
         guard !eventID.isEmpty else { return false }
-        if let response = shioriRuntime?.request(method: "GET", id: eventID, refs: references, timeout: 4.0),
+        let context = security ?? .local
+        if let response = shioriRuntime?.request(method: "GET", id: eventID, headers: security?.shioriHeaders() ?? [:],
+                                                   refs: references, timeout: 4.0),
            response.ok,
            let script = response.value,
            !script.isEmpty {
             runNotifyScript(
                 script,
-                translationContext: .init(eventID: eventID, references: references)
+                translationContext: .init(eventID: eventID, references: references,
+                                          securityLevel: context.level, securityOrigin: context.origin)
             )
             return true
         } else {
@@ -7242,7 +7260,8 @@ extension GhostManager: NSWindowDelegate {
             // Dialog events are generated by this ghost's UI. Do not broadcast a
             // fallback response to every running ghost when the local runtime is
             // unavailable or does not implement the event.
-            EventBridge.shared.notifyCustom(eventID, params: params, to: self, ignoreResponseScript: true)
+            EventBridge.shared.notifyCustom(eventID, params: params, to: self, ignoreResponseScript: true,
+                                           security: context)
             return false
         }
     }

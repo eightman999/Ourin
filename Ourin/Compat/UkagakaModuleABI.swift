@@ -46,6 +46,15 @@ public enum UkagakaModuleABI {
         return path.hasSuffix("/") ? path : path + "/"
     }
 
+    /// Preserve the POSIX spelling expected by a helper's filesystem policy.
+    static func physicalPath(for url: URL) -> String? {
+        guard let path = url.withUnsafeFileSystemRepresentation({ pointer in
+            pointer.flatMap { Darwin.realpath($0, nil) }
+        }) else { return nil }
+        defer { free(path) }
+        return String(validatingUTF8: path)
+    }
+
     /// `malloc` で確保した NUL 終端バッファを作る。所有権は受け取ったモジュールへ移る。
     ///
     /// 長さは NUL を含まない。`load(const char*)` しか受けない旧来のモジュールにも同じポインタを渡せる

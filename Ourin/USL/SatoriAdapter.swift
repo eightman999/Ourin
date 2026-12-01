@@ -13,12 +13,13 @@ private struct SatoriRequest: Codable {
     let protocol_version: String?
     let escape_unknown: Bool?
     let saori_paths: [String]?
+    let allow_fill_desktop: Bool?
 
     init(cmd: String, ghostRoot: String? = nil, dic: [String]? = nil,
          method: String? = nil, id: String? = nil,
          headers: [String: String]? = nil, refs: [String]? = nil,
          protocolVersion: String? = nil, escapeUnknown: Bool? = nil,
-         saoriPaths: [String]? = nil) {
+         saoriPaths: [String]? = nil, allowFillDesktop: Bool? = nil) {
         self.cmd = cmd
         self.ghost_root = ghostRoot
         self.dic = dic
@@ -29,6 +30,21 @@ private struct SatoriRequest: Codable {
         self.protocol_version = protocolVersion
         self.escape_unknown = escapeUnknown
         self.saori_paths = saoriPaths
+        self.allow_fill_desktop = allowFillDesktop
+    }
+}
+
+private struct SatoriReply: Decodable {
+    let response: ShioriRuntimeResponse
+    let fillDesktop: FillDesktopAction?
+
+    private enum CodingKeys: String, CodingKey { case fillDesktop = "fill_desktop" }
+
+    init(from decoder: any Decoder) throws {
+        response = try ShioriRuntimeResponse(from: decoder)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let effect = try fields.decodeIfPresent([UInt8].self, forKey: .fillDesktop)
+        fillDesktop = effect.flatMap(FillDesktopAction.init(wireValue:))
     }
 }
 
@@ -48,6 +64,7 @@ final class SatoriAdapter: GhostShioriRuntime {
     private let ioQueue = DispatchQueue(label: "satori.adapter.io")
     private let recoveryLock = NSLock()
     private let executableURL: URL
+    private let fillDesktop: FillDesktopPresentation
     private var lastLoadContext: ShioriRuntimeLoadContext?
     private var communication = ShioriCommunicationOptions()
 
@@ -59,8 +76,9 @@ final class SatoriAdapter: GhostShioriRuntime {
         self.init(executableURL: executable)
     }
 
-    init?(executableURL: URL) {
+    init?(executableURL: URL, fillDesktopEffect: ((FillDesktopAction) -> Void)? = nil) {
         self.executableURL = executableURL
+        self.fillDesktop = FillDesktopPresentation(testEffect: fillDesktopEffect)
         guard launchHelper() else { return nil }
     }
 
@@ -119,15 +137,16 @@ final class SatoriAdapter: GhostShioriRuntime {
         communication: ShioriCommunicationOptions = .init(),
         saoriPaths: [URL] = []
     ) -> Bool {
+        if isLoaded { fillDesktop.remove() }
         isLoaded = false
         guard process.isRunning else { return false }
         let request = SatoriRequest(
             cmd: "load",
-            ghostRoot: ghostRoot.path,
+            ghostRoot: UkagakaModuleABI.physicalPath(for: ghostRoot) ?? ghostRoot.path,
             dic: dicEntries,
             protocolVersion: communication.version ?? "SHIORI/3.0",
             escapeUnknown: communication.escapeUnknown,
-            saoriPaths: saoriPaths.map(\.path)
+            saoriPaths: saoriPaths.map { UkagakaModuleABI.physicalPath(for: $0) ?? $0.path }
         )
         isLoaded = exchange(request, timeout: 10)?.ok == true
         if isLoaded {
@@ -159,7 +178,14 @@ final class SatoriAdapter: GhostShioriRuntime {
 
     func request(method: String, id: String, headers: [String: String], refs: [String], timeout: TimeInterval) -> ShioriRuntimeResponse? {
         guard recoverIfNeeded() else { return nil }
-        let request = SatoriRequest(cmd: "request", method: method, id: id, headers: headers, refs: refs)
+        let securityLevels = headers.filter {
+            $0.key.caseInsensitiveCompare("SecurityLevel") == .orderedSame
+        }.values
+        let allowFillDesktop = !securityLevels.isEmpty && securityLevels.allSatisfy {
+            $0.caseInsensitiveCompare("local") == .orderedSame
+        }
+        let request = SatoriRequest(cmd: "request", method: method, id: id, headers: headers,
+                                    refs: refs, allowFillDesktop: allowFillDesktop)
         guard let response = exchange(request, timeout: timeout) else { return nil }
         guard communication.escapeUnknown else { return response }
         return ShioriRuntimeResponse(
@@ -173,6 +199,7 @@ final class SatoriAdapter: GhostShioriRuntime {
     }
 
     func unload() {
+        fillDesktop.remove()
         lastLoadContext = nil
         isLoaded = false
         if process.isRunning {
@@ -216,14 +243,14 @@ final class SatoriAdapter: GhostShioriRuntime {
 
     private func exchange(_ request: SatoriRequest, timeout: TimeInterval) -> ShioriRuntimeResponse? {
         let group = DispatchGroup()
-        var result: ShioriRuntimeResponse?
+        var result: SatoriReply?
         group.enter()
         ioQueue.async {
             defer { group.leave() }
             do {
                 try self.send(request)
                 guard let line = try self.readLine() else { return }
-                result = try JSONDecoder().decode(ShioriRuntimeResponse.self, from: line)
+                result = try JSONDecoder().decode(SatoriReply.self, from: line)
             } catch {
                 NSLog("[SatoriAdapter] IPC failed: %@", error.localizedDescription)
             }
@@ -236,10 +263,14 @@ final class SatoriAdapter: GhostShioriRuntime {
         if result == nil {
             forceTerminate()
         }
-        return result
+        if request.allow_fill_desktop == true, let action = result?.fillDesktop {
+            fillDesktop.apply(action)
+        }
+        return result?.response
     }
 
     private func forceTerminate() {
+        fillDesktop.remove()
         isLoaded = false
         stopStandardErrorMonitoring()
         guard process.isRunning else { return }

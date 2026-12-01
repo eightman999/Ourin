@@ -15,6 +15,9 @@
 #include	"shiori_plugin.h"
 #include	"console_application.h"
 #include	"ssu.h"
+#ifdef POSIX
+#  include "../../../../src/FillDesktopSaori.hpp"
+#endif
 #include	<sstream>
 using std::string;
 
@@ -224,7 +227,10 @@ bool ShioriPlugins::load_a_plugin(const string& iPluginLine)
 			if (do_fallback) {
 				// 代替ライブラリを探す。
 				string fallback_lib = posix_search_fallback_dll(filename+"."+extention);
-				if (fallback_lib.length() == 0) {
+				if (fallback_lib.empty() && fill_desktop::matches(filename + "." + extention)) {
+					mDllData[fullpath].mRefCount = 1;
+					mDllData[fullpath].m_pSaoriClient = new fill_desktop::Client();
+				} else if (fallback_lib.empty()) {
 				// 無い。
 				char* cstr_path = getenv("SAORI_FALLBACK_PATH");
 				string fallback_path =
@@ -251,7 +257,7 @@ bool ShioriPlugins::load_a_plugin(const string& iPluginLine)
 
 			// POSIX環境では、ライブラリ名に*.dll以外も許す。
 #ifdef POSIX
-			if ( 1 )
+			if ( mDllData.find(fullpath) == mDllData.end() )
 #else
 			if ( compare_tail(fullpath, ".dll") )
 #endif

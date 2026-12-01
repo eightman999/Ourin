@@ -10,6 +10,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "FillDesktopSaori.hpp"
+
 extern "C" int satori_load(char* data, long length);
 extern "C" int satori_unload(int id);
 extern "C" char* satori_request(int id, char* data, long* length);
@@ -235,8 +237,16 @@ int main() {
     std::string line;
     while (std::getline(std::cin, line)) {
         json response;
+        fill_desktop::allowed = false;
+        fill_desktop::pending.reset();
         try {
-            response = dispatch(json::parse(line));
+            const json request = json::parse(line);
+            fill_desktop::allowed = request.value("cmd", "") == "request"
+                && request.value("allow_fill_desktop", false);
+            response = dispatch(request);
+            if (const auto& effect = fill_desktop::pending; effect && response.value("ok", false)) {
+                response["fill_desktop"] = effect->color ? json(*effect->color) : json::array();
+            }
         } catch (const std::exception& error) {
             response = {{"ok", false}, {"status", 500}, {"headers", json::object()}, {"value", error.what()}};
         }
