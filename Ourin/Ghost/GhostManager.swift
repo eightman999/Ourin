@@ -889,6 +889,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// 現在表示中のInputBox/CommunicateBoxをスクリプトから閉じるためのモーダル参照。
     var activeInputAlert: NSAlert?
     var activeInputDialogID: String?
+    var scriptTextDialogs: [ScriptTextDialog] = []
     var inputDialogCloseRequested = false
     var activeCommunicateAlert: NSAlert?
     var communicateDialogCloseRequested = false
@@ -960,7 +961,42 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         case deferredCommand(() -> Void) // Deferred command to execute after script completes
         case embeddedEvent(event: String, references: [String])
     }
-    var playbackQueue: [PlaybackUnit] = []
+    /// The next unit is at the end of the front stack. Each appended unit crosses
+    /// stacks at most once and releases its captures as soon as playback consumes it.
+    struct PlaybackQueue: RandomAccessCollection {
+        private var front: [PlaybackUnit] = []
+        private var back: [PlaybackUnit] = []
+
+        var startIndex: Int { 0 }
+        var endIndex: Int { front.count + back.count }
+        subscript(position: Int) -> PlaybackUnit {
+            if position < front.count { return front[front.count - 1 - position] }
+            return back[position - front.count]
+        }
+
+        mutating func append(_ unit: PlaybackUnit) { back.append(unit) }
+        mutating func append(contentsOf other: Self) { back.append(contentsOf: other) }
+        mutating func prepend(_ unit: PlaybackUnit) { front.append(unit) }
+        mutating func prependCharacters(_ characters: ArraySlice<Character>) {
+            for character in characters.reversed() { front.append(.text(character)) }
+        }
+        mutating func removeAll() { self = Self() }
+
+        mutating func popFirst() -> PlaybackUnit? {
+            if front.isEmpty {
+                swap(&front, &back)
+                front.reverse()
+            }
+            return front.popLast()
+        }
+
+        /// HTTP/RSS commands append their wait units to the tail during playback.
+        mutating func prioritizeAppendedUnits(after previousCount: Int) {
+            guard count > previousCount else { return }
+            for _ in previousCount..<count { front.append(back.removeLast()) }
+        }
+    }
+    var playbackQueue = PlaybackQueue()
     var isPlaying: Bool = false
     /// OnVanishSelected の応答を再生中で、完了後に消滅処理を続ける状態。
     /// 元スクリプトと表示用スクリプトを分け、OnVanishButtonHold の Reference0 は
@@ -1884,6 +1920,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     func shutdown(preserveRuntimeForCache: Bool = false) -> CachedRuntime? {
         guard !didShutdown else { return nil }
         didShutdown = true
+        discardPlayback()
         cancelActiveURLDropDownload()
         cancelMoveWindowAsync(scope: nil)
         vanishSelectedSourceScript = nil
@@ -1947,6 +1984,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         surfaceTestWindow?.orderOut(nil)
         surfaceTestWindow = nil
         teachBoxProgrammaticClose = true
+        for dialog in scriptTextDialogs { dialog.dismiss() }
         for w in utilityWindows.values {
             w.orderOut(nil)
             w.close()
@@ -2305,21 +2343,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         choiceSourceScript = trimmed
-        recordBacklog(from: trimmed)
-        beginPluginTalkNotification(script: trimmed, reasons: ["owned"])
-
-        // `\C` は本文の再生前に判定しないと、通常のスクリプト開始処理で
-        // 直前のバルーンを消してしまう。仕様上は先頭指定でスコープ0へ追記する。
-        let startsInAppendMode: Bool = {
-            guard let first = sakuraEngine.parse(script: trimmed, expandEnvironment: false).first else { return false }
-            if case .appendMode = first { return true }
-            return false
-        }()
+        let tokens = sakuraEngine.parse(script: trimmed, expandEnvironment: false)
+        // Backlog and plugin notifications historically expand text variables themselves.
+        // Only reuse the playback tokens for these consumers when expansion is an identity.
+        let displayTokens = trimmed.utf8.contains(0x25) ? nil : tokens
+        recordBacklog(from: trimmed, displayTokens: displayTokens)
+        beginPluginTalkNotification(script: trimmed, reasons: ["owned"],
+                                    hasText: displayTokens.map(SakuraScriptEngine.containsText))
 
         // Reset playback state and balloon text for new script
-        playbackGeneration &+= 1
-        playbackQueue.removeAll()
-        isPlaying = false
+        discardPlayback()
         quickMode = false
         preciseBase = Date()
         resetVoiceSynthesisState()
@@ -2328,7 +2361,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         choiceTimeoutDisabled = false
         pendingAnchorOpen = nil
         cancelInlineChoices()
-        if startsInAppendMode {
+        // `\C` は本文の再生前に判定しないと、通常のスクリプト開始処理で
+        // 直前のバルーンを消してしまう。仕様上は先頭指定でスコープ0へ追記する。
+        if tokens.first == .appendMode {
             appendModeEnabled = true
             currentScope = 0
         } else {
@@ -2339,7 +2374,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         resetScriptScopedBalloonSettings()
         let previousPluginOrigin = currentScriptIsPluginOrigin
         currentScriptIsPluginOrigin = false
-        sakuraEngine.runPreprocessed(script: trimmed)
+        sakuraEngine.emit(tokens)
         currentScriptIsPluginOrigin = previousPluginOrigin
         startPlaybackIfNeeded()
     }
@@ -2366,9 +2401,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             recordBacklog(from: trimmed)
             beginPluginTalkNotification(script: trimmed, reasons: ["owned"])
             // New visible text: cancel pending playback and clear balloon
-            playbackGeneration &+= 1
-            playbackQueue.removeAll()
-            isPlaying = false
+            discardPlayback()
             quickMode = false
             preciseBase = Date()
             timeCriticalActive = false
@@ -2411,9 +2444,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             startPlaybackIfNeeded()
         } else {
             beginPluginTalkNotification(script: trimmed, reasons: reasons)
-            playbackGeneration &+= 1
-            playbackQueue.removeAll()
-            isPlaying = false
+            discardPlayback()
             quickMode = false
             preciseBase = Date()
             timeCriticalActive = false
@@ -2449,8 +2480,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         return candidates.contains(normalized)
     }
 
-    private func beginPluginTalkNotification(script: String, reasons: Set<String>, eventID: String = "", references: [String] = []) {
-        guard sakuraEngine.containsText(in: script) else { return }
+    private func beginPluginTalkNotification(script: String, reasons: Set<String>, eventID: String = "", references: [String] = [], hasText: Bool? = nil) {
+        guard hasText ?? sakuraEngine.containsText(in: script) else { return }
         let context = PluginTalkNotificationContext(script: script, reasons: reasons, eventID: eventID, references: references)
         pendingPluginTalkAfter = context
         emitPluginTalkNotification(context, phase: .before)
@@ -2783,19 +2814,17 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// HTTP/RSS は完了待ちを関数内で再生キュー末尾へ追加するため、遅延実行時も
     /// コマンド位置で待機しないと、後続本文がネットワーク完了を追い越してしまう。
     private func executeCommandAtPlaybackPosition(_ command: () -> Void) {
+        let generation = playbackGeneration
         let followingCount = playbackQueue.count
         command()
-        guard playbackQueue.count > followingCount else { return }
-        let appended = Array(playbackQueue[followingCount...])
-        playbackQueue.removeSubrange(followingCount...)
-        playbackQueue.insert(contentsOf: appended, at: 0)
+        guard generation == playbackGeneration else { return }
+        playbackQueue.prioritizeAppendedUnits(after: followingCount)
     }
 
     // MARK: - SakuraScriptEngineDelegate
 
     func sakuraEngine(_ engine: SakuraScriptEngine, didEmit token: SakuraScriptEngine.Token) {
         // Enqueue tokens for playback with per-character typing delay for text
-        NSLog("[GhostManager] sakuraEngine didEmit token: \(token)")
         switch token {
         case .scope(let id):
             playbackQueue.append(.scope(id))
@@ -2966,8 +2995,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             case "w":
                 if let first = args.first, let n = Int(first) {
                     if n >= 0 {
-                        // Sakura Script の \w[N] は N×50ms。多桁値の末尾を本文へ
-                        // 流すと、\w10 が「待機後に 0 を発話」するため禁止する。
+                        // \wN は1桁、Ourin拡張の \w[N] は数値全体。どちらも 50ms 単位。
                         playbackQueue.append(.wait(Double(n) * 0.05))
                     }
                 } else {
@@ -3352,17 +3380,22 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                     self.showSettings()
                                 })
                             }
-                        case "inputbox":
+                        case "inputbox", "scriptbox", "textareabox":
                             let rawInputArguments = Array(args.dropFirst(2))
                             let parsed = parseCommandArguments(rawInputArguments)
                             let inputOptions = inputDialogOptions(from: rawInputArguments)
-                            let id = parsed.positionals.first ?? parsed.options["id"] ?? "inputbox"
+                            let id = parsed.positionals.first ?? parsed.options["id"] ?? openType
                             let timeoutMs = parsed.options["timeout"].flatMap(Int.init)
                                 ?? (parsed.positionals.count >= 2 ? Int(parsed.positionals[1]) : nil)
                             let initialText = parsed.options["text"]
                                 ?? (parsed.positionals.count >= 3 ? parsed.positionals[2] : "")
                             playbackQueue.append(.deferredCommand {
-                                self.showInputBoxDialog(id: id, timeoutMs: timeoutMs, initialText: initialText, options: inputOptions)
+                                if openType == "inputbox" {
+                                    self.showInputBoxDialog(id: id, timeoutMs: timeoutMs, initialText: initialText, options: inputOptions)
+                                } else {
+                                    self.openScriptTextDialog(id: id, multiline: openType == "textareabox", timeoutMs: timeoutMs,
+                                                              text: initialText, placeholder: parsed.options["placeholder"] ?? "", options: inputOptions)
+                                }
                             })
                         case "passwordinput":
                             let rawInputArguments = Array(args.dropFirst(2))
@@ -3617,23 +3650,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         playbackQueue.append(.deferredCommand { [weak self] in
                             guard let self else { return }
                             switch closeType {
-case "scriptbox":
-                            // \![open,scriptbox,ID,...] : SSP の scriptbox 入力。
-                            // 基本 UI・OnUserInput/OnUserInputCancel の発火は inputbox と同一。
-                            let rawInputArguments = Array(args.dropFirst(2))
-                            let parsed = parseCommandArguments(rawInputArguments)
-                            let inputOptions = inputDialogOptions(from: rawInputArguments)
-                            let id = parsed.positionals.first ?? parsed.options["id"] ?? "scriptbox"
-                            let timeoutMs = parsed.options["timeout"].flatMap(Int.init)
-                                ?? (parsed.positionals.count >= 2 ? Int(parsed.positionals[1]) : nil)
-                            let initialText = parsed.options["text"]
-                                ?? (parsed.positionals.count >= 3 ? parsed.positionals[2] : "")
-                            playbackQueue.append(.deferredCommand {
-                                self.showInputBoxDialog(id: id, timeoutMs: timeoutMs, initialText: initialText, options: inputOptions)
-                            })
-                        case "inputbox":
-                                let id = params.first ?? "inputbox"
+                            case "inputbox", "scriptbox":
+                                let id = params.first ?? closeType
                                 _ = self.closeInputDialog(id: id)
+                                self.closeScriptTextDialogs(id: id, multiline: false)
+                            case "textareabox":
+                                self.closeScriptTextDialogs(id: params.first ?? closeType, multiline: true)
                             case "communicatebox":
                                 self.closeCommunicateBoxDialog()
                             case "dialog":
@@ -3959,12 +3981,9 @@ case "scriptbox":
                             self?.executeBindCommand(args: args)
                         })
                     } else if first == "reload", args.count >= 2, args[1].lowercased() == "surfaces.txt" {
-                        let target = args[1].lowercased()
-                        if target == "surfaces.txt" {
-                            playbackQueue.append(.deferredCommand { [weak self] in
-                                self?.reloadSurfacesDefinition()
-                            })
-                        }
+                        playbackQueue.append(.deferredCommand { [weak self] in
+                            self?.reloadSurfacesDefinition()
+                        })
                     } else if first == "lock", args.count >= 2 {
                         playbackQueue.append(.deferredCommand { [weak self] in
                             self?.executeLockCommand(args: args)
@@ -4077,10 +4096,6 @@ case "scriptbox":
                         playbackQueue.append(.deferredCommand { [weak self] in
                             self?.executeAnimationCommand(args: args)
                         })
-                    } else if first == "bind" || first == "bind-noevent", args.count >= 2 {
-                        playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.executeBindCommand(args: args)
-                        })
                     } else if first == "effect", args.count >= 2 {
                         // \![effect,plugin,speed,params] - apply effect plugin
                         let plugin = args[1]
@@ -4146,45 +4161,6 @@ case "scriptbox":
                             } else {
                                 self.executeResizeCommand(args: params)
                             }
-                        })
-                    } else if first == "open", args.count >= 2 {
-                        // Handle \![open,browser,URL] and \![open,mailer,email]
-                        let target = args[1].lowercased()
-                        let targetValue = args.count >= 3 ? args[2] : nil
-                        playbackQueue.append(.deferredCommand { [weak self] in
-                            guard let self else { return }
-                            if target == "browser", let targetValue {
-                                self.openURL(targetValue)
-                            } else if target == "mailer", let targetValue {
-                                self.openEmail(targetValue)
-                            } else if target == "addressbar" {
-                                self.openAddressBar()
-                            } else if target == "errorlog" {
-                                self.openErrorLogViewer()
-                            } else if target == "pictureviewer" {
-                                self.openPictureViewer(path: targetValue)
-                            } else if target == "archiveviewer" {
-                                self.openArchiveViewer(path: targetValue)
-                            } else if target == "backlogviewer" {
-                                self.openBacklogViewer()
-                            } else {
-                                // UKADOC: \![open,URL] は指定URLを既定アプリへ委譲する。
-                                self.openURL(args[1])
-                            }
-                        })
-                    } else if ["*", "#", "x", "<", ">"].contains(first) {
-                        // Choice marker shorthand: \![*], \![#], \![X], \![<], \![>]
-                        let marker: String
-                        switch first {
-                        case "*": marker = "*"
-                        case "#": marker = "#"
-                        case "x": marker = "X"
-                        case "<": marker = "<"
-                        case ">": marker = ">"
-                        default: marker = first
-                        }
-                        playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.setBalloonMarker(marker)
                         })
                     }
                 }
@@ -4855,16 +4831,23 @@ case "scriptbox":
 
     /// バルーンのユーザー中断で、古い非同期再生コールバックも無効化する。
     func cancelPlaybackForBalloonBreak() {
+        discardPlayback()
+        resetVoiceSynthesisState()
+    }
+
+    func discardPlayback() {
         playbackGeneration &+= 1
         playbackQueue.removeAll()
         isPlaying = false
-        resetVoiceSynthesisState()
+        pendingClick = nil
+        waitingForAnimation = nil
     }
 
     private func startPlaybackIfNeeded() {
         if !isPlaying {
             isPlaying = true
-            DispatchQueue.main.async { self.processNextUnit() }
+            let generation = playbackGeneration
+            DispatchQueue.main.async { self.processNextUnit(generation: generation) }
         }
     }
 
@@ -4903,9 +4886,13 @@ case "scriptbox":
     }
 
     func processNextUnit() {
-        // Process immediate units (scope/surface/end) without delay; delay only text/newline
-        while true {
-            guard !playbackQueue.isEmpty else {
+        processNextUnit(generation: playbackGeneration)
+    }
+
+    private func processNextUnit(generation: UInt64) {
+        // A deferred command can synchronously replace the script mid-loop.
+        while generation == playbackGeneration {
+            guard let unit = playbackQueue.popFirst() else {
                 isPlaying = false
                 resetScriptScopedBalloonSettings()
                 // \e を含まないスクリプトの終端でもアンカー範囲を確定する。
@@ -4928,7 +4915,6 @@ case "scriptbox":
                 }
                 return
             }
-            let unit = playbackQueue.removeFirst()
             switch unit {
             case .textToken(let text):
                 guard !text.isEmpty else { continue }
@@ -4941,14 +4927,14 @@ case "scriptbox":
                 let characters = Array(text)
                 appendText(String(characters[0]))
                 if characters.count > 1 {
-                    playbackQueue.insert(contentsOf: characters.dropFirst().map { .text($0) }, at: 0)
+                    playbackQueue.prependCharacters(characters.dropFirst())
                 }
                 scheduleNext(after: typingInterval)
                 return
             case .startAnimation(let id, let wait):
                 playAnimation(id: id, wait: false)
                 if wait {
-                    playbackQueue.insert(.waitAnimation(id), at: 0)
+                    playbackQueue.prepend(.waitAnimation(id))
                 }
                 continue
             case .setScaling(let args):
@@ -5143,7 +5129,6 @@ case "scriptbox":
                 return
             case .deferredCommand(let command):
                 // Execute deferred command immediately (it's already at the right time in the queue)
-                NSLog("[GhostManager] Executing deferred command")
                 command()
                 continue
             case .embeddedEvent(let event, let references):
@@ -5152,16 +5137,16 @@ case "scriptbox":
                 let followingPlayback = playbackQueue
                 playbackQueue.removeAll()
                 executeEmbeddedEvent(event: event, references: references)
-                let embeddedPlayback = playbackQueue
-                playbackQueue = embeddedPlayback + followingPlayback
+                playbackQueue.append(contentsOf: followingPlayback)
                 continue
             }
         }
     }
 
     private func scheduleNext(after delay: TimeInterval) {
+        let generation = playbackGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.processNextUnit()
+            self?.processNextUnit(generation: generation)
         }
     }
 

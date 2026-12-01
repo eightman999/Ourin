@@ -1549,8 +1549,7 @@ extension GhostManager: NSWindowDelegate {
                     script,
                     translationContext: .init(eventID: event, references: references)
                 )
-                let responsePlayback = playbackQueue
-                playbackQueue = responsePlayback + followingPlayback
+                playbackQueue.append(contentsOf: followingPlayback)
             } else {
                 runScript(
                     script,
@@ -4624,8 +4623,7 @@ extension GhostManager: NSWindowDelegate {
         for window in balloonWindows.values { window.close() }
         characterWindows.removeAll()
         balloonWindows.removeAll()
-        playbackQueue.removeAll()
-        isPlaying = false
+        discardPlayback()
         vanishSelectedSourceScript = nil
         vanishSelectedDisplayScript = nil
         vanishSelectedCompletion = nil

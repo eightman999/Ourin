@@ -966,7 +966,7 @@ extension GhostManager {
         if wait && timeMs > 0 {
             let waitUnit: GhostManager.PlaybackUnit = .waitForVisualEffect(animationKey)
             if enqueueWaitAtFront {
-                playbackQueue.insert(waitUnit, at: 0)
+                playbackQueue.prepend(waitUnit)
             } else {
                 playbackQueue.append(waitUnit)
             }
@@ -1034,7 +1034,7 @@ extension GhostManager {
         if wait && timeMs > 0 {
             let waitUnit: GhostManager.PlaybackUnit = .waitForVisualEffect(animationKey)
             if enqueueWaitAtFront {
-                playbackQueue.insert(waitUnit, at: 0)
+                playbackQueue.prepend(waitUnit)
             } else {
                 playbackQueue.append(waitUnit)
             }

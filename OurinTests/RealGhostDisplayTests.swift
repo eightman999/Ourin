@@ -1,0 +1,273 @@
+import AppKit
+import CoreGraphics
+import XCTest
+@testable import Ourin
+
+final class RealGhostDisplayTests: XCTestCase {
+    private struct DisplayCase: Decodable {
+        let ghostRoot: String
+        let scriptPath: String
+        let outputDirectory: String
+        let eventID: String
+    }
+
+    private struct Replay {
+        let script: String
+        let excludedTokens: Int
+        let rewrittenChoices: Int
+    }
+
+    @MainActor
+    func testIsolatedBootResponseDisplaysRealGhost() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let manifest = environment["OURIN_REAL_GHOST_DISPLAY_CASE"] else {
+            throw XCTSkip("Set OURIN_REAL_GHOST_DISPLAY_CASE to a scratch display manifest.")
+        }
+        let base = try scratchURL(XCTUnwrap(environment["OURIN_TEST_BASE_DIR"]))
+        let manifestData = try Data(contentsOf: scratchURL(manifest))
+        let decoder = JSONDecoder()
+        let cases = if let batch = try? decoder.decode([DisplayCase].self, from: manifestData) {
+            batch
+        } else {
+            [try decoder.decode(DisplayCase.self, from: manifestData)]
+        }
+        XCTAssertFalse(cases.isEmpty)
+        _ = try XCTUnwrap(NSScreen.main, "A WindowServer session is required.")
+        XCTAssertEqual(try OurinPaths.baseDirectory().resolvingSymlinksInPath().path, base.path)
+
+        let defaults = UserDefaults.standard
+        let argumentDomain = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var settings = argumentDomain
+        settings["OurinResource.__claimedBy"] = "RealGhostDisplayTests"
+        settings["OurinEnableFileLogging"] = false
+        defaults.setVolatileDomain(settings, forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(argumentDomain, forName: UserDefaults.argumentDomain) }
+
+        for displayCase in cases {
+            do {
+                try await verifyDisplay(displayCase)
+            } catch {
+                XCTFail("Display replay failed for \(displayCase.ghostRoot): \(error)")
+            }
+        }
+    }
+
+    @MainActor
+    private func verifyDisplay(_ displayCase: DisplayCase) async throws {
+        XCTAssertTrue(["OnBoot", "OnFirstBoot", "OnMouseDoubleClick"].contains(displayCase.eventID))
+        let ghost = try scratchURL(displayCase.ghostRoot)
+        let output = try scratchURL(displayCase.outputDirectory)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let descriptor = try XCTUnwrap(GhostConfiguration.load(from: ghost.appendingPathComponent("ghost/master")))
+        let script = try String(contentsOf: scratchURL(displayCase.scriptPath), encoding: .utf8)
+        let replay = try Self.safeReplay(of: script)
+
+        let manager = GhostManager(ghostURL: ghost)
+        defer { manager.shutdown() }
+        manager.ghostConfig = descriptor
+        manager.activeShellName = descriptor.defaultShellDirectory.isEmpty ? "master" : descriptor.defaultShellDirectory
+        let shell = try XCTUnwrap(manager.loadShellPath())
+        let shellRoot = ghost.appendingPathComponent("shell").resolvingSymlinksInPath().path
+        XCTAssertTrue(shell.resolvingSymlinksInPath().path.hasPrefix(shellRoot + "/"))
+        _ = try scratchURL(shell.path)
+        manager.applyGhostConfiguration(descriptor, ghostRoot: ghost.appendingPathComponent("ghost/master"))
+        manager.loadDressupConfiguration()
+        let configuredBalloon = manager.loadStartupBalloon()
+        manager.setupWindows()
+        manager.updateSurface(id: 0)
+        // The SHIORI process already ran under isolation. Only the checked visual script reaches AppKit.
+        manager.runTranslatedScript(replay.script)
+
+        let deadline = ContinuousClock.now + .seconds(12)
+        while ContinuousClock.now < deadline {
+            if !manager.isPlaying,
+               manager.characterWindows.values.contains(where: \.isVisible),
+               manager.balloonWindows.values.contains(where: \.isVisible) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(manager.isPlaying, "The replay should finish before capture.")
+        let onScreen = Set((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? [])
+            .compactMap { $0[kCGWindowNumber as String] as? Int })
+
+        var characters: [[String: Any]] = []
+        for (scope, window) in manager.characterWindows.sorted(by: { $0.key < $1.key }) where window.isVisible {
+            let vm = try XCTUnwrap(manager.characterViewModels[scope])
+            let sourceImage = try XCTUnwrap(vm.image, "Scope \(scope) should have a decoded shell surface.")
+            XCTAssertGreaterThan(sourceImage.size.width, 0)
+            XCTAssertGreaterThan(sourceImage.size.height, 0)
+            XCTAssertTrue(onScreen.contains(window.windowNumber), "Character \(scope) should be on screen.")
+            let image = try capture(window, at: output.appendingPathComponent("character-\(scope).png"))
+            XCTAssertTrue(hasVisiblePixels(image), "Character \(scope) rendered no visible pixels.")
+            characters.append(["scope": scope, "surface": vm.currentSurfaceID,
+                               "width": image.pixelsWide, "height": image.pixelsHigh])
+        }
+
+        var balloons: [[String: Any]] = []
+        for (scope, window) in manager.balloonWindows.sorted(by: { $0.key < $1.key }) where window.isVisible {
+            let vm = try XCTUnwrap(manager.balloonViewModels[scope])
+            let text = vm.text
+            XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertTrue(onScreen.contains(window.windowNumber), "Balloon \(scope) should be on screen.")
+            let image = try capture(window, at: output.appendingPathComponent("balloon-\(scope).png"))
+            // Keep the same window and layout visible while making its glyphs transparent.
+            let fontColor = vm.fontColor
+            let shadowColor = vm.shadowColor
+            let anchorColors = (vm.anchorFontColor, vm.anchorNotSelectFontColor, vm.anchorVisitedFontColor)
+            vm.fontColor = .clear
+            vm.shadowColor = .clear
+            (vm.anchorFontColor, vm.anchorNotSelectFontColor, vm.anchorVisitedFontColor) = (.clear, .clear, .clear)
+            defer {
+                vm.fontColor = fontColor
+                vm.shadowColor = shadowColor
+                (vm.anchorFontColor, vm.anchorNotSelectFontColor, vm.anchorVisitedFontColor) = anchorColors
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            let blank = try capture(window)
+            XCTAssertEqual(image.pixelsWide, blank.pixelsWide)
+            XCTAssertEqual(image.pixelsHigh, blank.pixelsHigh)
+            XCTAssertNotEqual(try pixelData(image), try pixelData(blank),
+                              "Balloon \(scope) pixels should change when its glyphs are hidden.")
+            balloons.append(["scope": scope, "text": text, "width": image.pixelsWide, "height": image.pixelsHigh])
+        }
+
+        let summary: [String: Any] = [
+            "ghost": descriptor.name, "shell": manager.activeShellName, "sourceEvent": displayCase.eventID,
+            "excludedTokens": replay.excludedTokens, "rewrittenChoices": replay.rewrittenChoices,
+            "configuredBalloon": configuredBalloon,
+            "characters": characters, "balloons": balloons,
+        ]
+        let report = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
+        try report.write(to: output.appendingPathComponent("display.json"), options: .atomic)
+        XCTAssertFalse(characters.isEmpty, "No character window was displayed.")
+        XCTAssertFalse(balloons.isEmpty, "No dialogue balloon was displayed.")
+    }
+
+    private func scratchURL(_ path: String) throws -> URL {
+        let url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+        let temporaryRoots = [URL(fileURLWithPath: "/private/tmp"), FileManager.default.temporaryDirectory]
+            .map { $0.resolvingSymlinksInPath().path }
+        return try XCTUnwrap(path.hasPrefix("/") && temporaryRoots.contains {
+            url.path.hasPrefix($0 + "/")
+        } ? url : nil, "Display path must be under a scratch directory: \(path)")
+    }
+
+    @MainActor
+    private func capture(_ window: NSWindow, at destination: URL? = nil) throws -> NSBitmapImageRep {
+        let view = try XCTUnwrap(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let bounds = view.bounds
+        let image = try XCTUnwrap(bounds.width > 0 && bounds.height > 0
+            ? view.bitmapImageRepForCachingDisplay(in: bounds) : nil,
+            "Unable to capture \(window.identifier?.rawValue ?? "window") at \(bounds), visible=\(window.isVisible).")
+        view.cacheDisplay(in: bounds, to: image)
+        if let destination { try png(image).write(to: destination, options: .atomic) }
+        return image
+    }
+
+    private func png(_ image: NSBitmapImageRep) throws -> Data {
+        try XCTUnwrap(image.representation(using: .png, properties: [:]))
+    }
+
+    private func pixelData(_ image: NSBitmapImageRep) throws -> Data {
+        try XCTUnwrap(image.cgImage?.dataProvider?.data) as Data
+    }
+
+    private func hasVisiblePixels(_ image: NSBitmapImageRep) -> Bool {
+        for y in stride(from: 0, to: image.pixelsHigh, by: 4) {
+            for x in stride(from: 0, to: image.pixelsWide, by: 4) {
+                if let color = image.colorAt(x: x, y: y), color.alphaComponent > 0.1 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static let replayTiming = SakuraScriptEngine.Token.command(name: "!", args: ["set", "timerinterval", "0"])
+    private static let replayChoiceID = "OnOurinDisplayReplaySelection"
+
+    private static func safeReplay(of script: String) throws -> Replay {
+        let engine = SakuraScriptEngine()
+        let tokens = engine.parse(script: script, expandEnvironment: false)
+        let visual = tokens.compactMap(visualTag)
+        let checked = #"\![set,timerinterval,0]"# + visual.joined()
+        let reparsed = engine.parse(script: checked, expandEnvironment: false)
+        let body = reparsed.dropFirst()
+        let rewrittenChoices = body.filter(isReplayChoice).count
+        guard reparsed.first == replayTiming,
+              body.compactMap(visualTag).joined() == visual.joined(),
+              body.allSatisfy(isReplayToken),
+              rewrittenChoices > 0 || SakuraScriptEngine.containsText(in: Array(body)) else {
+            throw NSError(domain: "RealGhostDisplayTests", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "The isolated response has no replayable visual dialogue."])
+        }
+        return Replay(script: checked, excludedTokens: tokens.count - visual.count, rewrittenChoices: rewrittenChoices)
+    }
+
+    private static func isReplayToken(_ token: SakuraScriptEngine.Token) -> Bool {
+        switch token {
+        case .command("q", _): return isReplayChoice(token)
+        case .choiceLegacy: return false
+        default: return visualTag(token) != nil
+        }
+    }
+
+    private static func isReplayChoice(_ token: SakuraScriptEngine.Token) -> Bool {
+        guard case .command("q", let args) = token, args.count == 2 else { return false }
+        return args[1] == replayChoiceID
+    }
+
+    private static func choiceTag(title: String) -> String? {
+        guard !title.isEmpty, !title.contains(where: { "[]\\".contains($0) }) else { return nil }
+        let quotedTitle = title.replacingOccurrences(of: "\"", with: "\"\"")
+        return "\\q[\"\(quotedTitle)\",\(replayChoiceID)]"
+    }
+
+    private static func visualTag(_ token: SakuraScriptEngine.Token) -> String? {
+        switch token {
+        case .text(let value):
+            return value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+        case .scope(let scope) where (0...16).contains(scope):
+            return "\\p[\(scope)]"
+        case .surface(let id) where (-1...999_999).contains(id):
+            return "\\s[\(id)]"
+        case .surfaceNamed(let name) where name.count <= 64 && !name.contains(where: { "[]\\%".contains($0) }):
+            return "\\s[\(name)]"
+        case .balloon(let id) where (-1...999_999).contains(id):
+            return "\\b[\(id)]"
+        case .newline: return #"\n[100]"#
+        case .newlineVariation(let spacing):
+            if spacing == "half" { return #"\n[half]"# }
+            if let percent = Int(spacing), (0...1_000).contains(percent) { return "\\n[\(percent)]" }
+            return nil
+        case .command("c", let args) where args.isEmpty: return #"\c[]"#
+        case .command("q", let args) where args.count >= 2: return choiceTag(title: args[0])
+        case .choiceLegacy(let title, _, _): return choiceTag(title: title)
+        case .end: return #"\e"#
+        default: return nil
+        }
+    }
+
+    func testReplayKeepsVisibleContentAndDropsSideEffects() throws {
+        let replay = try Self.safeReplay(of: #"\0\s[21]\![open,browser,https://example.invalid]始まり\n続き\_![discard]\_!\e"#)
+        let tokens = SakuraScriptEngine().parse(script: replay.script, expandEnvironment: false)
+        XCTAssertEqual(tokens, [Self.replayTiming, .scope(0), .surface(21), .text("始まり"),
+                                .newlineVariation("100"), .text("続き[discard]"), .end])
+        XCTAssertEqual(replay.excludedTokens, 3)
+    }
+
+    func testChoiceOnlyReplayKeepsLabelsWithoutTargetsOrReferences() throws {
+        let script = #"\0\q["耳をすます, もう一度",script:\![open,browser,https://example.invalid],private]\n\q[OnMenuClose][閉じる]"#
+        let replay = try Self.safeReplay(of: script)
+        let tokens = SakuraScriptEngine().parse(script: replay.script, expandEnvironment: false)
+        XCTAssertEqual(tokens, [Self.replayTiming, .scope(0),
+                                .command(name: "q", args: ["耳をすます, もう一度", Self.replayChoiceID]),
+                                .newlineVariation("100"),
+                                .command(name: "q", args: ["閉じる", Self.replayChoiceID])])
+        XCTAssertEqual(replay.rewrittenChoices, 2)
+    }
+}

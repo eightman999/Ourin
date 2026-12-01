@@ -22,7 +22,9 @@ extension GhostManager {
         if balloonViewModels.values.contains(where: { $0.onlineModeActive }) { flags.append("online") }
         var opening: [String] = []
         if activeCommunicateAlert?.window.isVisible == true { opening.append("communicate") }
-        if activeInputAlert?.window.isVisible == true { opening.append("input") }
+        if activeInputAlert?.window.isVisible == true || scriptTextDialogs.contains(where: { $0.alert.window.isVisible }) {
+            opening.append("input")
+        }
         if utilityWindows["teachbox"]?.isVisible == true { opening.append("teach") }
         if activeSystemDialogWindow?.isVisible == true || utilityWindows["systemdialog.color"]?.isVisible == true {
             opening.append("dialog")

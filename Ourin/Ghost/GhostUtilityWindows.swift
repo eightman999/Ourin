@@ -25,16 +25,16 @@ extension Notification.Name {
 
 extension GhostManager {
     /// 表示対象のスクリプトを発言履歴へ追加する。制御タグのみのスクリプトは記録しない。
-    func recordBacklog(from script: String) {
+    func recordBacklog(from script: String, displayTokens: [SakuraScriptEngine.Token]? = nil) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in
-                self?.recordBacklog(from: script)
+                self?.recordBacklog(from: script, displayTokens: displayTokens)
             }
             return
         }
 
-        let text = sakuraEngine.displayText(from: script)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayText = displayTokens.map(SakuraScriptEngine.displayText) ?? sakuraEngine.displayText(from: script)
+        let text = displayText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
         if usageSessionStarted {

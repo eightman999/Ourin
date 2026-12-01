@@ -34,25 +34,25 @@ struct ShioriStatusUIStateTests {
 
     @Test func minimizingIsDifferentFromHidingACharacterWindow() async throws {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/Ourin-MinimizeStatus-\(UUID().uuidString)"))
-        defer { _ = manager.shutdown() }
         let character = window()
+        defer { _ = manager.shutdown(); character.close() }
         manager.characterWindows[0] = character
         character.orderFront(nil)
         #expect(!manager.shioriStatusFlags().contains("minimizing"))
         character.miniaturize(nil)
-        var deadline = ProcessInfo.processInfo.systemUptime + 3
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
         while !character.isMiniaturized {
             try #require(ProcessInfo.processInfo.systemUptime < deadline)
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(manager.shioriStatusFlags().contains("minimizing"))
-        character.deminiaturize(nil)
-        deadline = ProcessInfo.processInfo.systemUptime + 3
-        while character.isMiniaturized {
-            try #require(ProcessInfo.processInfo.systemUptime < deadline)
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        character.orderOut(nil)
+
+        // Test a hidden window without waiting for the Dock to restore the minimized one.
+        let hidden = window()
+        hidden.orderFront(nil)
+        hidden.orderOut(nil)
+        manager.characterWindows[0] = hidden
+        #expect(!hidden.isVisible)
         #expect(!manager.shioriStatusFlags().contains("minimizing"))
     }
 

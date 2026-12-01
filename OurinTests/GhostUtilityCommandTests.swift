@@ -40,22 +40,24 @@ struct GhostUtilityCommandTests {
     }
 
     @Test @MainActor
-    func multiDigitWaitDoesNotBecomeSpokenText() {
-        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-multi-digit-wait-test"))
+    func shortWaitPreservesFollowingDigitAndBracketedWaitConsidersBothDigits() throws {
+        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-short-wait-test"))
         defer { _ = manager.shutdown() }
 
-        manager.sakuraEngine(manager.sakuraEngine, didEmit: .command(name: "w", args: ["10"]))
+        manager.sakuraEngine.run(script: #"\w10\w[10]"#)
 
-        #expect(manager.playbackQueue.count == 1)
-        guard let unit = manager.playbackQueue.first else {
-            Issue.record("Expected a wait unit for \\w10")
+        try #require(manager.playbackQueue.count == 4)
+        guard case .wait(let shortWait) = manager.playbackQueue[0],
+              case .textToken(let visibleDigit) = manager.playbackQueue[1],
+              case .speakTextToken(let spokenDigit) = manager.playbackQueue[2],
+              case .wait(let bracketedWait) = manager.playbackQueue[3] else {
+            Issue.record("Expected a wait, text with its speech token, then a bracketed wait")
             return
         }
-        if case .wait(let seconds) = unit {
-            #expect(abs(seconds - 0.5) < 0.0001)
-        } else {
-            Issue.record("\\w10 must enqueue a wait, not a text unit")
-        }
+        #expect(abs(shortWait - 0.05) < 0.0001)
+        #expect(visibleDigit == "0")
+        #expect(spokenDigit == "0")
+        #expect(abs(bracketedWait - 0.5) < 0.0001)
     }
 
     @Test @MainActor

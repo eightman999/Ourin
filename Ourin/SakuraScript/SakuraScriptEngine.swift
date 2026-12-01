@@ -40,10 +40,7 @@ public final class SakuraScriptEngine {
 
     /// Quick check whether the script contains any visible text token.
     public func containsText(in script: String) -> Bool {
-        for token in parse(script: script) {
-            if case .text(let t) = token, !t.isEmpty { return true }
-        }
-        return false
+        Self.containsText(in: parse(script: script))
     }
 
     /// Parse given script and notify delegate token by token.
@@ -55,9 +52,7 @@ public final class SakuraScriptEngine {
     /// 2. Executing them only after speech/display completes
     /// 3. Resetting state when `.end` token is received
     public func run(script: String) {
-        for token in parse(script: script) {
-            delegate?.sakuraEngine(self, didEmit: token)
-        }
+        emit(parse(script: script))
     }
 
     /// UKADOCの表示前変換順序（環境変数→OnTranslate→MAKOTO）の先頭段を明示する。
@@ -67,7 +62,11 @@ public final class SakuraScriptEngine {
     }
 
     public func containsTextInPreprocessedScript(_ script: String) -> Bool {
-        parse(script: script, expandEnvironment: false).contains { token in
+        Self.containsText(in: parse(script: script, expandEnvironment: false))
+    }
+
+    static func containsText(in tokens: [Token]) -> Bool {
+        tokens.contains { token in
             if case .text(let text) = token { return !text.isEmpty }
             return false
         }
@@ -77,7 +76,11 @@ public final class SakuraScriptEngine {
     /// 制御タグをそのまま履歴へ保存すると `backlogviewer` が読めないため、
     /// テキストと改行だけを残す。
     public func displayText(from script: String) -> String {
-        parse(script: script).reduce(into: "") { result, token in
+        Self.displayText(from: parse(script: script))
+    }
+
+    static func displayText(from tokens: [Token]) -> String {
+        tokens.reduce(into: "") { result, token in
             switch token {
             case .text(let text):
                 result.append(text)
@@ -90,7 +93,11 @@ public final class SakuraScriptEngine {
     }
 
     public func runPreprocessed(script: String) {
-        for token in parse(script: script, expandEnvironment: false) {
+        emit(parse(script: script, expandEnvironment: false))
+    }
+
+    func emit(_ tokens: [Token]) {
+        for token in tokens {
             delegate?.sakuraEngine(self, didEmit: token)
         }
     }
@@ -158,6 +165,16 @@ public final class SakuraScriptEngine {
             buffer.removeAll()
         }
 
+        // UKADOC's unbracketed numeric tags consume exactly one ASCII digit.
+        func readShortDigit(at index: inout Int, allowsZero: Bool = true) -> String? {
+            let minimum: UInt8 = allowsZero ? 0x30 : 0x31
+            guard index < chars.count, let digit = chars[index].asciiValue,
+                  (minimum...0x39).contains(digit) else { return nil }
+            let argument = String(chars[index])
+            index += 1
+            return argument
+        }
+
         func readBracket(start: Int) -> (String, Int)? {
             var j = start
             var result = ""
@@ -200,27 +217,16 @@ public final class SakuraScriptEngine {
 
         // Helper to find the closing tag for tag passthrough commands
         func readUntilClosingTag(start: Int, closingTag: String) -> (String, Int)? {
-            var j = start
-            var result = ""
             let closingChars = Array(closingTag)
-            while j < chars.count {
-                // Check if we've found the closing tag
-                var matchFound = true
-                if j + closingChars.count <= chars.count {
-                    for (offset, ch) in closingChars.enumerated() {
-                        if chars[j + offset] != ch {
-                            matchFound = false
-                            break
-                        }
-                    }
-                    if matchFound {
-                        return (result, j + closingChars.count)
-                    }
+            let lastStart = chars.count - closingChars.count
+            guard start <= lastStart else { return nil }
+            for index in start...lastStart {
+                let end = index + closingChars.count
+                if chars[index..<end].elementsEqual(closingChars) {
+                    return (String(chars[start..<index]), end)
                 }
-                result.append(chars[j])
-                j += 1
             }
-            return nil // Closing tag not found
+            return nil
         }
 
         while i < chars.count {
@@ -268,7 +274,7 @@ public final class SakuraScriptEngine {
                             j = end
                         }
                     } else {
-                        while j < chars.count, chars[j].isNumber { num.append(chars[j]); j += 1 }
+                        num = readShortDigit(at: &j) ?? ""
                     }
                     tokens.append(.scope(Int(num) ?? 0))
                     i = j
@@ -281,7 +287,7 @@ public final class SakuraScriptEngine {
                             j = end
                         }
                     } else {
-                        while j < chars.count, chars[j].isNumber { raw.append(chars[j]); j += 1 }
+                        raw = readShortDigit(at: &j) ?? ""
                     }
                     if let n = Int(raw) {
                         tokens.append(.surface(n))
@@ -345,7 +351,7 @@ public final class SakuraScriptEngine {
                             j = end
                         }
                     } else {
-                        while j < chars.count, chars[j].isNumber { num.append(chars[j]); j += 1 }
+                        num = readShortDigit(at: &j, allowsZero: false) ?? ""
                     }
                     if num.isEmpty {
                         tokens.append(.command(name: "w", args: []))
@@ -382,12 +388,8 @@ public final class SakuraScriptEngine {
                             }
                             j = end
                         }
-                    } else if j < chars.count, chars[j].isNumber || chars[j] == "-" {
-                        // \bN format (single digit or negative)
-                        while j < chars.count, (chars[j].isNumber || chars[j] == "-") {
-                            balloonID.append(chars[j])
-                            j += 1
-                        }
+                    } else {
+                        balloonID = readShortDigit(at: &j) ?? ""
                     }
                     if let id = Int(balloonID) {
                         if !fallbackIDs.isEmpty {
@@ -638,6 +640,7 @@ public final class SakuraScriptEngine {
                 var closingIndex: Int? = nil
                 while j < tokens.count {
                     let t = tokens[j]
+                    if t == .end { break }
                     if case .command(let n, let a) = t, n == "__q", a.isEmpty {
                         closingIndex = j
                         break
@@ -674,7 +677,10 @@ public final class SakuraScriptEngine {
     /// だけをジャンプ先として扱い、未知のラベル定義構文は追加しない。
     private static func resolveScriptLabelJumps(_ tokens: [Token]) -> [Token] {
         let labels = scriptLabelIndexes(in: tokens)
-        guard !labels.isEmpty else { return tokens }
+        guard !labels.isEmpty else {
+            guard let end = tokens.firstIndex(of: .end), end < tokens.count - 1 else { return tokens }
+            return Array(tokens[...end])
+        }
 
         var result: [Token] = []
         result.reserveCapacity(tokens.count)
@@ -696,7 +702,9 @@ public final class SakuraScriptEngine {
                 }
                 continue
             }
-            result.append(tokens[i])
+            let token = tokens[i]
+            result.append(token)
+            if token == .end { break }
             i += 1
         }
         return result

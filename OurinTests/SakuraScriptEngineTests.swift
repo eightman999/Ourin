@@ -17,14 +17,35 @@ struct SakuraScriptEngineTests {
         ])
     }
 
-    @Test
-    func parsesMultiDigitWaitAsOneCommandArgument() {
+    @Test(arguments: 0...9, ["0", "34", "５人"])
+    func numericShorthandsPreserveFollowingText(digit: Int, suffix: String) {
         let engine = SakuraScriptEngine()
-        let tokens = engine.parse(script: #"\w10\w[25]"#)
+        #expect(engine.parse(script: "\\p\(digit)\(suffix)") == [.scope(digit), .text(suffix)])
+        #expect(engine.parse(script: "\\s\(digit)\(suffix)") == [.surface(digit), .text(suffix)])
+        #expect(engine.parse(script: "\\b\(digit)\(suffix)") == [.balloon(digit), .text(suffix)])
+        if digit > 0 {
+            #expect(engine.parse(script: "\\w\(digit)\(suffix)") == [
+                .command(name: "w", args: [String(digit)]), .text(suffix)
+            ])
+        }
+    }
 
-        #expect(tokens == [
-            .command(name: "w", args: ["10"]),
+    @Test
+    func numericBracketArgumentsRetainTheirFullValue() {
+        let engine = SakuraScriptEngine()
+        #expect(engine.parse(script: #"\p[23]\s[100]\s[-1]\b[20]\b[-1]\w[25]"#) == [
+            .scope(23), .surface(100), .surface(-1), .balloon(20), .balloon(-1),
             .command(name: "w", args: ["25"])
+        ])
+    }
+
+    @Test
+    func numericShorthandsDoNotConsumeFullwidthDigitsAsArguments() {
+        let engine = SakuraScriptEngine()
+        #expect(engine.parse(script: #"\p３人\s７番\b２行\w５分"#) == [
+            .scope(0), .text("３人"), .surface(0), .text("７番"),
+            .command(name: "b", args: []), .text("２行"),
+            .command(name: "w", args: []), .text("５分")
         ])
     }
 

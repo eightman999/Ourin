@@ -12,11 +12,11 @@ Status marks:
 ## Scope commands
 
 - ✅ `\0` / `\1` / `\h` / `\u`
-- ✅ `\p[n]`
+- ✅ `\pN` (one digit), `\p[n]`
 
 ## Surface commands
 
-- ✅ `\s[n]`
+- ✅ `\sN` (one digit), `\s[n]`
 - ✅ `\i[n]`, `\i[n,wait]`
 - ✅ `\![anim,clear,ID]`
 - ✅ `\![anim,pause,ID]`
@@ -29,7 +29,7 @@ Status marks:
 ## Balloon / text commands
 
 - ✅ `\n`, `\n[half]`, `\n[percent]`
-- ✅ `\b[n]`, `\b[...]`
+- ✅ `\bN` (one digit), `\b[n]`, `\b[...]`
 - ✅ `\C`
 - ✅ `\c[...]`
 - ⚠️ `\f[...]` (major style controls implemented; unsupported subcommands are ignored)
@@ -45,7 +45,7 @@ Status marks:
 
 ## Wait commands
 
-- ✅ `\w[n]`
+- ✅ `\wN` (`1`–`9`), `\w[n]` (Ourin extension). `\w10` waits 50 ms, then displays `0`. Write `\_w[500]` for a 500 ms wait in a portable script. [UKADOC](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#w)
 - ✅ `\_w[ms]`
 - ✅ `\__w[...]` (`clear`, numeric timing, and `animation,ID` wait implemented)
 - ✅ `\t`
@@ -62,6 +62,7 @@ Status marks:
 
 ## Event commands
 
+- ✅ `\e` ends the current execution path. Following text and commands are ignored once that path reaches the tag.
 - ✅ `\![raise,...]`
 - ✅ `\![notify,...]`
 - ✅ `\![raiseother,...]` / `\![notifyother,...]`
@@ -91,6 +92,8 @@ Status marks:
 - ✅ `\+`
 - ✅ `\_+`
 - ⚠️ `\![open,...]` (many subcommands implemented; behavior varies by OS capability)
+- ✅ `\![open,scriptbox,...]` / `\![close,scriptbox,...]` use a modeless input window.
+- ⚠️ `\![open,textareabox,...]` / `\![close,textareabox,...]` support multiline input and SHIORI notifications. The native AppKit dialog can show the balloon image as an icon. [UKADOC](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-open-textareabox-ID)
 
 ## Property operations
 
@@ -108,3 +111,5 @@ Status marks:
 - ⚠️ `\![set,sticky-window,...]` (grouping, relative offsets, drag following, and reset are implemented; complex multi-window UI combinations still need real-shell verification)
 
 The runtime behavior above is covered by unit/regression tests. Visual equivalence against a real shell remains an integration verification item; see `docs/AUDITS_TODO.md`.
+
+Scripts written for older Ourin builds can use `\p[23]`, `\s[10]`, `\b[20]`, and `\w[10]` to retain their former multi-digit arguments. The unbracketed forms now consume one digit and leave the following digits in the text. Use `\b[-1]` for a negative balloon ID.
