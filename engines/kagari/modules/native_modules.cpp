@@ -13,6 +13,7 @@
 #include <vector>
 #include <sys/stat.h>
 #include <ApplicationServices/ApplicationServices.h>
+#include "../saori/module.hpp"
 extern "C" {
 #include "lua.h"
 #include "lauxlib.h"
@@ -220,12 +221,16 @@ struct Saori {
     int (*load)(char*, long) = nullptr;
     int (*unload)() = nullptr;
     char* (*request)(char*, long*) = nullptr;
+    std::filesystem::path builtinRoot;
+    std::filesystem::path builtinPath;
+    std::unique_ptr<ourin::kagari::saori::Module> builtin;
     bool loaded = false;
 };
 int unloadSaori(lua_State* L) {
     auto* module = static_cast<Saori*>(luaL_checkudata(L, 1, "Ourin.Kagari.saori"));
     bool success = true;
     if (module->loaded && module->unload) success = module->unload() != 0;
+    module->builtin.reset();
     module->loaded = false;
     lua_pushboolean(L, success); return 1;
 }
@@ -239,6 +244,15 @@ int loadSaori(lua_State* L) {
     auto* module = static_cast<Saori*>(luaL_checkudata(L, 1, "Ourin.Kagari.saori"));
     size_t length = 0;
     const char* directory = luaL_checklstring(L, 2, &length);
+    if (!module->handle && !module->builtinPath.empty()) {
+        try {
+            module->builtin = ourin::kagari::saori::openBuiltin(module->builtinRoot, module->builtinPath);
+        } catch (const std::exception&) {
+            module->builtin.reset();
+        }
+        module->loaded = static_cast<bool>(module->builtin);
+        lua_pushboolean(L, module->loaded); return 1;
+    }
     if (!module->handle || !module->load || !module->request) { lua_pushboolean(L, false); return 1; }
     char* copy = static_cast<char*>(malloc(length + 1));
     if (!copy) return luaL_error(L, "allocation failed");
@@ -250,6 +264,15 @@ int requestSaori(lua_State* L) {
     auto* module = static_cast<Saori*>(luaL_checkudata(L, 1, "Ourin.Kagari.saori"));
     size_t length = 0;
     const char* wire = luaL_checklstring(L, 2, &length);
+    if (module->loaded && module->builtin) {
+        try {
+            const auto response = ourin::kagari::saori::requestBuiltin(*module->builtin, {wire, length});
+            lua_pushlstring(L, response.data(), response.size());
+        } catch (const std::exception&) {
+            lua_pushliteral(L, "SAORI/1.0 500 Internal Server Error\r\n\r\n");
+        }
+        return 1;
+    }
     if (!module->loaded || !module->request || length > maxBuffer) {
         lua_pushliteral(L, "SAORI/1.0 503 Service Unavailable\r\n\r\n"); return 1;
     }
@@ -284,6 +307,13 @@ int newSaori(lua_State* L) {
         if (!module->load) module->load = reinterpret_cast<decltype(module->load)>(dlsym(module->handle, "load"));
         module->unload = reinterpret_cast<decltype(module->unload)>(dlsym(module->handle, "unload"));
         module->request = reinterpret_cast<decltype(module->request)>(dlsym(module->handle, "request"));
+    } else {
+        lua_getfield(L, LUA_REGISTRYINDEX, "ourin.kagari.root");
+        if (const char* root = lua_tostring(L, -1)) {
+            module->builtinRoot = root;
+            module->builtinPath = path;
+        }
+        lua_pop(L, 1);
     }
     luaL_setmetatable(L, "Ourin.Kagari.saori"); return 1;
 }
@@ -299,6 +329,7 @@ int openSaori(lua_State* L) {
 }
 }
 extern "C" void ourin_kagari_preload_modules(lua_State* L, const char* root) {
+    lua_pushstring(L, root); lua_setfield(L, LUA_REGISTRYINDEX, "ourin.kagari.root");
     lua_pushstring(L, root); lua_setfield(L, LUA_REGISTRYINDEX, "ourin.kagari.cwd");
     wrapFileFunction(L, "io", "open"); wrapFileFunction(L, "io", "lines");
     wrapFileFunction(L, nullptr, "loadfile"); wrapFileFunction(L, nullptr, "dofile");

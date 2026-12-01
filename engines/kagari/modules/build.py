@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
+import sys
 import tarfile
 import urllib.request
 
@@ -88,6 +89,15 @@ def main():
         object_name = ('lanes_' if path.parent == paths['lanes']/'src' else '') + path.stem + '.o'
         subprocess.run([os.environ.get('CC','clang'),'-std=gnu99',*flags,*extra,'-c',str(path),'-o',str(args.objects/object_name)],check=True)
     subprocess.run([os.environ.get('CXX','clang++'),'-std=c++17',*flags,'-c',str(ROOT/'native_modules.cpp'),'-o',str(args.objects/'native_modules.o')],check=True)
+    saori = ROOT.parent / 'saori'
+    cxx = [os.environ.get('CXX', 'clang++'), '-std=c++17', *flags]
+    subprocess.run([*cxx, '-c', str(saori/'wire.cpp'), '-o', str(args.objects/'saori_wire.o')], check=True)
+    subprocess.run([*cxx, '-I' + str(paths['budoux']), '-I' + str(paths['nlohmann-json']/'single_include'),
+                    '-c', str(saori/'budoux/module.cpp'), '-o', str(args.objects/'saori_budoux.o')], check=True)
+    for port, notice in [('connect6', 'LICENSE.mio.txt'), ('texas_holdem', 'LICENSE.texas_holdem.txt')]:
+        subprocess.run([sys.executable, str(saori/port/'build.py'), '--arch', args.arch,
+                        '--cache', str(args.cache), '--output', str(args.objects)], check=True)
+        shutil.copyfile(args.objects/notice, args.output/notice)
     # The original MIT notice is embedded in the POSIX source, not COPYING.txt.
     mit = (paths['luachild']/'luachild_posix.c').read_text().split('*/',1)[0].removeprefix('/*')
     (args.output/'LICENSE.luachild-MIT.txt').write_text(mit.strip()+'\n')
@@ -96,6 +106,8 @@ def main():
     shutil.copyfile(paths['luasocket']/'LICENSE',args.output/'LICENSE.luasocket.txt')
     shutil.copyfile(paths['lpeg']/'lpeg.html',args.output/'LICENSE.lpeg.html')
     shutil.copyfile(paths['lanes']/'COPYRIGHT',args.output/'LICENSE.lanes.txt')
+    shutil.copyfile(paths['budoux']/'LICENSE', args.output/'LICENSE.budoux.txt')
+    shutil.copyfile(paths['nlohmann-json']/'LICENSE.MIT', args.output/'LICENSE.nlohmann-json.txt')
     shutil.copyfile(ROOT/'DEPENDENCIES.json',args.output/'MODULE_DEPENDENCIES.json')
 
 if __name__ == '__main__':

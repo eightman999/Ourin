@@ -1,0 +1,102 @@
+--- a/misc.h
++++ b/misc.h
+@@ -2,6 +2,7 @@
+ #define MISC_H_
+ 
+ #include <cmath>
++#include <type_traits>
+ 
+ enum class State { Continue, Win, Draw, Lose };
+ 
+--- a/connect6.h
++++ b/connect6.h
+@@ -13,6 +13,12 @@
+ 
+ using position_t = std::pair<std::bitset<kBoardSize>, std::bitset<kBoardSize>>;
+ using mate_t = std::pair<position_t, bool>;
++
++namespace mio_search {
++    // Search-only caches and random state never carry into another game.
++    void begin(unsigned seed);
++    void end();
++}
+ 
+ template<typename T>
+ class Connect6 {
+@@ -87,8 +93,7 @@
+         std::vector<moves_t> countValidMatePosition(int ren3, int ren4, int ren5, int ren6) const;
+ };
+ 
+-template<>
+-struct std::hash<position_t> {
++struct PositionHash {
+     inline size_t operator()(const position_t& key) const {
+         auto& [p, o] = key;
+         return std::hash<std::bitset<kBoardSize>>()(p) ^ std::hash<std::bitset<kBoardSize>>()(o);
+@@ -98,7 +103,7 @@
+ template <typename T>
+ struct std::hash<Connect6<T>> {
+     inline size_t operator()(const Connect6<T>& key) const {
+-        return std::hash<position_t>()(key.getPosition());
++        return PositionHash()(key.getPosition());
+     }
+ };
+ 
+--- a/node.h
++++ b/node.h
+@@ -12,8 +12,8 @@
+ constexpr int kMate = 0;
+ 
+ namespace {
+-    std::unordered_map<position_t, move_t> mate_move_table;
+-    std::unordered_map<mate_t, bool, Hash> mate_table;
++    thread_local std::unordered_map<position_t, move_t, PositionHash> mate_move_table;
++    thread_local std::unordered_map<mate_t, bool, Hash> mate_table;
+ }
+ 
+ template <typename T>
+--- a/connect6.cc
++++ b/connect6.cc
+@@ -21,9 +21,8 @@
+     constexpr int max_mate_depth = -1;
+     constexpr int mate_threshold = 1024;
+ 
+-    std::random_device rd;
+-    std::mt19937 mt(rd());
+-    std::uniform_real_distribution<> dist(0.0, 1.0);
++    thread_local std::mt19937 mt;
++    thread_local std::uniform_real_distribution<> dist(0.0, 1.0);
+ 
+     const std::bitset<kBoardSize>  shift1("011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111011111111111111");
+     const std::bitset<kBoardSize> shift14("111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110111111111111110");
+@@ -342,6 +341,15 @@
+     }
+ }
+ 
++void mio_search::begin(unsigned seed) {
++    mt.seed(seed);
++}
++
++void mio_search::end() {
++    decltype(mate_move_table){}.swap(mate_move_table);
++    decltype(mate_table){}.swap(mate_table);
++}
++
+ template <typename T>
+ void Connect6<T>::init() {
+     std::bitset<kBoardSize> bit0(0);
+@@ -494,14 +502,12 @@
+         auto c = *this;
+         if (c.isMate(true, -1)) {
+             if (mate_move_table.count(c.getPosition())) {
+-                std::cout << "mate(cached)." << std::endl;
+                 ret.move = mate_move_table[c.getPosition()];
+                 ret.score = infinite<T>();
+                 return ret;
+             }
+             moves = generateMateMoves<true>();
+             search_mate = true;
+-            std::cout << "mate." << std::endl;
+         }
+         else if (c.isMate(false, -1)) {
+             moves = generateMateMoves<false>();

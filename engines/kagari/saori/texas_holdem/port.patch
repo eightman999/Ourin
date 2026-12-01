@@ -1,0 +1,98 @@
+--- a/estimate.h
++++ b/estimate.h
+@@ -3,6 +3,8 @@
+ 
+ #include <string>
+ #include <vector>
++
++namespace ourin::kagari::saori::texas_upstream {
+ 
+ enum Hand {
+     None,
+@@ -42,4 +44,6 @@
+ 
+ double estimate(std::vector<card_t> community, int size, std::vector<player_t> cards);
+ 
++} // namespace ourin::kagari::saori::texas_upstream
++
+ #endif // TEXAS_HOLDEM_UTIL_ESTIMATE_H_
+--- a/estimate.cc
++++ b/estimate.cc
+@@ -4,6 +4,8 @@
+ #include <deque>
+ #include <sstream>
+ #include <random>
++
++namespace ourin::kagari::saori::texas_upstream {
+ 
+ constexpr int kLoopSize = 1000;
+ 
+@@ -118,33 +120,12 @@
+ }
+ 
+ bool equal(hand_t& a, hand_t& b) {
+-    if (a.main != b.main) {
+-        return false;
+-    }
+-    for (int i = 0; i < a.sub.size(); i++) {
+-        if (a.sub[i] != b.sub[i]) {
+-            return false;
+-        }
+-    }
+-    return true;
++    return a.main == b.main && a.sub == b.sub;
+ }
+ 
+ bool lessThan(hand_t& a, hand_t& b) {
+-    if (a.main < b.main) {
+-        return true;
+-    }
+-    else if (a.main > b.main) {
+-        return false;
+-    }
+-    for (int i = 0; i < a.sub.size(); i++) {
+-        if (a.sub[i] < b.sub[i]) {
+-            return true;
+-        }
+-        else if (a.sub [i] > b.sub[i]) {
+-            return false;
+-        }
+-    }
+-    return false;
++    if (a.main != b.main) return a.main < b.main;
++    return a.sub < b.sub;
+ }
+ 
+ int isStraight(int array[]) {
+@@ -259,14 +240,12 @@
+                             return result;
+                         }
+                     }
+-                    __builtin_unreachable();
+-                    break;
++                    return result;
+                 case None:
+                     result.main = OnePair;
+                     break;
+                 default:
+-                    __builtin_unreachable();
+-                    break;
++                    return result;
+             }
+         }
+     }
+@@ -309,8 +288,7 @@
+             limit   = 5;
+             break;
+         default:
+-            __builtin_unreachable();
+-            break;
++            return result;
+     }
+     for (int i = 16 - 1; i > 0; i--) {
+         if (map[i] == 1) {
+@@ -325,3 +303,4 @@
+     return result;
+ }
+ 
++} // namespace ourin::kagari::saori::texas_upstream

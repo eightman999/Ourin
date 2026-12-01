@@ -9,6 +9,8 @@ import ctypes as C
 import json
 import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,7 +50,10 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
 *size = strlen(text); char *out = malloc(*size); memcpy(out, text, *size); return out;
 }''')
         native_library = Path(tmp) / 'fixture.dylib'
-        subprocess.run(['/usr/bin/clang', '-dynamiclib', str(native_source), '-o', str(native_library)], check=True, timeout=20)
+        subprocess.run(['/usr/bin/clang', '-arch', platform.machine(), '-dynamiclib', str(native_source),
+                        '-o', str(native_library)], check=True, timeout=20)
+        outside_marker = Path(tmp) / 'os_detect.dll'
+        outside_marker.write_bytes(b'MZ')
         states = []
         try:
             for index, root in enumerate(roots):
@@ -56,8 +61,15 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 (root / 'tag.txt').write_text(str(index))
                 (root / 'snippet.lua').write_text('return 42')
                 (root / 'saori/fixture').mkdir(parents=True)
-                import shutil
                 shutil.copy2(native_library, root / 'saori/fixture/fixture.dylib')
+                for name in ('budoux', 'os_detect', 'mio', 'TexasHoldemUtil'):
+                    folder = root / 'saori' / name
+                    folder.mkdir()
+                    (folder / (name + '.dll')).write_bytes(b'MZ')
+                (root / 'saori/budoux/model.json').write_text(
+                    json.dumps({'UW3': {['甲', '乙'][index]: 10}}), encoding='utf-8')
+                if index == 1:
+                    shutil.copy2(native_library, root / 'saori/os_detect/os_detect.dylib')
                 state = lua.luaL_newstate(); states.append(state)
                 lua.luaL_openlibs(state)
                 lib.ourin_kagari_preload_modules(state, str(root).encode())
@@ -94,6 +106,47 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 assert(module:load(require('luachild').currentdir()))
                 assert(module:request('EXECUTE SAORI/1.0\r\n\r\n'):find('Result: fixture'))
                 assert(module:unload())
+            ''')
+            # Exercise the factory and its per-module models through the real Lua C API.
+            for index, state in enumerate(states):
+                run(state, rf'''
+                    local native = require('saori_universal.native')
+                    local module = native('saori\\budoux\\budoux.dll')
+                    assert(module:load('saori\\budoux\\budoux.dll'))
+                    assert(module:request('GET Version SAORI/1.0\r\n\r\n'):find('204 No Content', 1, true))
+                    local text = '甲乙'
+                    local utf = 'EXECUTE SAORI/1.0\r\nArgument1: 0\r\nArgument0: '..text..'\r\n\r\n'
+                    local cp932 = assert(require('iconv').new('CP932', 'UTF-8')):iconv(text)
+                    local legacy = 'EXECUTE SAORI/1.0\r\nCharset: Shift_JIS\r\nArgument0: '..cp932..'\r\n\r\n'
+                    local response = module:request(utf)
+                    assert(response == module:request(legacy))
+                    assert(response:find('Result: {2 - index}', 1, true))
+                    assert(response:find('Value0: {["甲", "甲乙"][index]}\r\n', 1, true))
+                    assert(module:request('EXECUTE SAORI/1.0\r\n\r\n'):find('400'))
+                    assert(module:request('EXECUTE SAORI/1.0\r\nArgument999: a\r\n\r\n'):find('400'))
+                    local osdetect = native('saori/os_detect/os_detect.dll')
+                    assert(osdetect:load(require('luachild').currentdir()))
+                    local os = osdetect:request('EXECUTE SAORI/1.0\r\nArgument0: getOSName\r\n\r\n')
+                    assert(os:find('Result: {["Darwin", "fixture"][index]}', 1, true))
+                    local outside = native({json.dumps(str(outside_marker))})
+                    assert(not outside:load('.'))
+                    assert(module:unload())
+                    assert(module:request(utf):find('503'))
+                    assert(module:load('.'))
+                    assert(module:request(utf) == response)
+                ''')
+            run(states[0], r'''
+                local native = require('saori_universal.native')
+                local poker = native('saori/TexasHoldemUtil/TexasHoldemUtil.dll')
+                assert(poker:load('.'))
+                local hand = poker:request('EXECUTE SAORI/1.0\r\nArgument0: hand\r\nArgument1: S1\r\nArgument2: H1\r\n\r\n')
+                assert(hand:find('Result: 2\r\nValue0: 14', 1, true))
+                local game = native('saori/mio/mio.dll')
+                assert(game:load('.'))
+                local init = game:request('EXECUTE SAORI/1.0\r\nArgument0: init\r\n\r\n')
+                assert(init:find('200 OK', 1, true))
+                local next = game:request('EXECUTE SAORI/1.0\r\nArgument0: teban\r\n\r\n')
+                assert(next:find('200 OK', 1, true))
             ''')
             run(states[0], r'''
                 -- Legacy ghost wrappers omit internal_allocator; that must not
@@ -166,7 +219,12 @@ return 'SHIORI/3.0 200 OK\\r\\nValue: '..text..'\\r\\n\\r\\n' end}'''
         bad = Path(tmp) / 'invalid'; bad.mkdir(); (bad / 'index.lua').write_text('error("expected")')
         assert api.load(bad) < 0
         assert os.getcwd() == before
-    print(json.dumps({'status':'pass','checks':['two_lua_roots','two_kagari_instances','host_cwd_unchanged','child_spawn_cwd','relative_io','native_modules','lanes_legacy_settings_and_worker','native_saori_abi','missing_saori','load_failure_cwd']}))
+    print(json.dumps({'status': 'pass', 'architecture': platform.machine(),
+                      'checks': ['two_lua_roots', 'two_kagari_instances', 'host_cwd_unchanged', 'child_spawn_cwd',
+                                 'relative_io', 'native_modules', 'lanes_legacy_settings_and_worker',
+                                 'native_saori_abi', 'per_ghost_builtin_saori', 'builtin_saori_charset',
+                                 'native_saori_precedence', 'connect6_saori', 'texas_holdem_saori',
+                                 'missing_saori', 'load_failure_cwd']}))
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -176,4 +234,6 @@ if __name__ == '__main__':
     if args.child:
         child(args.library.resolve())
     else:
-        subprocess.run([sys.executable, __file__, '--library', str(args.library.resolve()), '--child'], check=True, timeout=30, env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'})
+        subprocess.run(['/usr/bin/arch', '-' + platform.machine(), sys.executable, __file__,
+                        '--library', str(args.library.resolve()), '--child'], check=True, timeout=30,
+                       env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
