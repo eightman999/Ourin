@@ -140,11 +140,7 @@ struct HiroSatoriEngineTests {
             }))
             #expect(try pixels(withoutPart) != after)
         }
-        let evidence = URL(fileURLWithPath: "/tmp/ourin-hiro-dressup-20261028")
-        try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
-        let bitmap = NSBitmapImageRep(cgImage: try #require(composite.cgImage(forProposedRect: nil, context: nil, hints: nil)))
-        try #require(bitmap.representation(using: .png, properties: [:])).write(to: evidence.appendingPathComponent("production-composite.png"))
-        print("Hiro MAYUNA: IDs=\(expected.sorted()), canvas=\(composite.size), opaque=\(baseOpaque)->\(dressedOpaque), PNG=\(evidence.path)/production-composite.png")
+        print("Hiro MAYUNA: IDs=\(expected.sorted()), canvas=\(composite.size), opaque=\(baseOpaque)->\(dressedOpaque)")
         let initialStaticPixels = try Dictionary(uniqueKeysWithValues: vm.overlays.filter { $0.id.hasPrefix("dressup_seriko_") }.map { ($0.id, try pixels($0.image)) })
         func assertDressupPresent(_ stage: String) throws {
             let layers = vm.overlays.filter { $0.id.hasPrefix("dressup_seriko_") }
@@ -184,8 +180,6 @@ struct HiroSatoriEngineTests {
         try assertDressupPresent("after-face-layers")
         let face = try #require(SurfaceBlendRenderer.composite(base: base, overlays: vm.overlays))
         #expect(try pixels(face) != after)
-        let faceBitmap = NSBitmapImageRep(cgImage: try #require(face.cgImage(forProposedRect: nil, context: nil, hints: nil)))
-        try #require(faceBitmap.representation(using: .png, properties: [:])).write(to: evidence.appendingPathComponent("production-face-composite.png"))
         // Let the real blink cycle finish. Its resting eyes and mouth must
         // remain present while the periodic timer waits for the next cycle.
         let blinkDeadline = ProcessInfo.processInfo.systemUptime + 2
