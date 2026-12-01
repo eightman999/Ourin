@@ -1396,42 +1396,40 @@ extension GhostManager: NSWindowDelegate {
             return
         }
         
-        let title = args[0]
-        let idOrScript = args[1]
-        
-        // Check if this is a script: format
-        if idOrScript.hasPrefix("script:") {
-            let script = String(idOrScript.dropFirst(7)) // Remove "script:" prefix
-            Log.debug("[GhostManager] Choice '\(title)' will execute script: \(script)")
-            pendingChoices.append((title: title, action: .script(script), pluginOrigin: currentScriptIsPluginOrigin))
-        } else {
-            // Event ID format
-            let eventID = idOrScript
-            let references = Array(args.dropFirst(2))
-            Log.debug("[GhostManager] Choice '\(title)' will trigger event: \(eventID) with refs: \(references)")
-            pendingChoices.append((title: title, action: .event(id: eventID, references: references), pluginOrigin: currentScriptIsPluginOrigin))
-        }
         // SSP 互換: 選択肢はバルーン本文の、このタグの位置にクリック可能な文字として描く。
-        let index = pendingChoices.count - 1
+        let index = registerChoice(title: args[0], id: args[1], references: Array(args.dropFirst(2)))
         inlineChoiceIndices.insert(index)
         playbackQueue.append(.deferredCommand { [weak self] in
             self?.appendChoiceAnchor(index: index)
         })
     }
 
+    @discardableResult
+    func registerChoice(title: String, id: String, references: [String]) -> Int {
+        let action: ChoiceAction = id.hasPrefix("script:") ? .script(String(id.dropFirst(7)))
+            : .event(id: id, references: references)
+        pendingChoices.append((title: title, action: action, pluginOrigin: currentScriptIsPluginOrigin))
+        return pendingChoices.count - 1
+    }
+
     /// `\q` の選択肢の表題を現在スコープの本文へ追加し、クリック可能な範囲として登録する。
     func appendChoiceAnchor(index: Int) {
         guard pendingChoices.indices.contains(index) else { return }
-        let choice = pendingChoices[index]
         let vm = getBalloonVM(for: currentScope)
-        let start = (vm.text as NSString).length
-        appendText(choice.title)
+        let start = vm.text.utf16.count
+        appendText(pendingChoices[index].title)
+        attachChoiceAnchor(index: index, start: start, to: vm)
+    }
+
+    func attachChoiceAnchor(index: Int, start: Int, to vm: BalloonViewModel) {
+        guard pendingChoices.indices.contains(index), vm.text.utf16.count > start else { return }
+        inlineChoiceIndices.insert(index)
         vm.anchors.append(BalloonAnchorRange(
             id: "",
             references: [],
             text: vm.anchorText(in: start),
             range: vm.anchorRange(from: start),
-            pluginOrigin: choice.pluginOrigin,
+            pluginOrigin: pendingChoices[index].pluginOrigin,
             choiceIndex: index
         ))
         vm.anchorActive = true

@@ -91,6 +91,16 @@ class BalloonViewModel: ObservableObject {
     // Cursor position for \_l[x,y] command
     @Published var cursorX: CGFloat = 0
     @Published var cursorY: CGFloat = 0
+    private struct TextPosition {
+        let offset: Int
+        let origin: CGPoint
+    }
+    struct TextRun: Equatable {
+        let range: NSRange
+        let origin: CGPoint
+        let firstLine: Int
+    }
+    private var textPositions: [TextPosition] = []
 
     // Balloon offset for \![set,balloonoffset,...] command
     @Published var balloonOffsetX: CGFloat = 0
@@ -245,6 +255,9 @@ class BalloonViewModel: ObservableObject {
     /// 新規スクリプト開始時などにバルーン本文を初期化する（改行送り・アンカー範囲も同時にリセット）。
     func resetBalloonContent() {
         text = ""
+        textPositions.removeAll()
+        cursorX = 0
+        cursorY = 0
         // \c / 新規スクリプト開始では、本文に貼り付けた画像も同時に消去する。
         // UKADOC の \c は文字だけでなく \_b で貼り付けた画像も消去対象とする。
         balloonImages.removeAll()
@@ -432,21 +445,23 @@ class BalloonViewModel: ObservableObject {
         removeText(in: NSRange(lower..<upper, in: text))
     }
 
-    /// 指定行から行を削除する。空行は仕様上の行数に含めず、残った行の区切りを保つ。
+    /// 指定行から行を削除する。改行とカーソル移動を行の境界とし、空行は数えない。
     func clearLines(_ count: Int, start: Int?) {
         guard count > 0, !text.isEmpty else { return }
         let nsText = text as NSString
         let length = nsText.length
         var lineRanges: [NSRange] = []
         var cursor = 0
-        while cursor < length {
-            let newline = nsText.range(of: "\n", options: [], range: NSRange(location: cursor, length: length - cursor))
-            let end = newline.location == NSNotFound ? length : newline.location
-            if end > cursor {
-                lineRanges.append(NSRange(location: cursor, length: end - cursor))
+        let boundaries = textPositions.map(\.offset).filter { $0 <= length } + [length]
+        for boundary in boundaries {
+            while cursor < boundary {
+                let newline = nsText.range(of: "\n", options: [], range: NSRange(location: cursor, length: boundary - cursor))
+                let end = newline.location == NSNotFound ? boundary : newline.location
+                if end > cursor {
+                    lineRanges.append(NSRange(location: cursor, length: end - cursor))
+                }
+                cursor = newline.location == NSNotFound ? boundary : end + 1
             }
-            guard newline.location != NSNotFound else { break }
-            cursor = newline.location + 1
         }
         guard !lineRanges.isEmpty else { return }
 
@@ -476,17 +491,74 @@ class BalloonViewModel: ObservableObject {
         return lineAdvances[advanceIndex]
     }
 
+    func moveTextCursor(to origin: CGPoint) {
+        let offset = text.utf16.count
+        if textPositions.last?.offset == offset { textPositions.removeLast() }
+        textPositions.append(TextPosition(offset: offset, origin: origin))
+        cursorX = origin.x
+        cursorY = origin.y
+        resetCurrentLineAlignment()
+    }
+
+    var textFont: NSFont {
+        let size = (fontSubscript || fontSuperscript) ? fontSize * 0.85 : fontSize
+        return NSFont(name: fontName, size: size) ?? NSFont.systemFont(ofSize: size)
+    }
+
+    var textLineHeight: CGFloat {
+        let font = textFont
+        return font.ascender + abs(font.descender) + font.leading
+    }
+
+    func currentTextCursor(font: NSFont, lineHeight: CGFloat) -> CGPoint {
+        let source = text as NSString
+        let offset = min(textPositions.last?.offset ?? 0, source.length)
+        let origin = textPositions.last?.origin ?? .zero
+        let tail = source.substring(from: offset).components(separatedBy: "\n")
+        let last = tail.last ?? ""
+        let width = (last as NSString).size(withAttributes: [.font: font]).width
+        guard tail.count > 1 else { return CGPoint(x: origin.x + width, y: origin.y) }
+        let line = lineIndex(in: source, at: offset)
+        let advances = (1..<tail.count).reduce(CGFloat(0)) { $0 + leadingAdvance(forLineIndex: line + $1) }
+        return CGPoint(x: width, y: origin.y + lineHeight * advances)
+    }
+
+    func positionedTextRuns() -> [TextRun] {
+        let source = text as NSString
+        guard textPositions.first.map({ $0.offset < source.length }) == true else { return [] }
+        var runs: [TextRun] = []
+        var start = 0
+        var line = 0
+        var origin = CGPoint.zero
+        for position in textPositions where position.offset < source.length {
+            if start < position.offset {
+                let range = NSRange(location: start, length: position.offset - start)
+                runs.append(TextRun(range: range, origin: origin, firstLine: line))
+                line += source.substring(with: range).utf16.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
+            }
+            start = position.offset
+            origin = position.origin
+        }
+        runs.append(TextRun(range: NSRange(location: start, length: source.length - start), origin: origin, firstLine: line))
+        return runs
+    }
+
     /// 行 index のテキストを、アンカー範囲 / 非アンカーに分割したセグメントを返す。
     /// アンカーセグメントには所属する `anchors` の index（重複時は最後に追加された方）を添える。
     func anchorSegments(lineIndex: Int) -> [BalloonTextSegment] {
         let lines = text.components(separatedBy: "\n")
         guard lineIndex >= 0, lineIndex < lines.count else { return [] }
-        guard !anchors.isEmpty else { return [BalloonTextSegment(text: lines[lineIndex], isAnchor: false, anchorIndex: nil)] }
+        let start = lines.prefix(lineIndex).reduce(0) { $0 + $1.utf16.count + 1 }
+        return anchorSegments(in: NSRange(location: start, length: lines[lineIndex].utf16.count))
+    }
 
-        let nsLines = lines.map { ($0 as NSString).length }
-        var start = 0
-        for i in 0..<lineIndex { start += nsLines[i] + 1 }
-        let lineLength = nsLines[lineIndex]
+    func anchorSegments(in range: NSRange) -> [BalloonTextSegment] {
+        let source = text as NSString
+        let start = range.location
+        let lineLength = range.length
+        guard !anchors.isEmpty else {
+            return [BalloonTextSegment(text: source.substring(with: range), isAnchor: false, anchorIndex: nil)]
+        }
         guard lineLength > 0 else { return [] }
 
         // この行と交差するアンカー範囲（重複時は後のアンカーを優先）をマージした区間境界を構築する。
@@ -499,7 +571,7 @@ class BalloonViewModel: ObservableObject {
             boundaries.append((aEnd - start, false, index))
         }
         boundaries.sort { $0.offset < $1.offset }
-        guard !boundaries.isEmpty else { return [BalloonTextSegment(text: lines[lineIndex], isAnchor: false, anchorIndex: nil)] }
+        guard !boundaries.isEmpty else { return [BalloonTextSegment(text: source.substring(with: range), isAnchor: false, anchorIndex: nil)] }
 
         // 区間ごとに属するアンカーを決定（深度管理で入れ子対応、同深度競合は後勝ち）。
         var spans: [(start: Int, end: Int, anchorIndex: Int)] = []
@@ -530,7 +602,7 @@ class BalloonViewModel: ObservableObject {
 
         var segments: [BalloonTextSegment] = []
         for span in spans where span.end > span.start {
-            let nsText = (lines[lineIndex] as NSString).substring(with: NSRange(location: span.start, length: span.end - span.start))
+            let nsText = source.substring(with: NSRange(location: start + span.start, length: span.end - span.start))
             if span.anchorIndex >= 0 {
                 segments.append(BalloonTextSegment(text: nsText, isAnchor: true, anchorIndex: span.anchorIndex))
             } else {
@@ -580,6 +652,18 @@ class BalloonViewModel: ObservableObject {
         mutable.deleteCharacters(in: safeRange)
         text = mutable as String
 
+        if text.isEmpty {
+            textPositions.removeAll()
+            cursorX = 0
+            cursorY = 0
+        } else {
+            textPositions = textPositions.reduce(into: []) { result, position in
+                let offset = transformedBoundary(position.offset, deletion: safeRange)
+                if result.last?.offset == offset { result.removeLast() }
+                result.append(TextPosition(offset: offset, origin: position.origin))
+            }
+        }
+
         if oldNewlineCount > 0 {
             lineAdvances = oldNewlineOffsets.enumerated().compactMap { index, offset in
                 guard offset < safeRange.location || offset >= deletionEnd else { return nil }
@@ -628,7 +712,8 @@ class BalloonViewModel: ObservableObject {
                 text: newAnchorText,
                 range: newRange,
                 pluginOrigin: anchor.pluginOrigin,
-                visited: anchor.visited
+                visited: anchor.visited,
+                choiceIndex: anchor.choiceIndex
             )
         }
     }
@@ -2966,14 +3051,31 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             playbackQueue.append(.playSound(filename))
         
         case .choiceQueue(let title, let id, let references):
-            // \__q メタタグ（選択肢キュー）。title は範囲ベース構文の表示テキスト。
-            // ID の取扱いは \q と同じ（script: プレフィックス / On* イベント）。
-            if id.hasPrefix("script:") {
-                let script = String(id.dropFirst(7))
-                pendingChoices.append((title: title, action: .script(script), pluginOrigin: currentScriptIsPluginOrigin))
-            } else {
-                pendingChoices.append((title: title, action: .event(id: id, references: references), pluginOrigin: currentScriptIsPluginOrigin))
+            registerChoice(title: title, id: id, references: references)
+
+        case .choiceQueueContent(let title, let id, let references, let body):
+            let index = registerChoice(title: title, id: id, references: references)
+            var start: Int?
+            playbackQueue.append(.deferredCommand { [weak self] in
+                guard let self else { return }
+                start = self.getBalloonVM(for: self.currentScope).text.utf16.count
+            })
+            for element in body {
+                switch element {
+                case .text, .newline, .newlineVariation, .command("_l", _), .command("f", _):
+                    sakuraEngine(engine, didEmit: element)
+                case .command("_b", let args):
+                    playbackQueue.append(.deferredCommand { [weak self] in
+                        self?.handleBalloonImage(args: args, insideGhost: true)
+                    })
+                default:
+                    continue
+                }
             }
+            playbackQueue.append(.deferredCommand { [weak self] in
+                guard let self, let start else { return }
+                self.attachChoiceAnchor(index: index, start: start, to: self.getBalloonVM(for: self.currentScope))
+            })
         
         case .command(let name, let args):
             // SakuraScript タグは大文字小文字を区別する（\_V=再生完了待ち と \_v=再生 は別タグ）。

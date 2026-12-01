@@ -12,6 +12,8 @@ final class RealGhostDisplayTests: XCTestCase {
         let hiddenScopes: [Int]?
         let balloonExpected: Bool?
         let boardMove: BoardMove?
+        let minimumBalloonTextHeight: Double?
+        let expectedBalloonDirectory: String?
     }
 
     private struct BoardMove: Decodable {
@@ -53,6 +55,21 @@ final class RealGhostDisplayTests: XCTestCase {
         defaults.setVolatileDomain(settings, forName: UserDefaults.argumentDomain)
         defer { defaults.setVolatileDomain(argumentDomain, forName: UserDefaults.argumentDomain) }
 
+        if let archivePath = environment["OURIN_REAL_GHOST_BALLOON_NAR"] {
+            let archive = try scratchURL(archivePath)
+            let installer = NarInstaller()
+            let manifest = try installer.inspectManifest(fromNar: archive)
+            guard manifest.type.caseInsensitiveCompare("balloon") == .orderedSame,
+                  manifest.attachedComponents.isEmpty else {
+                XCTFail("Expected a standalone balloon archive.")
+                return
+            }
+            let installed = try installer.installWithResult(fromNar: archive)
+            let expected = base.appendingPathComponent("balloon").appendingPathComponent(manifest.directory)
+            XCTAssertEqual(try XCTUnwrap(UkagakaModuleABI.physicalPath(for: installed.target)),
+                           try XCTUnwrap(UkagakaModuleABI.physicalPath(for: expected)))
+        }
+
         for displayCase in cases {
             do {
                 try await verifyDisplay(displayCase)
@@ -84,6 +101,9 @@ final class RealGhostDisplayTests: XCTestCase {
         manager.applyGhostConfiguration(descriptor, ghostRoot: ghost.appendingPathComponent("ghost/master"))
         manager.loadDressupConfiguration()
         let configuredBalloon = manager.loadStartupBalloon()
+        if let expected = displayCase.expectedBalloonDirectory {
+            XCTAssertEqual(manager.activeBalloonDirectoryURL?.lastPathComponent, expected)
+        }
         manager.setupWindows()
         manager.updateSurface(id: 0)
         // The SHIORI process already ran under isolation. Only the checked visual script reaches AppKit.
@@ -160,7 +180,15 @@ final class RealGhostDisplayTests: XCTestCase {
             XCTAssertEqual(image.pixelsHigh, blank.pixelsHigh)
             XCTAssertNotEqual(try pixelData(image), try pixelData(blank),
                               "Balloon \(scope) pixels should change when its glyphs are hidden.")
-            balloons.append(["scope": scope, "text": text, "width": image.pixelsWide, "height": image.pixelsHigh])
+            var balloon: [String: Any] = ["scope": scope, "text": text, "width": image.pixelsWide,
+                                          "height": image.pixelsHigh]
+            if scope == 0, let expected = displayCase.minimumBalloonTextHeight {
+                let rows = try changedRowSpan(between: image, and: blank)
+                let height = CGFloat(rows) / CGFloat(image.pixelsHigh) * (window.contentView?.bounds.height ?? 0)
+                XCTAssertGreaterThanOrEqual(height, CGFloat(expected), "The dialogue should span multiple positioned rows.")
+                balloon["textHeight"] = height
+            }
+            balloons.append(balloon)
         }
 
         var summary: [String: Any] = [
@@ -261,6 +289,20 @@ final class RealGhostDisplayTests: XCTestCase {
         try XCTUnwrap(image.cgImage?.dataProvider?.data) as Data
     }
 
+    private func changedRowSpan(between image: NSBitmapImageRep, and blank: NSBitmapImageRep) throws -> Int {
+        let width = try XCTUnwrap(image.cgImage?.bytesPerRow)
+        XCTAssertEqual(blank.cgImage?.bytesPerRow, width)
+        let visible = try pixelData(image)
+        let hidden = try pixelData(blank)
+        XCTAssertEqual(visible.count, hidden.count)
+        let rows = (0..<image.pixelsHigh).filter { row in
+            let range = (row * width)..<((row + 1) * width)
+            return range.upperBound <= min(visible.count, hidden.count) && visible[range] != hidden[range]
+        }
+        guard let top = rows.first, let bottom = rows.last else { return 0 }
+        return bottom - top + 1
+    }
+
     private func hasVisiblePixels(_ image: CGImage) throws -> Bool {
         if [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return true }
         let bytesPerRow = image.width * 4
@@ -300,15 +342,19 @@ final class RealGhostDisplayTests: XCTestCase {
 
     private static func isReplayToken(_ token: SakuraScriptEngine.Token) -> Bool {
         switch token {
-        case .command("q", _): return isReplayChoice(token)
+        case .command("q", _), .choiceQueueContent: return isReplayChoice(token)
         case .choiceLegacy: return false
         default: return visualTag(token) != nil
         }
     }
 
     private static func isReplayChoice(_ token: SakuraScriptEngine.Token) -> Bool {
-        guard case .command("q", let args) = token, args.count == 2 else { return false }
-        return args[1] == replayChoiceID
+        switch token {
+        case .command("q", let args): return args.count == 2 && args[1] == replayChoiceID
+        case .choiceQueueContent(_, let id, let refs, let body):
+            return id == replayChoiceID && refs.isEmpty && body.allSatisfy(isReplayToken)
+        default: return false
+        }
     }
 
     private static func choiceTag(title: String) -> String? {
@@ -341,6 +387,11 @@ final class RealGhostDisplayTests: XCTestCase {
         case .command("!", let args): return boardBindTag(args)
         case .command("q", let args) where args.count >= 2: return choiceTag(title: args[0])
         case .choiceLegacy(let title, _, _): return choiceTag(title: title)
+        case .choiceQueueContent(let title, _, _, let body):
+            let parts = body.compactMap(visualTag)
+            guard parts.contains(where: { $0.hasPrefix(#"\_l["#) }) else { return choiceTag(title: title) }
+            return "\\__q[\(replayChoiceID)]" + parts.joined() + #"\__q"#
+        case .choiceQueue(let title, _, _): return choiceTag(title: title)
         case .end: return #"\e"#
         default: return nil
         }

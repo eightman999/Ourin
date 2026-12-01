@@ -1150,6 +1150,44 @@ struct BalloonClearTruncationTests {
     }
 
     @MainActor
+    @Test func cursorMovesPlaceFollowingTextAndClearRemovesOnlyItsLine() {
+        let gm = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ghost-test-positioned-text"))
+        defer { _ = gm.shutdown() }
+        let vm = gm.getBalloonVM(for: 0)
+        vm.fontSize = 12
+        vm.text = "甲😀"
+        gm.handleCursorMove(x: "2em", y: "100%")
+        vm.text += "乙"
+        gm.handleCursorMove(x: "30px", y: "@1lh")
+        vm.text += "丙"
+        #expect(vm.positionedTextRuns() == [
+            .init(range: NSRange(location: 0, length: 3), origin: .zero, firstLine: 0),
+            .init(range: NSRange(location: 3, length: 1), origin: CGPoint(x: 24, y: 12), firstLine: 0),
+            .init(range: NSRange(location: 4, length: 1), origin: CGPoint(x: 30, y: 12 + vm.textLineHeight), firstLine: 0)
+        ])
+        vm.clearLines(1, start: 1)
+        #expect(vm.text == "甲😀丙")
+        #expect(vm.positionedTextRuns().last?.range == NSRange(location: 3, length: 1))
+        #expect(vm.positionedTextRuns().last?.origin.x == 30)
+        vm.resetBalloonContent()
+        #expect(vm.positionedTextRuns().isEmpty)
+        #expect(vm.cursorX == 0 && vm.cursorY == 0)
+    }
+
+    @MainActor
+    @Test func positionedChoiceRegistersItsEntireClickableRange() async throws {
+        let gm = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ghost-test-positioned-choice"))
+        defer { _ = gm.shutdown() }
+        gm.runTranslatedScript(#"\0\![set,timerinterval,0]\__q[OnTest,1]\_l[20,0]甲\_l[20,24]乙\__q\e"#)
+        let vm = gm.getBalloonVM(for: 0)
+        try await waitUntil { !gm.isPlaying && vm.anchors.count == 1 }
+        #expect(vm.anchors.first?.text == "甲乙")
+        #expect(vm.anchors.first?.choiceIndex == 0)
+        #expect(gm.inlineChoiceIndices == [0])
+        #expect(vm.positionedTextRuns().map(\.origin) == [CGPoint(x: 20, y: 0), CGPoint(x: 20, y: 24)])
+    }
+
+    @MainActor
     @Test func clearCommandRunsAfterQueuedText() async throws {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-clear-order-test"))
         defer { _ = manager.shutdown() }

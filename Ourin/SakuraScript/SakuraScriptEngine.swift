@@ -67,8 +67,14 @@ public final class SakuraScriptEngine {
 
     static func containsText(in tokens: [Token]) -> Bool {
         tokens.contains { token in
-            if case .text(let text) = token { return !text.isEmpty }
-            return false
+            switch token {
+            case .text(let text):
+                return !text.isEmpty
+            case .choiceQueueContent(let title, _, _, _):
+                return !title.isEmpty
+            default:
+                return false
+            }
         }
     }
 
@@ -82,7 +88,7 @@ public final class SakuraScriptEngine {
     static func displayText(from tokens: [Token]) -> String {
         tokens.reduce(into: "") { result, token in
             switch token {
-            case .text(let text):
+            case .text(let text), .choiceQueueContent(let text, _, _, _):
                 result.append(text)
             case .newline, .newlineVariation:
                 result.append("\n")
@@ -138,6 +144,8 @@ public final class SakuraScriptEngine {
         /// ID 仕様は \q と同一（"script:" プレフィックスや On* イベント）。
         /// references は ID に続く引数（\q の R0,R1,... に相当）。
         case choiceQueue(title: String, id: String, references: [String])
+        /// 位置、画像、書式を含む閉じた範囲選択肢。body は表示用トークンだけを保持する。
+        case choiceQueueContent(title: String, id: String, references: [String], body: [Token])
         /// \\b[ID1,--fallback=ID2,...] のバルーン選択。
         case balloonWithFallback(primary: Int, fallbacks: [Int])
 
@@ -147,6 +155,7 @@ public final class SakuraScriptEngine {
             case .text: return true
             case .newline: return true
             case .newlineVariation: return true
+            case .choiceQueueContent(let title, _, _, _): return !title.isEmpty
             default: return false
             }
         }
@@ -619,7 +628,7 @@ public final class SakuraScriptEngine {
     ///
     /// UKADOC (SAKURASCRIPT_FULL §\__q): `\__q` がくるまでの範囲を選択肢の表示テキストとする。
     /// 開始タグ `.command("__q", non-empty args)` と閉じタグ `.command("__q", [])` に挟まれた
-    /// テキスト系トークンを結合して title とし、`.choiceQueue` に変換する。
+    /// テキスト系トークンを結合して title とする。描画タグを含む範囲は `.choiceQueueContent` に変換する。
     /// 単一形式（閉じタグなし）も title="" の `.choiceQueue` に変換する。
     /// ID の取扱いは `\q` と同じ: args[0]=ID, args[1...]=references。
     private static func mergeChoiceQueueRanges(_ tokens: [Token]) -> [Token] {
@@ -636,7 +645,6 @@ public final class SakuraScriptEngine {
                 }
                 // 後続トークンから閉じタグ .command("__q", []) を探す
                 var j = i + 1
-                var titleParts: [String] = []
                 var closingIndex: Int? = nil
                 while j < tokens.count {
                     let t = tokens[j]
@@ -645,21 +653,25 @@ public final class SakuraScriptEngine {
                         closingIndex = j
                         break
                     }
-                    switch t {
-                    case .text(let s):
-                        titleParts.append(s)
-                    case .newline, .newlineVariation:
-                        titleParts.append("\n")
-                    default:
-                        // \s, \i, \_l 等の制御/リッチ要素は title から除外（プレーンテキスト化）
-                        break
-                    }
                     j += 1
                 }
                 let id = args[0]
                 let references = Array(args.dropFirst())
-                let title = closingIndex != nil ? titleParts.joined() : ""
-                result.append(.choiceQueue(title: title, id: id, references: references))
+                if let closingIndex {
+                    let body = tokens[(i + 1)..<closingIndex].filter(Self.isChoiceBodyToken)
+                    let title = displayText(from: body)
+                    let hasDrawingCommand = body.contains { token in
+                        if case .command = token { return true }
+                        return false
+                    }
+                    if hasDrawingCommand {
+                        result.append(.choiceQueueContent(title: title, id: id, references: references, body: body))
+                    } else {
+                        result.append(.choiceQueue(title: title, id: id, references: references))
+                    }
+                } else {
+                    result.append(.choiceQueue(title: "", id: id, references: references))
+                }
                 i = (closingIndex ?? i) + 1
                 continue
             }
@@ -667,6 +679,37 @@ public final class SakuraScriptEngine {
             i += 1
         }
         return result
+    }
+
+    /// 範囲本文から呼べるコマンドをバルーンの描画に限定する。
+    private static func isChoiceBodyToken(_ token: Token) -> Bool {
+        switch token {
+        case .text, .newline, .newlineVariation:
+            return true
+        case .command("_l", let args):
+            return args.count == 2
+        case .command("f", let args):
+            return !args.isEmpty
+        case .command("_b", let args):
+            return args.first.map(isChoiceImagePath) ?? false
+        default:
+            return false
+        }
+    }
+
+    private static func isChoiceImagePath(_ path: String) -> Bool {
+        let path = path.replacingOccurrences(of: "\\", with: "/")
+        // 通常の \_b は URL も読み込める。範囲内の画像はゴーストからの相対参照に限定する。
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains(":"), !path.contains("\0") else {
+            return false
+        }
+        // 画像の基準ディレクトリ ghost/master から、同じゴーストの shell などを参照できる。
+        var depth = 2
+        for component in path.split(separator: "/") where component != "." {
+            depth += component == ".." ? -1 : 1
+            guard depth >= 0 else { return false }
+        }
+        return true
     }
 
     /// `\j[ID]` のうち、URL/file/mailto でも On* イベントでもないものを、

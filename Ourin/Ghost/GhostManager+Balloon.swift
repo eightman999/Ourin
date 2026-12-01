@@ -771,13 +771,21 @@ extension GhostManager {
     // MARK: - Balloon Image Display
     
     /// Handle balloon image display - \_b[filepath,x,y,...] or \_b[filepath,inline,...]
-    func handleBalloonImage(args: [String]) {
+    func handleBalloonImage(args: [String], insideGhost: Bool = false) {
         guard !args.isEmpty else {
             Log.info("[GhostManager] Invalid balloon image command: no filepath")
             return
         }
         
-        let filepath = args[0]
+        var filepath = args[0]
+        if insideGhost {
+            let root = ghostURL.resolvingSymlinksInPath().standardizedFileURL
+            let relative = filepath.replacingOccurrences(of: "\\", with: "/")
+            let path = root.appendingPathComponent("ghost/master").appendingPathComponent(relative)
+                .resolvingSymlinksInPath().standardizedFileURL
+            guard path.path.hasPrefix(root.path + "/") else { return }
+            filepath = path.path
+        }
         
         // Parse options
         var isInline = false
@@ -816,40 +824,23 @@ extension GhostManager {
         // Load image
         let image = loadBalloonImage(filepath: filepath, isOpaque: isOpaque, useSelfAlpha: useSelfAlpha)
 
-        DispatchQueue.main.async {
-            // スコープ切替直後など、バルーンウィンドウがまだ遅延生成されていない
-            // 場合でも \_b の画像を捨てず、通常の表示経路と同じVMを生成する。
-            let vm = self.getBalloonVM(for: self.currentScope)
-            let inlineTextOffset: Int?
-            if isInline, image != nil {
-                inlineTextOffset = vm.appendInlineImagePlaceholder()
-            } else {
-                inlineTextOffset = nil
-            }
-
-            let balloonImage = BalloonViewModel.BalloonImage(
-                filepath: filepath,
-                x: x,
-                y: y,
-                isInline: isInline,
-                isOpaque: isOpaque,
-                useSelfAlpha: useSelfAlpha,
-                clipping: clipping,
-                isForeground: isForeground,
-                isFixed: isFixed,
-                inlineTextOffset: inlineTextOffset,
-                image: image
-            )
-            
-            if isInline {
-                // 文字内配置の本実装は後続のリッチテキスト作業で扱うが、画像自体は
-                // 現在の描画経路へ登録して寿命・clear対象を統一する。
-                Log.debug("[GhostManager] Inline image: \(filepath)")
-            }
-            
-            vm.balloonImages.append(balloonImage)
-            Log.debug("[GhostManager] Added balloon image: \(filepath) at (\(x), \(y)), inline: \(isInline)")
-        }
+        // 挿入位置を再生キュー上の現在スコープと文字位置に記録する。
+        let vm = getBalloonVM(for: currentScope)
+        let inlineTextOffset = isInline && image != nil ? vm.appendInlineImagePlaceholder() : nil
+        let balloonImage = BalloonViewModel.BalloonImage(
+            filepath: filepath,
+            x: x,
+            y: y,
+            isInline: isInline,
+            isOpaque: isOpaque,
+            useSelfAlpha: useSelfAlpha,
+            clipping: clipping,
+            isForeground: isForeground,
+            isFixed: isFixed,
+            inlineTextOffset: inlineTextOffset,
+            image: image
+        )
+        vm.balloonImages.append(balloonImage)
     }
     
     /// Parse balloon image option
@@ -881,9 +872,11 @@ extension GhostManager {
     private func loadBalloonImage(filepath: String, isOpaque: Bool, useSelfAlpha: Bool) -> NSImage? {
         // Build full path relative to ghost directory
         let imagePath: URL
-        if filepath.hasPrefix("/") || filepath.contains(":/") {
-            // Absolute path or URL
-            imagePath = URL(string: filepath)!
+        if filepath.hasPrefix("/") {
+            imagePath = URL(fileURLWithPath: filepath)
+        } else if filepath.contains(":/") {
+            guard let remoteURL = URL(string: filepath) else { return nil }
+            imagePath = remoteURL
         } else {
             // Relative path - prepend ghost path
             let masterPath = ghostURL.appendingPathComponent("ghost/master").path
@@ -978,74 +971,43 @@ extension GhostManager {
 
     /// Handle cursor position move - \_l[x,y]
     func handleCursorMove(x: String, y: String) {
-        let scope = currentScope
-        let vm = getBalloonVM(for: scope)
-        let baseX = vm.cursorX
-        let baseY = vm.cursorY
-        let newX = parseCursorCoordinate(value: x, base: baseX)
-        let newY = parseCursorCoordinate(value: y, base: baseY)
-
-        // UKADOC: \_l is an intentional line break context for \f[align].
-        // Reset before dispatching the coordinate update so following text in
-        // the same playback queue starts with the new line's default alignment.
-        vm.resetCurrentLineAlignment()
-        
-        DispatchQueue.main.async {
-            guard let target = self.balloonViewModels[scope] else { return }
-            target.cursorX = newX
-            target.cursorY = newY
-            Log.debug("[GhostManager] Cursor moved to: (\(newX), \(newY))")
+        let vm = getBalloonVM(for: currentScope)
+        let fontHeight = vm.fontSize
+        let lineHeight = vm.textLineHeight
+        let keepsAxis = [x, y].contains { value in
+            let axis = value.trimmingCharacters(in: .whitespaces)
+            return axis.isEmpty || axis.hasPrefix("@")
         }
+        let base = keepsAxis ? vm.currentTextCursor(font: vm.textFont, lineHeight: lineHeight)
+            : CGPoint(x: vm.cursorX, y: vm.cursorY)
+        var center = CGPoint.zero
+        if x.lowercased() == "centerx" || y.lowercased() == "centery" {
+            let image = BalloonView.loadBackgroundImage(loader: balloonImageLoader, index: vm.balloonID, scope: vm.scope)
+            let size = BalloonView.balloonSize(for: image, config: balloonConfig)
+            let textRect = BalloonView.textLayoutRect(for: balloonConfig, size: size, alignment: vm.textAlign)
+            center = CGPoint(x: size.width / 2 - textRect.minX, y: size.height / 2 - textRect.minY)
+        }
+        let newX = x.lowercased() == "centerx" ? center.x
+            : parseCursorCoordinate(x, base: base.x, fontHeight: fontHeight, lineHeight: lineHeight)
+        let newY = y.lowercased() == "centery" ? center.y
+            : parseCursorCoordinate(y, base: base.y, fontHeight: fontHeight, lineHeight: lineHeight)
+        vm.moveTextCursor(to: CGPoint(x: newX, y: newY))
     }
 
-    /// Parse cursor coordinate value
-    private func parseCursorCoordinate(value: String, base: CGFloat) -> CGFloat {
-        let config = balloonConfig
-        
-        if value == "" || value == "@" {
-            // Keep current value
-            return base
+    private func parseCursorCoordinate(_ value: String, base: CGFloat, fontHeight: CGFloat, lineHeight: CGFloat) -> CGFloat {
+        var number = value.trimmingCharacters(in: .whitespaces).lowercased()
+        let relative = number.hasPrefix("@")
+        if relative { number.removeFirst() }
+        var scale: CGFloat = 1
+        for (unit, factor) in [("em", fontHeight), ("lh", lineHeight), ("%", fontHeight / 100), ("px", 1)] {
+            guard number.hasSuffix(unit) else { continue }
+            number.removeLast(unit.count)
+            scale = factor
+            break
         }
-        
-        // Check for relative (@) prefix
-        var isRelative = false
-        var cleanValue = value
-        if value.hasPrefix("@") {
-            isRelative = true
-            cleanValue = String(value.dropFirst())
-        }
-        
-        // Parse value
-        if let numValue = Double(cleanValue) {
-            // Numeric value in pixels
-            if isRelative {
-                return base + numValue
-            }
-            return numValue
-        } else if cleanValue.hasSuffix("em") {
-            // Font height units
-            let emValue = Double(cleanValue.dropLast(2)) ?? 0
-            let fontSize = CGFloat(config?.fontHeight ?? 12)
-            let result = emValue * fontSize
-            return isRelative ? base + result : result
-        } else if cleanValue.hasSuffix("lh") {
-            // Line height units
-            let lhValue = Double(cleanValue.dropLast(2)) ?? 0
-            let fontSize = CGFloat(config?.fontHeight ?? 12)
-            // Assume line height = font height * 1.2 (typical)
-            let lineHeight = fontSize * 1.2
-            let result = lhValue * lineHeight
-            return isRelative ? base + result : result
-        } else if cleanValue.hasSuffix("%") {
-            // Percentage of font height
-            let pctValue = Double(cleanValue.dropLast()) ?? 0
-            let fontSize = CGFloat(config?.fontHeight ?? 12)
-            let result = (pctValue / 100.0) * fontSize
-            return isRelative ? base + result : result
-        }
-        
-        // Default: parse as pixel value
-        return base
+        guard let parsed = Double(number) else { return base }
+        let result = (relative ? base : 0) + CGFloat(parsed) * scale
+        return result.isFinite ? result : base
     }
 
     /// Handle balloon offset - \![set,balloonoffset,x,y]

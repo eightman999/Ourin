@@ -1591,6 +1591,45 @@ struct SakuraScriptEngineTests {
     }
 
     @Test
+    func choiceQueueRangeRetainsDrawingOrder() {
+        let engine = SakuraScriptEngine()
+        let script = #"前\__q[OnTest,r0]一\_l[,@-1lh]\n[half]\_b[../../shell/master/choice.png,inline]\f[bold,true]二\__q後"#
+        let tokens = engine.parse(script: script)
+
+        #expect(tokens == [
+            .text("前"),
+            .choiceQueueContent(title: "一\n二", id: "OnTest", references: ["r0"], body: [
+                .text("一"),
+                .command(name: "_l", args: ["", "@-1lh"]),
+                .newlineVariation("half"),
+                .command(name: "_b", args: ["../../shell/master/choice.png", "inline"]),
+                .command(name: "f", args: ["bold", "true"]),
+                .text("二")
+            ]),
+            .text("後")
+        ])
+        #expect(engine.displayText(from: script) == "前一\n二後")
+        #expect(engine.containsText(in: #"\__q[OnTest]\_l[50,50]文字\__q"#))
+    }
+
+    @Test
+    func choiceQueueRangeKeepsOnlyBalloonDrawing() {
+        let engine = SakuraScriptEngine()
+        let script = #"\__q[OnTest]前\_l[10,20]\![raise,OnHidden]\![execute,open,bogus]\j[https://example.invalid]\8[sound.wav]\s[2]\_b[https://example.invalid/a.png,inline]\_b[/tmp/a.png,inline]\_b[../../../a.png,inline]後\__q"#
+
+        #expect(engine.parse(script: script) == [
+            .choiceQueueContent(title: "前後", id: "OnTest", references: [], body: [
+                .text("前"),
+                .command(name: "_l", args: ["10", "20"]),
+                .text("後")
+            ])
+        ])
+        #expect(engine.parse(script: #"\__q[OnPlain]文字\![raise,OnHidden]\__q"#) == [
+            .choiceQueue(title: "文字", id: "OnPlain", references: [])
+        ])
+    }
+
+    @Test
     func choiceQueueRangeTextNotShownInBalloon() async throws {
         // 範囲内テキストはバルーン本文に現れず、選択肢 title に束縛される。
         let engine = SakuraScriptEngine()

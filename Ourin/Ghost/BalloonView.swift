@@ -16,7 +16,7 @@ struct BalloonView: View {
     var imageLoader: BalloonImageLoader?
 
     // バルーンの既定サイズ（画像も maxwidth/maxheight も無い場合のフォールバック）
-    private let fallbackBalloonSize = CGSize(width: 400, height: 150)
+    private static let fallbackBalloonSize = CGSize(width: 400, height: 150)
 
     /// 変換後の実表示サイズ。負の倍率は反転表示なので、レイアウト領域は絶対値で求める。
     static func scaledSize(for baseSize: CGSize, scaleX: Double, scaleY: Double) -> CGSize {
@@ -80,7 +80,7 @@ struct BalloonView: View {
     }
 
     /// バルーン枠サイズ = サーフェス画像の実寸（無ければ descript の maxwidth/maxheight、最後に既定値）。
-    private func balloonSize(for image: NSImage?) -> CGSize {
+    static func balloonSize(for image: NSImage?, config: BalloonConfig?) -> CGSize {
         if let img = image, img.size.width > 1, img.size.height > 1 {
             return img.size
         }
@@ -212,7 +212,7 @@ struct BalloonView: View {
                 index: viewModel.balloonID,
                 scope: viewModel.scope
             )
-            let size = balloonSize(for: bImage)
+            let size = Self.balloonSize(for: bImage, config: config)
             let scaledSize = Self.scaledSize(
                 for: size,
                 scaleX: viewModel.scaleX,
@@ -264,43 +264,7 @@ struct BalloonView: View {
                         size: size,
                         alignment: viewModel.textAlign
                     )
-                    // Text overlay with proper positioning. `\_n` uses a fixed horizontal
-                    // size and clips at the text region instead of wrapping to a new line.
-                    if viewModel.wordWrapEnabled {
-                        decoratedText(for: viewModel, surfaceImage: bImage, surfaceSize: size)
-                            .lineLimit(nil)
-                            .frame(
-                                width: textLayout.width,
-                                height: textLayout.height,
-                                alignment: .topLeading
-                            )
-                            .padding(
-                                EdgeInsets(
-                                    top: textLayout.minY + viewModel.cursorY + viewModel.balloonOffsetY,
-                                    leading: textLayout.minX + viewModel.cursorX + viewModel.balloonOffsetX,
-                                    bottom: 0,
-                                    trailing: 0
-                                )
-                            )
-                    } else {
-                        decoratedText(for: viewModel, surfaceImage: bImage, surfaceSize: size)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .frame(
-                                width: textLayout.width,
-                                height: textLayout.height,
-                                alignment: .topLeading
-                            )
-                            .clipped()
-                            .padding(
-                                EdgeInsets(
-                                    top: textLayout.minY + viewModel.cursorY + viewModel.balloonOffsetY,
-                                    leading: textLayout.minX + viewModel.cursorX + viewModel.balloonOffsetX,
-                                    bottom: 0,
-                                    trailing: 0
-                                )
-                            )
-                    }
+                    textOverlay(in: textLayout, surfaceImage: bImage, surfaceSize: size)
                 }
 
                 // 前景画像は本文とバルーン背景より前面に描画する。
@@ -416,19 +380,6 @@ struct BalloonView: View {
         }
     }
 
-    /// 行送り（行高）の計測値。`\n[half]` / `\n[パーセント]` の送り倍率を実際のピクセルへ換算する。
-    private func lineHeight(for vm: BalloonViewModel) -> CGFloat {
-        let baseSize = vm.fontSize
-        let effectiveSize = (vm.fontSubscript || vm.fontSuperscript) ? baseSize * 0.85 : baseSize
-        let nsFont: NSFont
-        if !vm.fontName.isEmpty, let custom = NSFont(name: vm.fontName, size: effectiveSize) {
-            nsFont = custom
-        } else {
-            nsFont = NSFont.systemFont(ofSize: effectiveSize)
-        }
-        return nsFont.ascender + abs(nsFont.descender) + nsFont.leading
-    }
-
     /// 1行分のテキストを、アンカー範囲 / 非アンカーセグメントに分けて描画する。
     /// アンカーセグメントはアンカー色で描画し、クリック時に所属アンカーを通知する。
     /// 装飾は `anchorstyle`（選択中）→ `anchorvisited*`（訪問済み）→ `anchornotselect*`（非選択）の順で決まる。
@@ -523,24 +474,31 @@ struct BalloonView: View {
     /// 行 index の上端に適用する垂直送り（正の拡大はパディング、負の縮小はオフセットで表現）。
     private func lineTopOffset(for vm: BalloonViewModel, lineIndex: Int) -> (topPadding: CGFloat, yOffset: CGFloat) {
         let advance = vm.leadingAdvance(forLineIndex: lineIndex)
-        let delta = (advance - 1) * lineHeight(for: vm)
+        let delta = (advance - 1) * vm.textLineHeight
         return (max(0, delta), min(0, delta))
     }
 
     /// バルーン本文全体を、行ごとのテキスト＋可変改行送り＋アンカー範囲を反映して構成する。
     @ViewBuilder
-    private func balloonTextContent(for vm: BalloonViewModel, surfaceImage: NSImage?, surfaceSize: CGSize) -> some View {
-        let lines = vm.text.components(separatedBy: "\n")
-        let lineStarts = lineStartOffsets(for: vm.text)
+    private func balloonTextContent(for vm: BalloonViewModel, surfaceImage: NSImage?, surfaceSize: CGSize,
+                                    run: BalloonViewModel.TextRun?, width: CGFloat?) -> some View {
+        let text = run.map { (vm.text as NSString).substring(with: $0.range) } ?? vm.text
+        let lines = text.components(separatedBy: "\n")
+        let lineStarts = lineStartOffsets(for: lines, startingAt: run?.range.location ?? 0)
+        let lineHeight = vm.textLineHeight
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { lineIndex, line in
-                let spacing = lineTopOffset(for: vm, lineIndex: lineIndex)
+                let globalLine = (run?.firstLine ?? 0) + lineIndex
+                let spacing = lineIndex == 0 && run != nil ? (topPadding: CGFloat(0), yOffset: CGFloat(0))
+                    : lineTopOffset(for: vm, lineIndex: globalLine)
+                let x = lineIndex == 0 ? (run?.origin.x ?? 0) : 0
                 HStack(alignment: .top, spacing: 0) {
                     if line.isEmpty {
                         // 空行（末尾改行など）でも行高を確保する。
                         Text(" ").font(font(for: vm))
                     } else {
-                        let segments = vm.anchorSegments(lineIndex: lineIndex)
+                        let range = NSRange(location: lineStarts[lineIndex], length: line.utf16.count)
+                        let segments = vm.anchorSegments(in: range)
                         ForEach(Array(segments.enumerated()), id: \.offset) { segmentIndex, seg in
                             let segmentStart = lineStarts[lineIndex] + segments.prefix(segmentIndex).reduce(0) {
                                 $0 + ($1.text as NSString).length
@@ -563,21 +521,22 @@ struct BalloonView: View {
                 }
                 .frame(
                     maxWidth: .infinity,
-                    minHeight: lineHeight(for: vm),
+                    minHeight: lineHeight,
                     alignment: lineFrameAlignment(
-                        for: vm.lineAlignment(forLineIndex: lineIndex),
-                        valign: vm.lineVAlignment(forLineIndex: lineIndex)
+                        for: vm.lineAlignment(forLineIndex: globalLine),
+                        valign: vm.lineVAlignment(forLineIndex: globalLine)
                     )
                 )
+                .frame(width: width.map { max(0, $0 - max(0, x)) }, alignment: .topLeading)
                 .padding(.top, spacing.topPadding)
-                .offset(y: spacing.yOffset)
+                .offset(x: x, y: spacing.yOffset)
             }
         }
     }
 
-    private func lineStartOffsets(for text: String) -> [Int] {
-        var offset = 0
-        return text.components(separatedBy: "\n").map { line in
+    private func lineStartOffsets(for lines: [String], startingAt start: Int) -> [Int] {
+        var offset = start
+        return lines.map { line in
             defer { offset += (line as NSString).length + 1 }
             return offset
         }
@@ -680,8 +639,9 @@ struct BalloonView: View {
     /// - `.offset`: ドロップシャドウ（右下 1px）
     /// - `.outline`: 8方向のオフセット影による縁取り（単純なブラーではなく実際のアウトライン）
     @ViewBuilder
-    private func decoratedText(for vm: BalloonViewModel, surfaceImage: NSImage?, surfaceSize: CGSize) -> some View {
-        let base = balloonTextContent(for: vm, surfaceImage: surfaceImage, surfaceSize: surfaceSize)
+    private func decoratedText(for vm: BalloonViewModel, surfaceImage: NSImage?, surfaceSize: CGSize,
+                               run: BalloonViewModel.TextRun? = nil, width: CGFloat? = nil) -> some View {
+        let base = balloonTextContent(for: vm, surfaceImage: surfaceImage, surfaceSize: surfaceSize, run: run, width: width)
         switch vm.shadowStyle {
         case .none:
             base
@@ -701,6 +661,33 @@ struct BalloonView: View {
                 .shadow(color: c, radius: 0, x:  w, y: -w)
                 .shadow(color: c, radius: 0, x: -w, y:  w)
         }
+    }
+
+    private func textOverlay(in rect: CGRect, surfaceImage: NSImage?, surfaceSize: CGSize) -> some View {
+        let runs = viewModel.positionedTextRuns()
+        return ZStack(alignment: .topLeading) {
+            if runs.isEmpty {
+                let text = decoratedText(for: viewModel, surfaceImage: surfaceImage, surfaceSize: surfaceSize)
+                if viewModel.wordWrapEnabled {
+                    text.lineLimit(nil)
+                } else {
+                    text.lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(width: rect.width, alignment: .topLeading)
+                        .clipped()
+                }
+            } else {
+                ForEach(runs, id: \.range.location) { run in
+                    decoratedText(for: viewModel, surfaceImage: surfaceImage, surfaceSize: surfaceSize,
+                                  run: run, width: rect.width)
+                        .lineLimit(viewModel.wordWrapEnabled ? nil : 1)
+                        .offset(y: run.origin.y)
+                }
+            }
+        }
+        .frame(width: rect.width, height: rect.height, alignment: .topLeading)
+        .padding(.top, rect.minY + viewModel.balloonOffsetY)
+        .padding(.leading, rect.minX + viewModel.balloonOffsetX)
     }
 }
 
