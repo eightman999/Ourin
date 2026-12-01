@@ -5,6 +5,26 @@ import Testing
 
 @MainActor
 struct InitialElementSurfaceTests {
+    @Test(arguments: ["00", "000"])
+    func zeroPaddedPNGAppearsAndCanonicalNameTakesPriority(filenameNumber: String) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Ourin-SurfacePadding-\(UUID().uuidString)")
+        let shell = root.appendingPathComponent("shell/master")
+        try FileManager.default.createDirectory(at: shell, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func writePNG(width: Int, name: String) throws {
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 2,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let data = try #require(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: shell.appendingPathComponent(name))
+        }
+        let manager = GhostManager(ghostURL: root)
+        try writePNG(width: 2, name: "surface\(filenameNumber).png")
+        #expect(manager.loadImage(surfaceId: 0, scope: 0, applyTransparency: false)?.size.width == 2)
+        try writePNG(width: 3, name: "surface0.png")
+        #expect(manager.loadImage(surfaceId: 0, scope: 0, applyTransparency: false)?.size.width == 3)
+    }
+
     @Test func firstImageLoadsElementDefinitionBeforeAnimationSetup() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Ourin-InitialElement-\(UUID().uuidString)")
         let shell = root.appendingPathComponent("shell/master")

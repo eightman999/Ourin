@@ -240,9 +240,8 @@ extension GhostManager {
             return nil
         }
         let elements = definitions[surfaceId]?.elements ?? []
-        var names = ["surface\(surfaceId).png", String(format: "surface%04d.png", surfaceId)]
-        if scope == 1 { names += ["surface1\(surfaceId).png", String(format: "surface1%04d.png", surfaceId)] }
-        names += elements.map(\.filename)
+        let candidates = Self.surfaceImageNames(id: surfaceId, scope: scope)
+        let names = candidates + elements.map(\.filename)
         let imageKey = surfaceImageCacheKey(files: names.map { shellURL.appendingPathComponent($0) },
             context: ["surface", String(surfaceId), String(scope), String(applyTransparency),
                       String(describing: effectiveTransparencyMode), String(reflecting: elements)])
@@ -259,19 +258,6 @@ extension GhostManager {
             Log.debug("[GhostManager] Surface \(surfaceId) composed from \(elements.count) elements")
             return composed
         }
-        // いくつかのシェルは surface0000.png のような4桁ゼロ埋めを使う。
-        func pad4(_ n: Int) -> String { String(format: "%04d", n) }
-
-        var candidates: [String] = []
-        // スコープ付きの命名: surface{scope}{id}.png / surface{scope}{0000id}.png
-        if scope == 1 {
-            candidates.append("surface1\(surfaceId).png")
-            candidates.append("surface1\(pad4(surfaceId)).png")
-        }
-        // 共通命名: surface{n}.png / surface{000n}.png
-        candidates.append("surface\(surfaceId).png")
-        candidates.append("surface\(pad4(surfaceId)).png")
-
         for name in candidates {
             let url = shellURL.appendingPathComponent(name)
             // @2x/@3x バリアントがあれば高解像度 rep を取り込む（Retina 対応）
@@ -293,6 +279,19 @@ extension GhostManager {
         }
         Log.info("[GhostManager] No surface image found for id=\(surfaceId) scope=\(scope). Tried: \(candidates)")
         return nil
+    }
+
+    private static func surfaceImageNames(id: Int, scope: Int) -> [String] {
+        let number = String(id)
+        let prefixes = scope == 1 ? ["surface1", "surface"] : ["surface"]
+        // Keep the established unpadded/four-digit priority, then try shorter padding.
+        let legacy = [number, String(format: "%04d", id)]
+        let shorter = [3, 2].filter { $0 > number.count }.map {
+            String(repeating: "0", count: $0 - number.count) + number
+        }
+        return [legacy, shorter].flatMap { suffixes in
+            prefixes.flatMap { prefix in suffixes.map { "\(prefix)\($0).png" } }
+        }
     }
 
     // PNA マスクを適用して透過画像を生成

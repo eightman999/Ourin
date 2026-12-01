@@ -9,6 +9,8 @@ final class RealGhostDisplayTests: XCTestCase {
         let scriptPath: String
         let outputDirectory: String
         let eventID: String
+        let hiddenScopes: [Int]?
+        let balloonExpected: Bool?
     }
 
     private struct Replay {
@@ -33,7 +35,7 @@ final class RealGhostDisplayTests: XCTestCase {
         }
         XCTAssertFalse(cases.isEmpty)
         _ = try XCTUnwrap(NSScreen.main, "A WindowServer session is required.")
-        XCTAssertEqual(try OurinPaths.baseDirectory().resolvingSymlinksInPath().path, base.path)
+        XCTAssertEqual(try UkagakaModuleABI.physicalPath(for: OurinPaths.baseDirectory()), base.path)
 
         let defaults = UserDefaults.standard
         let argumentDomain = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
@@ -59,7 +61,9 @@ final class RealGhostDisplayTests: XCTestCase {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let descriptor = try XCTUnwrap(GhostConfiguration.load(from: ghost.appendingPathComponent("ghost/master")))
         let script = try String(contentsOf: scratchURL(displayCase.scriptPath), encoding: .utf8)
-        let replay = try Self.safeReplay(of: script)
+        let expectsBalloon = displayCase.balloonExpected ?? true
+        let hiddenScopes = Set(displayCase.hiddenScopes ?? [])
+        let replay = try Self.safeReplay(of: script, expectsBalloon: expectsBalloon)
 
         let manager = GhostManager(ghostURL: ghost)
         defer { manager.shutdown() }
@@ -80,8 +84,9 @@ final class RealGhostDisplayTests: XCTestCase {
         let deadline = ContinuousClock.now + .seconds(12)
         while ContinuousClock.now < deadline {
             if !manager.isPlaying,
-               manager.characterWindows.values.contains(where: \.isVisible),
-               manager.balloonWindows.values.contains(where: \.isVisible) {
+               hiddenScopes.allSatisfy({ manager.characterWindows[$0]?.isVisible != true }),
+               (manager.balloonWindows.values.contains(where: \.isVisible) == expectsBalloon),
+               (manager.characterWindows.values.contains(where: \.isVisible) || hiddenScopes == [0, 1]) {
                 break
             }
             try await Task.sleep(for: .milliseconds(50))
@@ -93,6 +98,10 @@ final class RealGhostDisplayTests: XCTestCase {
 
         var characters: [[String: Any]] = []
         var visibleCharacters = 0
+        for scope in hiddenScopes {
+            XCTAssertEqual(manager.characterViewModels[scope]?.currentSurfaceID, -1)
+            XCTAssertFalse(manager.characterWindows[scope]?.isVisible == true)
+        }
         for (scope, window) in manager.characterWindows.sorted(by: { $0.key < $1.key }) where window.isVisible {
             let vm = try XCTUnwrap(manager.characterViewModels[scope])
             let sourceImage = try XCTUnwrap(vm.image, "Scope \(scope) should have a decoded shell surface.")
@@ -152,21 +161,31 @@ final class RealGhostDisplayTests: XCTestCase {
             "ghost": descriptor.name, "shell": manager.activeShellName, "sourceEvent": displayCase.eventID,
             "excludedTokens": replay.excludedTokens, "rewrittenChoices": replay.rewrittenChoices,
             "configuredBalloon": configuredBalloon,
+            "hiddenScopes": hiddenScopes.sorted(), "balloonExpected": expectsBalloon,
             "characters": characters, "balloons": balloons,
         ]
         let report = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
         try report.write(to: output.appendingPathComponent("display.json"), options: .atomic)
-        XCTAssertGreaterThan(visibleCharacters, 0, "No character window rendered visible pixels.")
-        XCTAssertFalse(balloons.isEmpty, "No dialogue balloon was displayed.")
+        if hiddenScopes == [0, 1] {
+            XCTAssertEqual(visibleCharacters, 0, "The script explicitly hid both characters.")
+        } else {
+            XCTAssertGreaterThan(visibleCharacters, 0, "No character window rendered visible pixels.")
+        }
+        XCTAssertEqual(!balloons.isEmpty, expectsBalloon)
     }
 
     private func scratchURL(_ path: String) throws -> URL {
-        let url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+        let input = URL(fileURLWithPath: path).standardizedFileURL
+        let physical = UkagakaModuleABI.physicalPath(for: input)
+        // The manifest may name a not-yet-created leaf, whose parent is prepared by the harness.
+        let parent = UkagakaModuleABI.physicalPath(for: input.deletingLastPathComponent())
+        let output = physical ?? parent.map { $0 + "/" + input.lastPathComponent }
+        let resolved = try XCTUnwrap(output, "Prepare the display artifact's parent directory: \(path)")
         let temporaryRoots = [URL(fileURLWithPath: "/private/tmp"), FileManager.default.temporaryDirectory]
-            .map { $0.resolvingSymlinksInPath().path }
+            .compactMap { UkagakaModuleABI.physicalPath(for: $0) }
         return try XCTUnwrap(path.hasPrefix("/") && temporaryRoots.contains {
-            url.path.hasPrefix($0 + "/")
-        } ? url : nil, "Display path must be under a scratch directory: \(path)")
+            resolved.hasPrefix($0 + "/")
+        } ? URL(fileURLWithPath: resolved) : nil, "Display path must be under a scratch directory: \(path)")
     }
 
     @MainActor
@@ -209,7 +228,7 @@ final class RealGhostDisplayTests: XCTestCase {
     private static let replayTiming = SakuraScriptEngine.Token.command(name: "!", args: ["set", "timerinterval", "0"])
     private static let replayChoiceID = "OnOurinDisplayReplaySelection"
 
-    private static func safeReplay(of script: String) throws -> Replay {
+    private static func safeReplay(of script: String, expectsBalloon: Bool = true) throws -> Replay {
         let engine = SakuraScriptEngine()
         let tokens = engine.parse(script: script, expandEnvironment: false)
         let visual = tokens.compactMap(visualTag)
@@ -217,12 +236,13 @@ final class RealGhostDisplayTests: XCTestCase {
         let reparsed = engine.parse(script: checked, expandEnvironment: false)
         let body = reparsed.dropFirst()
         let rewrittenChoices = body.filter(isReplayChoice).count
+        let hasDialogue = rewrittenChoices > 0 || SakuraScriptEngine.containsText(in: Array(body))
         guard reparsed.first == replayTiming,
               body.compactMap(visualTag).joined() == visual.joined(),
               body.allSatisfy(isReplayToken),
-              rewrittenChoices > 0 || SakuraScriptEngine.containsText(in: Array(body)) else {
+              !body.isEmpty, hasDialogue == expectsBalloon else {
             throw NSError(domain: "RealGhostDisplayTests", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "The isolated response has no replayable visual dialogue."])
+                          userInfo: [NSLocalizedDescriptionKey: "The isolated response did not match the expected visual script."])
         }
         return Replay(script: checked, excludedTokens: tokens.count - visual.count, rewrittenChoices: rewrittenChoices)
     }
