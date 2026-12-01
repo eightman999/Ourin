@@ -243,17 +243,19 @@ extension GhostManager {
             return nil
         }
         let elements = definitions[surfaceId]?.elements ?? []
+        let elementImages = elements.map { element in
+            (element: element, url: Self.surfaceElementURL(element.filename, in: shellURL))
+        }
         let candidates = Self.surfaceImageNames(id: surfaceId, scope: scope)
-        let names = candidates + elements.map(\.filename)
-        let imageKey = surfaceImageCacheKey(files: names.map { shellURL.appendingPathComponent($0) },
+        let imageFiles = candidates.map { shellURL.appendingPathComponent($0) } + elementImages.map { $0.url }
+        let imageKey = surfaceImageCacheKey(files: imageFiles,
             context: ["surface", String(surfaceId), String(scope), String(applyTransparency),
                       String(describing: effectiveTransparencyMode), String(reflecting: elements)])
         if let image = surfaceImageCache.object(forKey: imageKey) { return image }
         // SERIKO/2.0: element 合成で定義されるサーフェスは複数画像を重ねて生成する
         if !elements.isEmpty,
            let composed = compositeSurfaceElements(
-               elements,
-               shellURL: shellURL,
+               elementImages,
                applyTransparency: applyTransparency,
                transparencyMode: effectiveTransparencyMode
            ) {
@@ -282,6 +284,17 @@ extension GhostManager {
         }
         Log.info("[GhostManager] No surface image found for id=\(surfaceId) scope=\(scope). Tried: \(candidates)")
         return nil
+    }
+
+    private static func surfaceElementURL(_ filename: String, in shellURL: URL) -> URL {
+        let path = filename.replacingOccurrences(of: "\\", with: "/")
+        let url = shellURL.appendingPathComponent(path)
+        guard !path.isEmpty, url.pathExtension.isEmpty else { return url }
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            return url
+        }
+        return url.appendingPathExtension("png")
     }
 
     private static func surfaceImageNames(id: Int, scope: Int) -> [String] {
@@ -422,9 +435,8 @@ extension GhostManager {
     }
 
     /// SERIKO/2.0 element 定義を index 順に重ねて1枚の基底サーフェス画像を合成する。
-    func compositeSurfaceElements(
-        _ elements: [SerikoElement],
-        shellURL: URL,
+    private func compositeSurfaceElements(
+        _ elements: [(element: SerikoElement, url: URL)],
         applyTransparency: Bool = true,
         transparencyMode: SurfaceTransparencyMode? = nil
     ) -> NSImage? {
@@ -432,8 +444,7 @@ extension GhostManager {
         let effectiveTransparencyMode = transparencyMode ?? surfaceTransparencyMode
         struct Loaded { let img: NSImage; let x: Int; let y: Int; let blendMode: SurfaceBlendMode }
         var loaded: [Loaded] = []
-        for el in elements.sorted(by: { $0.index < $1.index }) {
-            let url = shellURL.appendingPathComponent(el.filename)
+        for (el, url) in elements.sorted(by: { $0.element.index < $1.element.index }) {
             let blendMode: SurfaceBlendMode
             switch el.method {
             case .overlay: blendMode = .normal
