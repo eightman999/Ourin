@@ -1,0 +1,20 @@
+{
+  "pasta": {
+    "repository": "https://github.com/ekicyou/pasta",
+    "version": "v0.6.5",
+    "revision": "f9561d35501621c9ec4d6832faace4b97e6629cd",
+    "url": "https://codeload.github.com/ekicyou/pasta/tar.gz/f9561d35501621c9ec4d6832faace4b97e6629cd",
+    "sha256": "d99aa1d3feef8ce215b46936b83daa68c4e66b97b49b8b4d81987abcf93dc1d0",
+    "cargo_lock_sha256": "c644530dc4bc1aeeba54710231bbe321bd49db66330baf197c22886a842ccec8",
+    "license_sha256": "35e11381eca504bb0929e00391f0239909188d74908d59bd0c22aba1a7296fe8"
+  },
+  "shiori4_abi": {
+    "repository": "https://github.com/ekicyou/shiori4",
+    "version": "v0.1.1",
+    "revision": "c988bc107c5637ed547e38c156f04dfa430184b5",
+    "url": "https://codeload.github.com/ekicyou/shiori4/tar.gz/c988bc107c5637ed547e38c156f04dfa430184b5",
+    "sha256": "bc52217dbde4e6ba6f256961e6eb52bad50b83835e20d8f7b0fd53ad69331222",
+    "header_sha256": "f91878921ec7b99951787e6cd89a3802f4234cd416521e226247358bc2b16067",
+    "license_sha256": "1f02c11972f057ec6775857746cdb6f7ad0f2824a4bcd6283ffa70107320ab84"
+  }
+}

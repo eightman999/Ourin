@@ -31,6 +31,8 @@ SAORIは主にSHIORIから必要時に呼ぶ補助機能です。Ourin本体か�
 | YAYA Tc608-6 | 公式版と固定の5依存から生成。Universal 2、macOS 13以降、複数インスタンス対応のPOSIX ABI。 [公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6) |
 | AYA5互換（YAYA Tc608-6） | 同じ公式YAYAを使い `aya.txt` と `aya5.txt` を探索。Universal 2、macOS 13以降。 |
 | 文 5.8（原本） | 作者配布5.8.0.240のPOSIXソースから生成。1ゴースト1子プロセス、CP932対応、Universal 2、macOS 13以降。 [ビルドと試験](../engines/aya5-original/README.md) |
+| Pasta 0.6.5 | `pasta.dll` を公式PastaのSHIORI 3 ABIへ接続。隔離したSHIOLINK子プロセス、arm64またはx86_64、macOS 13以降。 [ビルドと試験](../engines/pasta/README.md) |
+| Minato 0.5.0 | `minato.dll` を固定版のパーサー・VMへ接続。隔離したSHIOLINK子プロセス、arm64またはx86_64、macOS 13以降。Windows専用SAORIを呼ぶ場合はエラーを返す。 [ビルドと試験](../engines/minato/README.md) |
 | tkytk | Lua 5.2.3と旧版の `reqparse`・文字コード変換をSHIOLINK子プロセスに同梱。 [ビルドと試験](../engines/tkytk/README.md) |
 | なし栞 1.0.4-alpha系（macOS移植） | 許諾された公式mainの実interpreterをSHIOLINK子processで実行。Universal2/macOS13以降、`ghost.json`と保存に対応。上流version応答1.0.0は保持 |
 | 華和梨（KAWARI） | 固定上流・正規uka_regexp、Universal2、標準C long ABI |

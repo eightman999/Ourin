@@ -128,8 +128,9 @@ def _relocate(binaries: list[Path], library_directory: Path,
                     origins[target.resolve()] = source
                     queue.append(target)
             changes.extend(["-change", dependency, _relative(target, binary)])
-        if identifier:
-            changes.extend(["-id", "@rpath/" + binary.name])
+        local_identifier = "@rpath/" + binary.name
+        if identifier and identifier != local_identifier:
+            changes.extend(["-id", local_identifier])
         for rpath in _rpaths(binary):
             if rpath.startswith("/") and not _system(rpath):
                 changes.extend(["-delete_rpath", rpath])

@@ -25,6 +25,7 @@ NAMES = {
     'dktrtk': 'dktrtk', 'krht': 'krht', 'emo-rs': 'emo-rs (LuaJIT)',
     'emo-rs-lua54': 'emo-rs (Lua 5.4)', 'dnproxy': 'D.N.Proxy',
     'kanahebi': 'Kanahebi', 'rosalind': 'Rosalind', 'aya5-original': '文 5.8（原本）',
+    'pasta': 'Pasta', 'minato': 'Minato',
 }
 
 

@@ -1,0 +1,5 @@
+[characters]
+probe = '\0'
+
+[settings]
+encoding = "UTF-8"

@@ -66,6 +66,11 @@ def recipes(arch: str, products: Path) -> list[Recipe]:
         Recipe("aya5-original", "aya5-original", "aya5-original-shiolink", "shiolink", "redistributable",
                build("aya5-original", "aya5-original", "--arch", arch), charset="Shift_JIS",
                arguments=["--load-path-charset", "CP932"]),
+        Recipe("pasta", "pasta", "pasta-shiolink", "shiolink", "redistributable",
+               build("pasta", "pasta", "--arch", arch), ["pasta.dll"],
+               arguments=["--library", "{engineRoot}/libpasta.dylib"], extra_files=["libpasta.dylib"]),
+        Recipe("minato", "minato", "minato-shiolink", "shiolink", "redistributable",
+               build("minato", "minato", "--arch", arch), ["minato.dll"]),
         Recipe("emo-rs", "emo-rs", "libemo.dylib", "native", "redistributable",
                [sys.executable, str(HERE / "emo-rs/build.py"), "--lua", "luajit52"],
                extra_files=["libemo.dylib.plist", "Cargo.lock", "DEPENDENCIES.json"],
@@ -138,6 +143,9 @@ def stage(recipe: Recipe, product: Path, target: Path, arch: str) -> dict:
         "notices": [recipe.id + "/" + name for name in notices],
         "buildMetadata": recipe.id + "/BUILD.json",
     }
+    build_metadata = json.loads((product / "BUILD.json").read_text())
+    if minimum := build_metadata.get("minimum_macos"):
+        entry["minimumOSVersion"] = minimum
     key = "module" if recipe.binary.endswith(".dylib") else "executable"
     entry[key] = recipe.id + "/" + recipe.binary
     if key == "module":

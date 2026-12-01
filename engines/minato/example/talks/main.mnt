@@ -1,0 +1,20 @@
+OnBoot => {
+    probe: 起動しました
+}
+
+OnMouseDoubleClick => {
+    probe: 選択しました
+}
+
+OnOurinEcho => {
+    probe: ${reference["0"]}
+}
+
+OnOurinUnsupportedSaori => {
+    let ignored = saori('probe.dll', 'version')
+    probe: SAORI probe
+}
+
+OnClose => {
+    probe: 終了します
+}

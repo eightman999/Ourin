@@ -1,0 +1,6 @@
+[loader]
+pasta_patterns = ["dic/*.pasta"]
+transpiled_output_dir = "profile/pasta/cache/lua"
+
+[actor."案内人"]
+spot = 0

@@ -1,0 +1,5 @@
+charset,UTF-8
+name,Ourin Pasta fixture
+sakura.name,案内人
+kero.name,相棒
+shiori,pasta.dll

@@ -1,0 +1,3 @@
+charset,UTF-8
+name,Ourin Minato probe
+shiori,minato.dll

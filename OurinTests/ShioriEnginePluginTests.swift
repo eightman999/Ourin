@@ -8,7 +8,7 @@ struct ShioriEnginePluginTests {
         let existing = ["kawari", "aktk", "dktrtk", "krht", "dnproxy", "kanahebi", "rosalind",
                         "miyojs", "aosora", "sana", "sanajk", "phiori", "emo-rs", "emo-rs-lua54",
                         "yaya", "aya", "nashi"]
-        let optional = ["tkytk", "aya5-original"].filter {
+        let optional = ["tkytk", "aya5-original", "pasta", "minato"].filter {
             FileManager.default.fileExists(atPath: realPluginDirectory.appendingPathComponent("\($0).plugin/Contents/Resources/engine.json").path)
         }
         return existing + optional
@@ -219,6 +219,7 @@ struct ShioriEnginePluginTests {
         case "sana", "sanajk": fixturePath = "engines/miyojs/fixtures/\(id)"
         case "phiori": fixturePath = "build/engines/phiori/upstream-sample"
         case "nashi": fixturePath = "engines/nashi"
+        case "pasta": fixturePath = "engines/pasta/fixture/ghost/master"
         case "emo-rs", "emo-rs-lua54": fixturePath = "build/engines/\(id)/upstream-script"
         default: fixturePath = "engines/\(id)/example"
         }
@@ -266,6 +267,7 @@ struct ShioriEnginePluginTests {
                 #expect(runtime.kind == .shiolink)
                 #expect(runtime.request(method: "GET", id: "version", timeout: 5)?.value == "5.8.0.240")
             }
+            if id == "pasta" || id == "minato" { #expect(runtime.kind == .shiolink) }
             if id == "phiori" {
                 #expect(runtime.request(method: "NOTIFY", id: "ownerghostname", refs: ["probe"], timeout: 5) != nil)
             }
@@ -273,6 +275,14 @@ struct ShioriEnginePluginTests {
                                                     refs: id == "phiori" ? ["桜鈴 🌸"] : [], timeout: 10))
             #expect(boot.status == 200)
             #expect(boot.value?.isEmpty == false)
+            if id == "pasta" || id == "minato" {
+                let close = try #require(runtime.request(method: "GET", id: "OnClose", timeout: 5))
+                #expect(close.status == 200)
+                let expected = id == "pasta" ? ("桜鈴のPasta起動試験。", "桜鈴のPasta終了試験。")
+                    : ("起動しました", "終了します")
+                #expect(boot.value?.contains(expected.0) == true)
+                #expect(close.value?.contains(expected.1) == true)
+            }
             #expect(runtime.request(method: "NOTIFY", id: "OnNotify", timeout: 5) != nil)
             runtime.unload()
             #expect(!runtime.isLoaded)
