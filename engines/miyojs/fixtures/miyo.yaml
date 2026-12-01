@@ -1,7 +1,7 @@
 _load:
   filters: [miyo_require_filters, restore]
   argument:
-    miyo_require_filters: [./probe.js]
+    miyo_require_filters: [./probe.js, ourin-local-probe]
 _unload:
   filters: save
 version: "2.0.3"
@@ -11,4 +11,6 @@ OnBoot:
   filters: counter
 OnMouseDoubleClick:
   filters: echo
+OnOurinLocalFilter:
+  filters: local_probe
 OnClose: '\h\s[0]MiyoJS終了。\e'

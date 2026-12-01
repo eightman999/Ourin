@@ -197,7 +197,7 @@ def main():
         copy_tree(runtimes / 'python', work / 'phiori/runtime')
         copy_tree(runtimes / 'ruby', work / 'sana/runtime')
         launcher(work / 'miyojs/bin/miyojs',
-            'exec "$OURIN_ENGINE_DIR/runtime/bin/node" '
+            'exec "$OURIN_ENGINE_DIR/runtime/bin/node" --no-addons '
             '"$OURIN_ENGINE_DIR/host.js" "$@"\n')
         shutil.copyfile(HERE / 'miyojs/host.js', work / 'miyojs/host.js')
         shutil.copyfile(HERE / 'miyojs/entry-selection.js', work / 'miyojs/entry-selection.js')

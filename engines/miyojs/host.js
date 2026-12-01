@@ -3,8 +3,34 @@
 // The original entrypoint treats arbitrary pipe chunks as complete lines and
 // starts overlapping promise chains. Keep dictionary/engine behavior unchanged.
 const readline = require('readline');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire, registerHooks } = require('node:module');
+const { pathToFileURL } = require('node:url');
 const selection = require('./entry-selection');
-const Miyo = require('./packages/node_modules/miyojs');
+const miyoEntry = require.resolve('./packages/node_modules/miyojs/lib/miyo.js');
+const miyoURL = pathToFileURL(miyoEntry).href;
+const ghostRoot = fs.realpathSync('.');
+const ghostModules = path.join(ghostRoot, 'node_modules');
+const requireFromGhost = createRequire(path.join(ghostRoot, 'package.json'));
+
+// Miyo resolves bare filter names relative to its own bundled package. Let it
+// find additional filters shipped alongside the ghost's original dictionaries.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (error.code !== 'MODULE_NOT_FOUND' || context.parentURL !== miyoURL
+          || !/^miyojs-filter-[a-z0-9_.-]+$/i.test(specifier)) throw error;
+      const filename = fs.realpathSync(requireFromGhost.resolve(specifier));
+      if (!filename.startsWith(ghostModules + path.sep)
+          || !/\.(?:js|cjs|mjs|coffee)$/i.test(filename)) throw error;
+      return nextResolve(filename, context);
+    }
+  },
+});
+const Miyo = require(miyoEntry);
 const Shiolink = require('./packages/node_modules/miyojs/node_modules/shiolinkjs');
 const tokens = selection.tokens();
 const entry = tokens.findIndex(item => /miyo-shiolink\.js$/i.test(item.replace(/\\/g, '/')));

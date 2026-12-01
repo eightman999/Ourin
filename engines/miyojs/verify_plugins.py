@@ -95,6 +95,11 @@ def main():
                 (directory / 'dictionaries').mkdir()
                 shutil.copyfile(HERE / 'fixtures/miyo.yaml', directory / 'dictionaries/miyo.yaml')
                 shutil.copyfile(HERE / 'fixtures/probe.js', directory / 'probe.js')
+                package = directory / 'node_modules/miyojs-filter-ourin-local-probe'
+                package.mkdir(parents=True)
+                (package / 'index.js').write_text(
+                    "if (!process.execArgv.includes('--no-addons')) throw new Error('Native addons enabled');\n"
+                    "exports.local_probe = {type:'data-value', filter: () => 'ghost-local filter'};\n")
                 (directory / 'SHIOLINK.INI').write_text('commandline=C:\\runtime\\node.exe ".\\node_modules\\miyojs\\bin\\miyo-shiolink.js" ".\\dictionaries"\n')
                 arguments = []
             elif name == 'sanajk':
@@ -124,6 +129,8 @@ def main():
                     assert 'Value: 桜鈴 🌸 ' + str(count) in response, (name, response)
                     if name != 'phiori':
                         assert 'Value: 表・ソ・日本語 🌸' in wire.request('OnMouseDoubleClick', '表・ソ・日本語 🌸')
+                    if name == 'miyojs':
+                        assert 'Value: ghost-local filter' in wire.request('OnOurinLocalFilter')
                     notify = wire.request('OnTest', '通知', method='NOTIFY')
                     assert '204' in notify, (name, notify)
                     wire.close()
