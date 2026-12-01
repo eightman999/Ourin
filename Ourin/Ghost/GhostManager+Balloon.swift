@@ -45,6 +45,7 @@ extension GhostManager {
         if let vm = balloonViewModels[scope] { return vm }
         let vm = BalloonViewModel()
         vm.scope = scope
+        vm.fontName = balloonConfig?.fontName ?? ""
         vm.fontSize = CGFloat(balloonConfig?.fontHeight ?? 12)
         vm.fontColor = balloonConfig?.fontColor ?? .textColor
         // アンカー装飾の既定値をバルーン設定（descript.txt の anchor.pen.color / anchor.font.color）から取る。
@@ -1223,7 +1224,7 @@ extension GhostManager {
     /// Reset font to default values
     func resetFontDefaults(vm: BalloonViewModel) {
         let config = balloonConfig
-        vm.fontName = ""
+        vm.fontName = config?.fontName ?? ""
         vm.fontSize = CGFloat(config?.fontHeight ?? 12)
         vm.fontWeight = .regular
         vm.fontItalic = false

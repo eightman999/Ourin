@@ -106,6 +106,17 @@ struct BalloonView: View {
         value == 0 ? extent : relativeCoordinate(value, extent: extent)
     }
 
+    /// `validrect` uses the image's top left, with negative values relative to the far edge.
+    static func validTextRect(for config: BalloonConfig, size: CGSize) -> CGRect {
+        let width = max(0, size.width)
+        let height = max(0, size.height)
+        let left = min(width, max(0, relativeCoordinate(config.validRectLeft, extent: width)))
+        let top = min(height, max(0, relativeCoordinate(config.validRectTop, extent: height)))
+        let right = min(width, max(left, boundaryCoordinate(config.validRectRight, extent: width)))
+        let bottom = min(height, max(top, boundaryCoordinate(config.validRectBottom, extent: height)))
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
     /// descript.txt の origin / validrect / wordwrappoint / margin を合成した文字領域。
     /// `wordwrappointright` は右寄せ時の折返し位置として使用する SSP 拡張値。
     static func textLayoutRect(
@@ -127,22 +138,8 @@ struct BalloonView: View {
 
         let width = max(0, size.width)
         let height = max(0, size.height)
-        let validLeft = min(
-            width,
-            max(0, relativeCoordinate(config.validRectLeft, extent: width))
-        )
-        let validTop = min(
-            height,
-            max(0, relativeCoordinate(config.validRectTop, extent: height))
-        )
-        let validRight = min(
-            width,
-            max(validLeft, boundaryCoordinate(config.validRectRight, extent: width))
-        )
-        let validBottom = min(
-            height,
-            max(validTop, boundaryCoordinate(config.validRectBottom, extent: height))
-        )
+        let valid = validTextRect(for: config, size: size)
+        let (validLeft, validTop, validRight, validBottom) = (valid.minX, valid.minY, valid.maxX, valid.maxY)
 
         let originX = min(
             validRight,

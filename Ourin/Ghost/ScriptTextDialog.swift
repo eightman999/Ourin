@@ -42,27 +42,47 @@ final class ScriptTextDialog: NSObject, NSTextFieldDelegate {
 
     func present(text: String, placeholder: String) {
         alert.messageText = NSLocalizedString("Input", comment: "input dialog title")
-        if let index = options.balloonID.flatMap(Int.init) ?? (multiline ? 5 : nil),
+        if !multiline, let index = options.balloonID.flatMap(Int.init),
            let image = manager?.balloonImageLoader?.loadSurface(index: index, type: "c") {
             alert.icon = image
         }
         if multiline {
-            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 160))
+            let background = textAreaBackground()
+            let scroll = NSScrollView(frame: background?.inputRect ?? NSRect(x: 0, y: 0, width: 400, height: 160))
             scroll.hasVerticalScroller = true
-            scroll.borderType = .bezelBorder
-            let view = TextAreaInputView(frame: scroll.bounds)
+            scroll.autohidesScrollers = true
+            scroll.borderType = background == nil ? .bezelBorder : .noBorder
+            scroll.drawsBackground = background == nil
+            let view = TextAreaInputView(frame: NSRect(origin: .zero, size: scroll.contentSize))
             view.isRichText = false
             view.allowsUndo = true
             view.isVerticallyResizable = true
             view.autoresizingMask = [.width]
             view.textContainer?.widthTracksTextView = true
+            if let background {
+                view.drawsBackground = false
+                view.textContainerInset = .zero
+                view.textContainer?.lineFragmentPadding = 0
+                view.font = background.font
+                view.textColor = background.textColor
+            }
             view.string = options.limited(text.replacingOccurrences(of: "\u{1}", with: "\n"))
             view.placeholder = placeholder.replacingOccurrences(of: "\u{1}", with: "\n")
             view.limit = options.limit
             view.onSubmit = { [weak self] in self?.finish(submitted: true) }
             scroll.documentView = view
             area = view
-            alert.accessoryView = scroll
+            if let background {
+                let panel = NSView(frame: NSRect(origin: .zero, size: background.size))
+                let picture = NSImageView(frame: panel.bounds)
+                picture.image = background.image
+                picture.imageScaling = .scaleAxesIndependently
+                panel.addSubview(picture)
+                panel.addSubview(scroll)
+                alert.accessoryView = panel
+            } else {
+                alert.accessoryView = scroll
+            }
         } else {
             let view = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
             view.stringValue = options.limited(text)
@@ -83,6 +103,51 @@ final class ScriptTextDialog: NSObject, NSTextFieldDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(area as NSView? ?? field)
         restartTimeout()
+    }
+
+    private struct TextAreaBackground {
+        let image: NSImage
+        let size: NSSize
+        let inputRect: NSRect
+        let font: NSFont
+        let textColor: NSColor
+    }
+
+    private func textAreaBackground() -> TextAreaBackground? {
+        guard let manager, let loader = manager.balloonImageLoader else { return nil }
+        let scope = manager.currentScope
+        let balloon = manager.balloonViewModels[scope]
+        let inputImage = loader.loadSurface(index: options.balloonID.flatMap(Int.init) ?? 5, type: "c")
+        let balloonID = balloon?.balloonID ?? manager.characterViewModels[scope]?.currentBalloonID ?? 0
+        guard let image = inputImage ?? BalloonView.loadBackgroundImage(loader: loader, index: balloonID, scope: scope),
+              image.size.width >= 2, image.size.height >= 2 else { return nil }
+
+        let bounds = NSRect(origin: .zero, size: image.size)
+        let config = manager.balloonConfig
+        let textArea: NSRect
+        if let config, inputImage != nil {
+            textArea = NSRect(x: config.communicateBoxX, y: config.communicateBoxY,
+                              width: max(0, config.communicateBoxWidth), height: max(0, config.communicateBoxHeight))
+                .intersection(bounds)
+        } else if let config {
+            textArea = BalloonView.validTextRect(for: config, size: image.size)
+        } else {
+            textArea = bounds
+        }
+        guard !textArea.isEmpty else { return nil }
+        let screen = manager.characterWindows[scope]?.screen ?? NSScreen.main
+        let usable = screen?.visibleFrame.size ?? image.size
+        let scale = min(1, usable.width * 0.85 / bounds.width, usable.height * 0.75 / bounds.height)
+        let size = NSSize(width: bounds.width * scale, height: bounds.height * scale)
+        let inputRect = NSRect(x: textArea.minX * scale, y: (bounds.height - textArea.maxY) * scale,
+                               width: textArea.width * scale, height: textArea.height * scale)
+        let style = balloon?.textStyle
+        let pointSize = max(1, CGFloat(config?.fontHeight ?? 12))
+        let defaultFont = config.flatMap { NSFont(name: $0.fontName, size: pointSize) } ?? .systemFont(ofSize: pointSize)
+        let font = style?.measurementFont ?? defaultFont
+        let sizedFont = scale < 1 ? (NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) ?? font) : font
+        return TextAreaBackground(image: image, size: size, inputRect: inputRect, font: sizedFont,
+                                  textColor: style?.color ?? config?.fontColor ?? .textColor)
     }
 
     func controlTextDidChange(_ notification: Notification) {

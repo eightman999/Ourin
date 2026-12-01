@@ -93,7 +93,7 @@ Status marks:
 - ✅ `\_+`
 - ⚠️ `\![open,...]` (many subcommands implemented; behavior varies by OS capability)
 - ✅ `\![open,scriptbox,...]` / `\![close,scriptbox,...]` use a modeless input window.
-- ⚠️ `\![open,textareabox,...]` / `\![close,textareabox,...]` support multiline input and SHIORI notifications. The native AppKit dialog can show the balloon image as an icon. [UKADOC](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-open-textareabox-ID)
+- ⚠️ `\![open,textareabox,...]` / `\![close,textareabox,...]` support multiline input and SHIORI notifications. The input overlays `balloonc5` or the selected input image. When that image is unavailable, the editor uses the speaking character's current balloon, `validrect`, and text styling. Buttons use the standard AppKit controls. [UKADOC](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-open-textareabox-ID)
 
 ## Property operations
 

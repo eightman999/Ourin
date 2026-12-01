@@ -1,5 +1,5 @@
 ; z3 scripts/prove_invariants.smt2
-; Each query asks for a counterexample. Expected output: four unsat results.
+; Each query asks for a counterexample. Expected output: five unsat results.
 (set-logic QF_LIA)
 
 ; GhostManager+Window.swift, clampToVisibleScreens: both axes use the same
@@ -76,7 +76,34 @@
 (declare-const playbackReplacements Int)
 (define-fun currentGeneration () Int
     (mod (+ callbackGeneration playbackReplacements) generationModulus))
+(push)
 (assert (and (<= 0 callbackGeneration) (< callbackGeneration generationModulus)
              (<= 0 playbackReplacements) (< playbackReplacements generationModulus)))
 (assert (not (= (= callbackGeneration currentGeneration) (= playbackReplacements 0))))
 (check-sat)
+(pop)
+
+; BalloonView.validTextRect: normalized coordinates lie within the image.
+; ScriptTextDialog converts the vertical origin to the AppKit bottom edge.
+; One unit is one pixel, before any uniform downscaling to fit the display.
+(declare-const imageExtent Int)
+(declare-const nearOffset Int)
+(declare-const farOffset Int)
+(define-fun relative ((offset Int)) Int (ite (< offset 0) (+ imageExtent offset) offset))
+(define-fun nearEdge () Int (minI imageExtent (maxI 0 (relative nearOffset))))
+(define-fun farInput () Int (ite (= farOffset 0) imageExtent (relative farOffset)))
+(define-fun farEdge () Int (minI imageExtent (maxI nearEdge farInput)))
+(define-fun flippedOrigin () Int (- imageExtent farEdge))
+(define-fun intervalSize () Int (- farEdge nearEdge))
+(push)
+(assert (and (<= 0 imageExtent 1073741824)
+             (<= (- 1073741824) nearOffset 1073741824)
+             (<= (- 1073741824) farOffset 1073741824)))
+(assert (not (and
+    (<= 0 nearEdge farEdge imageExtent)
+    (<= 0 intervalSize imageExtent)
+    (<= 0 flippedOrigin (+ flippedOrigin intervalSize) imageExtent)
+    (= (+ flippedOrigin intervalSize) (- imageExtent nearEdge))
+    (=> (= farOffset 0) (= farEdge imageExtent)))))
+(check-sat)
+(pop)

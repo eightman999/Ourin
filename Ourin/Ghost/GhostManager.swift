@@ -4681,7 +4681,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         if args.count >= 2 {
                             let fontNames = Array(args.dropFirst()).joined(separator: ",")
                             let normalized = fontNames.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                            vm.fontName = (normalized == "default" || normalized == "disable") ? "" : fontNames
+                            if normalized == "default" { vm.fontName = self.balloonConfig?.fontName ?? "" }
+                            else { vm.fontName = normalized == "disable" ? "" : fontNames }
                             Log.debug("[GhostManager] Font name set to: \(vm.fontName)")
                         }
                     case "height":

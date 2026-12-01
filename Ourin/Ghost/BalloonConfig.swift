@@ -18,6 +18,7 @@ struct BalloonConfig {
     let wordwrapPointY: Int
 
     // Font settings
+    var fontName: String = ""
     let fontHeight: Int
     let fontColor: NSColor
 
@@ -224,6 +225,7 @@ struct BalloonConfig {
             communicateBoxWidth: getInt("communicatebox.width", default: 360),
             communicateBoxHeight: getInt("communicatebox.height", default: 25)
         )
+        balloonConfig.fontName = getString("font.name")
         balloonConfig.onlineMarkerFilename = getString("onlinemarker.filename", default: "online")
         balloonConfig.onlineMarkerInterval = max(0.05, Double(getInt("onlinemarker.interval", default: 500)) / 1000.0)
         return balloonConfig
