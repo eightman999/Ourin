@@ -105,6 +105,7 @@ public struct GhostConfiguration {
 
     /// Character alignments (char*.seriko.alignmenttodesktop)
     public var charAlignments: [Int: AlignmentToDesktop] = [:]
+    var desktopAlignmentDescriptors: [String: String] = [:]
 
     /// Image base X for sakura (sakura.defaultx)
     public var sakuraDefaultX: Int?
@@ -253,6 +254,14 @@ public struct GhostConfiguration {
         case left
         case right
         case free
+        case osuwari
+
+        static func parse(_ value: String) -> Self? {
+            guard let direction = value.split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false).first else {
+                return nil
+            }
+            return Self(rawValue: direction.trimmingCharacters(in: .whitespaces).lowercased())
+        }
     }
 
     public enum LogoAlignment: String {
@@ -344,9 +353,12 @@ public struct GhostConfiguration {
         config.keroBalloonDefaultSurface = dict["kero.balloon.defaultsurface"].flatMap(Int.init)
 
         // Position configuration
-        config.alignmentToDesktop = dict["seriko.alignmenttodesktop"].flatMap(AlignmentToDesktop.init)
-        config.sakuraAlignment = dict["sakura.seriko.alignmenttodesktop"].flatMap(AlignmentToDesktop.init)
-        config.keroAlignment = dict["kero.seriko.alignmenttodesktop"].flatMap(AlignmentToDesktop.init)
+        config.desktopAlignmentDescriptors = dict.filter {
+            $0.key == "seriko.alignmenttodesktop" || $0.key.hasSuffix(".seriko.alignmenttodesktop")
+        }
+        config.alignmentToDesktop = dict["seriko.alignmenttodesktop"].flatMap(AlignmentToDesktop.parse)
+        config.sakuraAlignment = dict["sakura.seriko.alignmenttodesktop"].flatMap(AlignmentToDesktop.parse)
+        config.keroAlignment = dict["kero.seriko.alignmenttodesktop"].flatMap(AlignmentToDesktop.parse)
 
         config.sakuraDefaultX = dict["sakura.defaultx"].flatMap(Int.init)
         config.sakuraDefaultY = dict["sakura.defaulty"].flatMap(Int.init)
@@ -452,7 +464,7 @@ public struct GhostConfiguration {
                     config.charBalloonDefaultSurfaces[charNum] = surface
                 }
             case "seriko.alignmenttodesktop":
-                if let alignment = AlignmentToDesktop(rawValue: value) {
+                if let alignment = AlignmentToDesktop.parse(value) {
                     config.charAlignments[charNum] = alignment
                 }
             case "defaultx":
@@ -493,11 +505,8 @@ private extension GhostConfiguration {
     /// Parse a single descript.txt file
     static func parseDescriptFile(_ file: URL) throws -> [String: String] {
         let raw = try Data(contentsOf: file)
-        var text = String(data: raw, encoding: .utf8)
-        if text == nil {
-            text = String(data: raw, encoding: .shiftJIS)
-        }
-        guard let str = text else {
+        // Foundation's Shift_JIS decodes the Windows path separator byte 0x5C as a backslash.
+        guard let str = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .shiftJIS) else {
             throw NSError(domain: "GhostConfiguration", code: -1,
                          userInfo: [NSLocalizedDescriptionKey: "Encoding error"])
         }
@@ -510,10 +519,4 @@ private extension GhostConfiguration {
         }
         return dict
     }
-}
-
-private extension String.Encoding {
-    /// Windows compatible Shift_JIS code page (CP932)
-    static let shiftJIS = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
-        CFStringEncoding(CFStringEncodings.shiftJIS.rawValue)))
 }

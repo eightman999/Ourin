@@ -1,5 +1,5 @@
 ; z3 scripts/prove_invariants.smt2
-; Each query asks for a counterexample. Expected output: five unsat results.
+; Each query asks for a counterexample. Expected output: seven unsat results.
 (set-logic QF_LIA)
 
 ; GhostManager+Window.swift, clampToVisibleScreens: both axes use the same
@@ -107,3 +107,35 @@
     (=> (= farOffset 0) (= farEdge imageExtent)))))
 (check-sat)
 (pop)
+
+; Osuwari.swift, OsuwariPosition.place: each draggable axis retains a bounded
+; ratio. Enlarging the window beyond the new reference pins its near edge.
+; Model points as real numbers, before CGFloat rounding and AppKit placement.
+(reset)
+(set-logic QF_NRA)
+(declare-const oldRange Real)
+(declare-const draggedOffset Real)
+(declare-const newRange Real)
+(define-fun rawRatio () Real (/ draggedOffset oldRange))
+(define-fun ratio () Real (ite (< rawRatio 0.0) 0.0 (ite (> rawRatio 1.0) 1.0 rawRatio)))
+(define-fun placedOffset () Real (* (ite (> newRange 0.0) newRange 0.0) ratio))
+(push)
+(assert (> oldRange 0.0))
+(assert (not (and
+    (<= 0.0 ratio 1.0)
+    (=> (>= newRange 0.0) (<= 0.0 placedOffset newRange))
+    (=> (< newRange 0.0) (= placedOffset 0.0))
+    (=> (and (= oldRange newRange) (<= 0.0 draggedOffset oldRange))
+        (= placedOffset draggedOffset)))))
+(check-sat)
+(pop)
+
+; For a non-dragged axis, the chosen surface anchor lands at the shifted
+; reference anchor. This also holds if a clipped target is replaced.
+(declare-const referenceOrigin Real)
+(declare-const referenceAnchor Real)
+(declare-const characterAnchor Real)
+(declare-const optionOffset Real)
+(define-fun placedOrigin () Real (+ referenceOrigin (- referenceAnchor characterAnchor) optionOffset))
+(assert (not (= (+ placedOrigin characterAnchor) (+ referenceOrigin referenceAnchor optionOffset))))
+(check-sat)

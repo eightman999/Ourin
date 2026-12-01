@@ -312,7 +312,7 @@ public final class SakuraScriptEngine {
                     var args: [String] = []
                     if j < chars.count && chars[j] == "[" {
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                     } else {
@@ -373,7 +373,7 @@ public final class SakuraScriptEngine {
                     var args: [String] = []
                     if j < chars.count && chars[j] == "[" {
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                     }
@@ -387,7 +387,7 @@ public final class SakuraScriptEngine {
                     if j < chars.count && chars[j] == "[" {
                         // \b[...] format
                         if let (content, end) = readBracket(start: j + 1) {
-                            let parts = parseArguments(content)
+                            let parts = Self.parseArguments(content)
                             balloonID = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "0"
                             fallbackIDs = parts.dropFirst().compactMap { part in
                                 let argument = part.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -420,7 +420,7 @@ public final class SakuraScriptEngine {
                     var args: [String] = []
                     if j < chars.count && chars[j] == "[" {
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                     }
@@ -458,7 +458,7 @@ public final class SakuraScriptEngine {
                     if j < chars.count && chars[j] == "[" {
                         var args: [String] = []
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                         // Route \a[...] to anchor action command path (\_a compatible handling).
@@ -513,7 +513,7 @@ public final class SakuraScriptEngine {
                     var args: [String] = []
                     if j < chars.count && chars[j] == "[" {
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                     }
@@ -539,7 +539,7 @@ public final class SakuraScriptEngine {
                     var args: [String] = []
                     if j < chars.count && chars[j] == "[" {
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                     }
@@ -593,7 +593,7 @@ public final class SakuraScriptEngine {
                     var args: [String] = []
                     if j < chars.count && chars[j] == "[" {
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                     }
@@ -605,7 +605,7 @@ public final class SakuraScriptEngine {
                     var args: [String] = []
                     if j < chars.count && chars[j] == "[" {
                         if let (content, end) = readBracket(start: j + 1) {
-                            args = parseArguments(content)
+                            args = Self.parseArguments(content)
                             j = end
                         }
                     }
@@ -794,7 +794,7 @@ public final class SakuraScriptEngine {
     /// - Arguments separated by commas
     /// - Arguments can be quoted with "" to allow commas inside
     /// - Inside quotes, "" becomes a literal "
-    private func parseArguments(_ s: String) -> [String] {
+    static func parseArguments(_ s: String) -> [String] {
         var result: [String] = []
         var current = ""
         var quoted = false

@@ -70,6 +70,7 @@ class CharacterViewModel: ObservableObject {
         case bottom
         case left
         case right
+        case osuwari(OsuwariOptions)
     }
 }
 
@@ -1106,6 +1107,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     // Window management
     var characterWindows: [Int: NSWindow] = [:] // Support multiple scopes (0=master, 1=partner)
+    var osuwariTracker: OsuwariTracker?
+    var explicitStayOnTopScopes: Set<Int> = []
     /// 既定配置（保存位置もユーザー／スクリプトの移動も無い）にあるスコープと、その時に置いた左端 X。
     /// サーフェスの大きさが決まるたびに実際の幅で「左隣」へ並べ直す（UKADOC の defaultleft 未指定時の既定）。
     var defaultLayoutLeftEdges: [Int: CGFloat] = [:]
@@ -1367,6 +1370,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var inlineChoiceTimer: Timer?
     /// シェル descript.txt の `sakura.balloon.*` / `kero.balloon.*` / `charN.balloon.*`（offsetx/y・alignment）。
     var shellBalloonSettings: [String: String] = [:]
+    var shellDesktopAlignmentDescriptors: [String: String] = [:]
     /// 自動配置でバルーン窓を動かしている間は、その移動を「ユーザーが動かした位置」として保存しない。
     var isAutoPositioningBalloons = false
     var localEventTimers: [String: Timer] = [:]
@@ -1659,6 +1663,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         dressupBindOptionsByScope.removeAll()
         dressupMenuItemsByScope.removeAll()
         surfaceTransparencyMode = .legacy
+        var alignmentDescriptors: [String: String] = [:]
+        defer {
+            if Thread.isMainThread {
+                shellDesktopAlignmentDescriptors = alignmentDescriptors
+            } else {
+                DispatchQueue.main.async { [weak self, alignmentDescriptors] in
+                    self?.shellDesktopAlignmentDescriptors = alignmentDescriptors
+                }
+            }
+        }
         // Load dressup configuration from shell descript.txt
         guard let shellPath = loadShellPath() else { return }
         let descriptPath = shellPath.appendingPathComponent("descript.txt")
@@ -1678,6 +1692,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         let shellDescriptor = LegacyDescriptor.parseDictionary(fileContent)
         surfaceTransparencyMode = SurfaceTransparencyMode.parse(shellDescriptor["seriko.use_self_alpha"])
         shellBalloonSettings = shellDescriptor.filter { $0.key.lowercased().contains(".balloon.") }
+        alignmentDescriptors = shellDescriptor.filter {
+            $0.key == "seriko.alignmenttodesktop" || $0.key.hasSuffix(".seriko.alignmenttodesktop")
+        }
 
         let parsed = Self.parseDressupMetadata(content: fileContent)
         let partsByCategory = parsed.partsByCategory
@@ -2169,6 +2186,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         surfaceRequestGenerationByScope.removeAll()
         cancelActiveURLDropDownload()
         cancelMoveWindowAsync(scope: nil)
+        osuwariTracker?.stop()
         vanishSelectedSourceScript = nil
         vanishSelectedDisplayScript = nil
         vanishSelectedCompletion = nil
@@ -4108,23 +4126,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         case "alignmentondesktop", "alignmenttodesktop":
                             // \![set,alignmenttodesktop,direction]
                             if args.count >= 3 {
-                                let direction = args[2].lowercased()
                                 playbackQueue.append(.deferredCommand { [weak self] in
-                                    guard let self,
-                                          let vm = self.characterViewModels[self.currentScope],
-                                          self.characterWindows[self.currentScope] != nil else { return }
-
-                                    switch direction {
-                                    case "top": vm.alignment = .top
-                                    case "bottom": vm.alignment = .bottom
-                                    case "left": vm.alignment = .left
-                                    case "right": vm.alignment = .right
-                                    case "free": vm.alignment = .free
-                                    case "default": vm.alignment = self.desktopAlignment(for: self.currentScope)
-                                    default: break
-                                    }
-
-                                    self.enforceDesktopAlignment(for: self.currentScope)
+                                    self?.setDesktopAlignment(from: Array(args.dropFirst(2)))
                                 })
                             }
                         case "position":

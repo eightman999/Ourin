@@ -98,7 +98,6 @@ extension GhostManager {
         }
 
         let vm = CharacterViewModel()
-        vm.alignment = desktopAlignment(for: scope)
         characterViewModels[scope] = vm
 
         let characterView = CharacterView(viewModel: vm, scopeID: scope, onDragDropEvent: dragDropHandler)
@@ -170,7 +169,7 @@ extension GhostManager {
         window.isReleasedWhenClosed = false
 
         characterWindows[scope] = window
-        enforceDesktopAlignment(for: scope)
+        setDesktopAlignment(desktopAlignment(for: scope), for: scope)
         if let snapshot = DisplayObserver.snapshot(for: window) {
             displayHandoverStates[scope] = snapshot
         }
@@ -485,8 +484,7 @@ extension GhostManager {
             }
 
             // Save new position
-            self.resourceManager.setCharDefaultLeft(scope: scope, value: x)
-            self.resourceManager.setCharDefaultTop(scope: scope, value: y)
+            self.rememberCharacterPosition(x: x, y: y, scope: scope)
         }
     }
     
@@ -532,8 +530,7 @@ extension GhostManager {
                     method: method,
                     ignoreStickyWindow: ignoreStickyWindow
                 )
-                self.resourceManager.setCharDefaultLeft(scope: scope, value: x)
-                self.resourceManager.setCharDefaultTop(scope: scope, value: y)
+                self.rememberCharacterPosition(x: x, y: y, scope: scope)
             }
             var pending = self.asyncMoveWorkItems
             pending.removeValue(forKey: scope)
@@ -622,8 +619,7 @@ extension GhostManager {
             let wasAnimating = asyncMoveAnimationTimers[scope] != nil
             asyncMoveAnimationTimers[scope]?.invalidate()
             if wasAnimating, let window = characterWindows[scope] {
-                resourceManager.setCharDefaultLeft(scope: scope, value: Int(window.frame.origin.x))
-                resourceManager.setCharDefaultTop(scope: scope, value: Int(window.frame.origin.y))
+                rememberCharacterPosition(x: Int(window.frame.origin.x), y: Int(window.frame.origin.y), scope: scope)
             }
             var timers = asyncMoveAnimationTimers
             timers.removeValue(forKey: scope)
@@ -640,8 +636,7 @@ extension GhostManager {
             for (scope, timer) in asyncMoveAnimationTimers {
                 timer.invalidate()
                 if let window = characterWindows[scope] {
-                    resourceManager.setCharDefaultLeft(scope: scope, value: Int(window.frame.origin.x))
-                    resourceManager.setCharDefaultTop(scope: scope, value: Int(window.frame.origin.y))
+                    rememberCharacterPosition(x: Int(window.frame.origin.x), y: Int(window.frame.origin.y), scope: scope)
                 }
             }
             var timers = asyncMoveAnimationTimers
@@ -1205,8 +1200,7 @@ extension GhostManager {
             window.isMovable = false
             
             // Save position
-            self.resourceManager.setCharDefaultLeft(scope: scopeID, value: x)
-            self.resourceManager.setCharDefaultTop(scope: scopeID, value: y)
+            self.rememberCharacterPosition(x: x, y: y, scope: scopeID)
             
             Log.info("[GhostManager] Scope \(scopeID) position locked to (\(x), \(y))")
         }
@@ -1446,7 +1440,8 @@ extension GhostManager {
     func relayoutDefaultCharacterWindows() {
         guard !defaultLayoutLeftEdges.isEmpty, let screen = NSScreen.main else { return }
         for scope in characterWindows.keys.sorted() {
-            guard defaultLayoutLeftEdges[scope] != nil, let window = characterWindows[scope] else { continue }
+            guard defaultLayoutLeftEdges[scope] != nil, let window = characterWindows[scope],
+                  osuwariTracker?.ownsPosition(of: scope) != true else { continue }
             let target = Self.defaultCharacterFrame(
                 scope: scope,
                 size: window.frame.size,
@@ -1472,9 +1467,13 @@ extension GhostManager {
             let stateLC = state.lowercased()
             if stateLC == "stayontop" || stateLC == "topmost" {
                 window.level = .floating
+                self.explicitStayOnTopScopes.insert(self.currentScope)
+                self.osuwariTracker?.noteLevel(window.level, for: self.currentScope)
                 Log.info("[GhostManager] Window set to stay on top")
             } else if stateLC == "!stayontop" || stateLC == "normal" {
                 window.level = .normal
+                self.explicitStayOnTopScopes.remove(self.currentScope)
+                self.osuwariTracker?.noteLevel(window.level, for: self.currentScope)
                 Log.info("[GhostManager] Window stay on top disabled")
             } else if stateLC == "minimize" {
                 if !window.isMiniaturized {

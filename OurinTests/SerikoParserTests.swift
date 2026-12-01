@@ -80,6 +80,66 @@ struct SerikoParserTests {
     }
 
     @Test
+    func surfacePositionAxesFollowSelectorsAndRemainOptional() throws {
+        let parsed = SerikoParser.parseSurfaces("""
+        surface1-3,!2
+        {
+          point.basepos.x, +96
+          point.basepos.y, 320
+          point.osuwaripos.x, -12
+          point.osuwaripos.y , 244 // unscaled pixels
+        }
+        surface2
+        {
+          point.osuwaripos.y, 0
+        }
+        """)
+
+        for id in [1, 3] {
+            let surface = try #require(parsed[id])
+            #expect(surface.basePositionX == 96)
+            #expect(surface.basePositionY == 320)
+            #expect(surface.osuwariPositionX == -12)
+            #expect(surface.osuwariPositionY == 244)
+        }
+
+        let partial = try #require(parsed[2])
+        #expect(partial.basePositionX == nil)
+        #expect(partial.basePositionY == nil)
+        #expect(partial.osuwariPositionX == nil)
+        #expect(partial.osuwariPositionY == 0)
+    }
+
+    @Test
+    func surfacePositionKeepsTheLastValidValuePerAxis() throws {
+        let parsed = SerikoParser.parseSurfaces("""
+        surface0
+        {
+          point.basepos.x, 20
+          point.basepos.x, 30
+          point.basepos.y, 250
+          point.osuwaripos.x, 37
+          point.osuwaripos.y, 190
+        }
+        surface.append0
+        {
+          point.basepos.x, invalid
+          point.basepos.y, 270
+          point.osuwaripos.x, 38.5
+          point.osuwaripos.y, 1,2
+          point.osuwaripos.y,
+          point.osuwaripos.z, 100
+        }
+        """)
+
+        let surface = try #require(parsed[0])
+        #expect(surface.basePositionX == 30)
+        #expect(surface.basePositionY == 270)
+        #expect(surface.osuwariPositionX == 37)
+        #expect(surface.osuwariPositionY == 190)
+    }
+
+    @Test
     func parsePatternLegacyFormat() async throws {
         let text = """
         surface0

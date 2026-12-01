@@ -350,6 +350,12 @@ public struct SerikoSurfaceDefinition: Equatable {
     public let surfaceID: Int
     public var animations: [Int: SerikoParser.AnimationDefinition]
     public var elements: [SerikoElement] = []
+
+    /// Coordinates in the unscaled surface, measured from its top-left corner.
+    public var basePositionX: Int? = nil
+    public var basePositionY: Int? = nil
+    public var osuwariPositionX: Int? = nil
+    public var osuwariPositionY: Int? = nil
 }
 
 public enum SerikoParser {
@@ -420,11 +426,11 @@ public enum SerikoParser {
 
             for surfaceID in currentSurfaceIDs {
                 if var surface = result[surfaceID] {
-                    parseAnimationLine(line, into: &surface)
+                    parseSurfaceProperty(line, into: &surface)
                     result[surfaceID] = surface
                 } else {
                     var surface = SerikoSurfaceDefinition(surfaceID: surfaceID, animations: [:])
-                    parseAnimationLine(line, into: &surface)
+                    parseSurfaceProperty(line, into: &surface)
                     result[surfaceID] = surface
                 }
             }
@@ -433,7 +439,19 @@ public enum SerikoParser {
         return result
     }
 
-    private static func parseAnimationLine(_ line: String, into surface: inout SerikoSurfaceDefinition) {
+    private static func parseSurfaceProperty(_ line: String, into surface: inout SerikoSurfaceDefinition) {
+        if line.hasPrefix("point."), let comma = line.firstIndex(of: ","),
+           let coordinate = Int(line[line.index(after: comma)...].trimmingCharacters(in: .whitespaces)) {
+            switch line[..<comma].trimmingCharacters(in: .whitespaces) {
+            case "point.basepos.x": surface.basePositionX = coordinate
+            case "point.basepos.y": surface.basePositionY = coordinate
+            case "point.osuwaripos.x": surface.osuwariPositionX = coordinate
+            case "point.osuwaripos.y": surface.osuwariPositionY = coordinate
+            default: break
+            }
+            return
+        }
+
         // SERIKO/2.0 element 行（基底サーフェスの画像合成）
         if let element = parseElementLine(line) {
             surface.elements.append(element)

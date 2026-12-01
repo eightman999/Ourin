@@ -100,32 +100,71 @@ extension GhostManager {
         config: GhostConfiguration? = nil
     ) -> CharacterViewModel.DesktopAlignment {
         let configuration = config ?? ghostConfig
-        let configured: GhostConfiguration.AlignmentToDesktop?
-        switch scope {
-        case 0:
-            configured = configuration?.sakuraAlignment ?? configuration?.alignmentToDesktop
-        case 1:
-            configured = configuration?.keroAlignment ?? configuration?.alignmentToDesktop
-        default:
-            configured = configuration?.charAlignments[scope] ?? configuration?.alignmentToDesktop
+        let sharedKey = "seriko.alignmenttodesktop"
+        let prefix = scope == 0 ? "sakura" : scope == 1 ? "kero" : "char\(scope)"
+        let scopeKey = "\(prefix).\(sharedKey)"
+        for key in [scopeKey, sharedKey] {
+            if let value = shellDesktopAlignmentDescriptors[key],
+               let direction = GhostConfiguration.AlignmentToDesktop.parse(value) {
+                return Self.desktopAlignment(direction, args: SakuraScriptEngine.parseArguments(value).dropFirst())
+            }
         }
 
-        switch configured {
+        let scoped: GhostConfiguration.AlignmentToDesktop?
+        switch scope {
+        case 0: scoped = configuration?.sakuraAlignment
+        case 1: scoped = configuration?.keroAlignment
+        default: scoped = configuration?.charAlignments[scope]
+        }
+        let configured = scoped ?? configuration?.alignmentToDesktop ?? .free
+        let key = scoped == nil ? sharedKey : scopeKey
+        let value = configuration?.desktopAlignmentDescriptors[key] ?? ""
+        return Self.desktopAlignment(configured, args: SakuraScriptEngine.parseArguments(value).dropFirst())
+    }
+
+    private static func desktopAlignment(
+        _ direction: GhostConfiguration.AlignmentToDesktop, args: ArraySlice<String>
+    ) -> CharacterViewModel.DesktopAlignment {
+        switch direction {
         case .top: return .top
         case .bottom: return .bottom
         case .left: return .left
         case .right: return .right
-        case .free, nil: return .free
+        case .free: return .free
+        case .osuwari:
+            return .osuwari(OsuwariOptions(Array(args)) {
+                Log.info("[GhostManager] Ignoring invalid osuwari option: \($0)")
+            })
+        }
+    }
+
+    func setDesktopAlignment(from args: [String]) {
+        guard let direction = args.first?.trimmingCharacters(in: .whitespaces).lowercased() else { return }
+        if direction == "default" {
+            setDesktopAlignment(desktopAlignment(for: currentScope), for: currentScope)
+        } else if let parsed = GhostConfiguration.AlignmentToDesktop(rawValue: direction) {
+            setDesktopAlignment(Self.desktopAlignment(parsed, args: args.dropFirst()), for: currentScope)
+        }
+    }
+
+    func setDesktopAlignment(_ alignment: CharacterViewModel.DesktopAlignment, for scope: Int) {
+        guard !didShutdown, let viewModel = characterViewModels[scope], characterWindows[scope] != nil else { return }
+        viewModel.alignment = alignment
+        if case .osuwari(let options) = alignment {
+            if osuwariTracker == nil { osuwariTracker = OsuwariTracker(manager: self) }
+            osuwariTracker?.set(options, for: scope)
+        } else {
+            osuwariTracker?.set(nil, for: scope)
+            enforceDesktopAlignment(for: scope)
         }
     }
 
     /// Apply alignment configuration to windows that already exist.
     /// Additional character windows are initialized through `desktopAlignment`
     /// when they are created later.
-    func applyDesktopAlignmentConfiguration(_ config: GhostConfiguration) {
-        for (scope, viewModel) in characterViewModels {
-            viewModel.alignment = desktopAlignment(for: scope, config: config)
-            enforceDesktopAlignment(for: scope)
+    func applyDesktopAlignmentConfiguration(_ config: GhostConfiguration? = nil) {
+        for scope in characterViewModels.keys.sorted() {
+            setDesktopAlignment(desktopAlignment(for: scope, config: config), for: scope)
         }
     }
 
@@ -1056,6 +1095,10 @@ extension GhostManager {
               let window = characterWindows[scope] else {
             return
         }
+        if case .osuwari = vm.alignment {
+            osuwariTracker?.update(scope: scope)
+            return
+        }
         
         guard vm.alignment != .free else {
             // No constraint, allow free positioning
@@ -1081,8 +1124,8 @@ extension GhostManager {
             case .right:
                 newOrigin.x = visibleFrame.maxX - window.frame.width - 20 // 20pt offset from right
                 
-            case .free:
-                break // Already handled above
+            case .free, .osuwari:
+                return
             }
             
             window.setFrameOrigin(newOrigin)

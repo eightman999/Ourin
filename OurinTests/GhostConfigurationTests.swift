@@ -7,6 +7,21 @@ struct GhostConfigurationTests {
 
     // MARK: - Basic Parsing Tests
 
+    @Test(arguments: ["tkytk_shiori\\tkytk.dll", "ports\\satori.dll", "ports\\legacy\\shiolink.dll"])
+    func windowsDescriptorPreservesNestedModulePaths(module: String) throws {
+        let root = try TestGhostFixture.makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var descriptor = Data("charset,Shift_JIS\r\nname,".utf8)
+        descriptor.append(contentsOf: [0x95, 0x5c, 0xee, 0xe0]) // 表髙 in Windows-31J
+        descriptor.append(contentsOf: "\r\nshiori,\(module)\r\n".utf8)
+        try descriptor.write(to: root.appendingPathComponent("descript.txt"))
+
+        let configuration = try #require(GhostConfiguration.load(from: root))
+        #expect(configuration.name == "表髙")
+        #expect(configuration.shiori == module)
+        #expect(ShioriRuntimeFactory.moduleName(for: configuration) == module)
+    }
+
     @Test
     func macOSShioriOverridePreservesWindowsModuleAndIgnoresBlankOverride() throws {
         let config = try #require(GhostConfiguration.parse(from: [

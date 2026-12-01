@@ -183,6 +183,7 @@ extension GhostManager {
                     // Resize window to fit to new surface
                     win.setContentSize(image.size)
                     win.orderFront(nil)
+                    self.osuwariTracker?.update(scope: scope)
                     self.relayoutDefaultCharacterWindows()
                     self.positionBalloonWindow()
                 }
@@ -705,6 +706,7 @@ extension GhostManager {
         }
         activeShellName = trimmed
         loadDressupConfiguration()
+        applyDesktopAlignmentConfiguration()
         reloadMakotoTranslators()
 
         let sakuraSurface = ghostConfig?.sakuraDefaultSurface ?? 0

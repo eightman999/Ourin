@@ -621,14 +621,17 @@ extension GhostManager {
             let scopeStr = identifier.replacingOccurrences(of: "GhostCharacterWindow_", with: "")
             if let scope = Int(scopeStr) {
                 let frame = window.frame
+                if osuwariTracker?.ownsPosition(of: scope) == true {
+                    updateDisplayHandover(for: window, scope: scope)
+                    return
+                }
                 // 既定配置の外から左右に動かされたら（ドラッグ・\![move] 等）以後は並べ直さない。
                 if !isApplyingDefaultLayout,
                    let placedX = defaultLayoutLeftEdges[scope],
                    abs(frame.minX - placedX) >= 1 {
                     defaultLayoutLeftEdges.removeValue(forKey: scope)
                 }
-                resourceManager.setCharDefaultLeft(scope: scope, value: Int(frame.origin.x))
-                resourceManager.setCharDefaultTop(scope: scope, value: Int(frame.origin.y))
+                rememberCharacterPosition(x: Int(frame.origin.x), y: Int(frame.origin.y), scope: scope)
                 Log.debug("[GhostManager] Saved scope \(scope) position: (\(Int(frame.origin.x)), \(Int(frame.origin.y)))")
                 updateDisplayHandover(for: window, scope: scope)
             }
