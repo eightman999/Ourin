@@ -31,6 +31,10 @@
 | Native、SHIORI 2.x変換、汎用SHIOLINK | `NativeShioriABITests`、`ShioriLoaderTests`、`ShioriRuntimeTests` | macOS用モジュールまたはSHIOLINK用実行ファイルが必要。Windows専用DLLの個別実装は移植または互換経路が必要。 |
 | 開発サンプル cshiori、shioridll-nim、shiorigo、csaori、lib_skeleton | `CshioriEngineTests`、`NimShioriEngineTests`、`GoShioriEngineTests`、`CsaoriEngineTests`、`LibSkeletonEngineTests` | サンプル用の5種。コンパイル済みの任意のWindowsゴーストを代替する共通ランタイムは未実装。 |
 
+公開マトリクスに別途記録された灯・ese-shiori・偽栞・忍・翡翠・結奈・美坂は、`master` の互換実装をarm64とx86_64の両方でビルドし、arm64のアプリ経路で自作辞書を使って検証した。旧Windows実装と全機能を比較した結果はない。`tkytk` は作業ブランチ・`master` ともに未対応。作者のソースと旧配布一覧は確認したが、公式サンプルNARとtkytk固有の移植・再配布条件は確認できていない。[SSP公式開発リンク](https://ssp.shillest.net/ukadoc/ssphelp/dev-links.html) · [tkytk作者ソース](https://github.com/kinokon/tkytk/tree/898c887020d472ca09bfbfc0ec1d4328a9721bbf)
+
+Ourin独自の `shiori.macos` 指定は、通常起動と再読み込みのどちらでもゴースト内のmacOSモジュールを選ぶ。実モジュールをXPC経由で読み込み、同じ要求が再読み込み後も通ることを検証した。
+
 NARの読み取り、展開、インストール、栞の選択、起動時の応答、表示と保存・再ロードはそれぞれ異なる検証点。アーカイブを開けても、Windows専用の栞・SAORIや素材の追加依存があれば、そのNARを動作確認済みとは記録できない。
 
 ## このMacのダウンロード済みNAR
@@ -41,7 +45,7 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 
 ## 公開マトリクスの実配布ゴースト
 
-公開マトリクスに直接載る5作品と、個別の関連資料に載る4作品を対象にした。macOS arm64で、元の配布物から作った一時コピーを使った。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠のTCP試験ではOurinが割り当てる単一のローカルポートだけを許可した。表示テストは、その応答から描画に使うタグを取り出し、Ourinの実ウィンドウに再生する。選択肢はラベルを保持し、元の選択先と参照を除く。9作品の12応答でキャラクターとバルーンが画面上に現れ、本文や選択肢の描画で画素が変わることを検証した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
+公開マトリクスに直接載る5作品と、個別の関連資料に載る4作品を対象にした。macOS arm64で、元の配布物から作った一時コピーを使った。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠のTCP試験ではOurinが割り当てる単一のローカルポートだけを許可した。表示テストは、その応答から描画に使うタグを取り出し、Ourinの実ウィンドウに再生する。選択肢はラベルを保持し、元の選択先と参照を除く。9作品の15応答でキャラクターとバルーンが画面上に現れ、本文や選択肢の描画で画素が変わることを検証した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
 
 | ゴースト | 栞の確認結果 | Ourinの表示と残件 |
 |---|---|---|
@@ -53,6 +57,6 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 | doll_at_the_bay_window v1.0.0 | Aosoraの最上位スクリプトの初期化を修正。起動・ダブルクリック・終了・再ロード時の応答は200で、`ErrorLevel` は返らなくなった。 | 起動時のキャラクター窓とバルーン、メニュー3項目を表示。 [作者配布](https://github.com/tukinami/doll_at_the_bay_window/releases/tag/v1.0.0) |
 | mancala-board-ghost v1.0.1 | Aosoraで起動・終了、ユーザー対CPUの8手と終局、対局記録の再読込を確認。 | 起動時の盤面とバルーンを表示。盤面をGUIから操作する検証は未実施。 [作者配布](https://github.com/lost-nd-xxx/mancala-board-ghost/releases/tag/v1.0.1) |
 | なゆきテンプレート 2.17 | `master` の里珠TCPアダプターと隔離した同梱Perlで、初回・通常起動、本体ダブルクリック、終了、アンロード、別プロセスでの再ロードを確認。 | 起動・メニューのキャラクター窓とバルーンを確認。TCPと画面は別の試験。 [作者配布の保存版](https://web.archive.org/web/20060728102655id_/http://temp.nayuki.sherry.jp/Nayuki_217.nar) |
-| Taromati2 | 公式AYA5互換エンジンは辞書のロードで異常終了。`master` のYAYA互換VMは77辞書を読み、初回の応答を返した。通常起動はWindows版 `debeso` SAORIの呼び出しで未完。 | `master` のVMが返した初回応答でキャラクター窓とバルーンを表示。 [作者配布](https://github.com/Taromati2/package-factory/releases/tag/42335781701) |
+| Taromati2 | 公式AYA5互換エンジンは辞書のロードで異常終了。隔離した `master` のYAYA互換VMとSQLite 2の試作で77辞書を読み、初回・通常起動、会話、終了、詩の取得と作者一覧78人を確認。製品の `debeso` 対応は未実装。 | 試作が返した初回起動・自動会話・詩の各応答でキャラクター窓とバルーンを表示。 [作者配布](https://github.com/Taromati2/package-factory/releases/tag/42335781701) |
 
 表示テストの入口は `OurinTests/RealGhostDisplayTests`。OSで隔離して得た栞応答のUTF-8ファイルを用意する。作業ディレクトリ内のJSONに `ghostRoot`、`scriptPath`、`outputDirectory`、`eventID` を指定し、`TEST_RUNNER_OURIN_REAL_GHOST_DISPLAY_CASE` と使い捨て領域を指す `TEST_RUNNER_OURIN_TEST_BASE_DIR` を付けてXcodeから実行する。1件または配列を指定できる。PNGと `display.json` には配布物の内容が含まれるため、検証機上に保存する。

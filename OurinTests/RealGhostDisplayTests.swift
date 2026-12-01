@@ -54,7 +54,6 @@ final class RealGhostDisplayTests: XCTestCase {
 
     @MainActor
     private func verifyDisplay(_ displayCase: DisplayCase) async throws {
-        XCTAssertTrue(["OnBoot", "OnFirstBoot", "OnMouseDoubleClick"].contains(displayCase.eventID))
         let ghost = try scratchURL(displayCase.ghostRoot)
         let output = try scratchURL(displayCase.outputDirectory)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
