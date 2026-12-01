@@ -63,7 +63,7 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 (root / 'snippet.lua').write_text('return 42')
                 (root / 'saori/fixture').mkdir(parents=True)
                 shutil.copy2(native_library, root / 'saori/fixture/fixture.dylib')
-                for name in ('budoux', 'os_detect', 'mio', 'TexasHoldemUtil'):
+                for name in ('budoux', 'cocoa', 'os_detect', 'mio', 'TexasHoldemUtil'):
                     folder = root / 'saori' / name
                     folder.mkdir()
                     (folder / (name + '.dll')).write_bytes(b'MZ')
@@ -193,6 +193,30 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 assert(init:find('200 OK', 1, true))
                 local next = game:request('EXECUTE SAORI/1.0\r\nArgument0: teban\r\n\r\n')
                 assert(next:find('200 OK', 1, true))
+
+                local cocoa = native('saori\\cocoa\\cocoa.dll')
+                assert(cocoa:load('.'))
+                assert(cocoa:request('GET Version SAORI/1.0\r\n\r\n'):find('204 No Content', 1, true))
+                local function othello(command, ...)
+                    local request = 'EXECUTE SAORI/1.0\r\nCharset: Shift_JIS\r\nArgument0: '..command..'\r\n'
+                    for index, argument in ipairs({...}) do
+                        request = request..'Argument'..index..': '..argument..'\r\n'
+                    end
+                    return cocoa:request(request..'\r\n')
+                end
+                assert(othello('init'):find('200 OK', 1, true))
+                local moves = othello('genMoves')
+                assert(moves:find('Result: 4\r\nValue0: 3,2\r\nValue1: 2,3\r\nValue2: 5,4\r\nValue3: 4,5\r\n', 1, true))
+                assert(othello('put', 2, 3):find('200 OK', 1, true))
+                local board = othello('board')
+                local stones = board:match('Result: ([0-2,]+)')
+                assert(#stones == 127)
+                local _, black = stones:gsub('1', '')
+                local _, white = stones:gsub('2', '')
+                assert(black == 4 and white == 1)
+                local coord, reported, score = othello('move', 9):match('Result: (%d,%d)\r\nValue0: (%d,%d)\r\nValue1: (-?%d+)')
+                assert(coord == reported and tonumber(score) and othello('board') == board)
+                assert(othello('teban'):find('Result: White', 1, true))
             ''')
             run(states[0], r'''
                 -- Legacy ghost wrappers omit internal_allocator; that must not
@@ -269,7 +293,7 @@ return 'SHIORI/3.0 200 OK\\r\\nValue: '..text..'\\r\\n\\r\\n' end}'''
                       'checks': ['two_lua_roots', 'two_kagari_instances', 'host_cwd_unchanged', 'child_spawn_cwd',
                                  'relative_io', 'native_modules', 'lanes_legacy_settings_and_worker',
                                  'native_saori_abi', 'per_ghost_builtin_saori', 'builtin_saori_charset',
-                                 'native_saori_precedence', 'connect6_saori', 'texas_holdem_saori', 'word2vec_saori',
+                                 'native_saori_precedence', 'cocoa_saori', 'connect6_saori', 'texas_holdem_saori', 'word2vec_saori',
                                  'missing_saori', 'load_failure_cwd']}))
 
 if __name__ == '__main__':

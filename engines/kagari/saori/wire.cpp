@@ -85,6 +85,7 @@ std::unique_ptr<Module> openBuiltin(const fs::path& root, const fs::path& dll) {
     const auto lower = asciiLower(dll.filename().string());
     Factory factory = nullptr;
     if (lower == "budoux.dll") factory = openBudouX;
+    else if (lower == "cocoa.dll") factory = openCocoa;
     else if (lower == "mio.dll") factory = openConnect6;
     else if (lower == "texasholdemutil.dll") factory = openTexasHoldem;
     else if (lower == "os_detect.dll") factory = openOSDetect;
