@@ -7,7 +7,8 @@
 | 対象 | 確認結果 | 検証入口 |
 |---|---|---|
 | `\pN`・`\sN`・`\bN`・`\wN` | 括弧なしのASCII数字を1桁だけ消費する。`\w10` は50ms待って `0` を表示する。括弧付きの複数桁とOurin拡張の `\w[n]` は維持する。 | `SakuraScriptEngineTests.numericShorthandsPreserveFollowingText`・`GhostUtilityCommandTests.shortWaitPreservesFollowingDigitAndBracketedWaitConsidersBothDigits`。[UKADOCの待機タグ](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#w) |
-| `alignmenttodesktop,osuwari` | SSP 2.9.33で導入されたウィンドウ追尾。Ourinの整列処理は画面端、自由配置、既定への復帰を扱う。追尾対象とオプションの処理は未実装。 | [Ourinの分岐](../Ourin/Ghost/GhostManager.swift) · [UKADOCのウィンドウ追尾](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-set-alignmenttodesktop.note) |
+| `OnInitialize` | 新しくロードした対象の栞に、起動のGETより前にNOTIFYを一度送る。再読込は旧栞の `OnDestroy` と新栞の `OnInitialize` の `Reference0` に `reload` を渡す。キャッシュからの復帰時は `OnCacheRestore` を使う。 | `GhostShioriLifecycleTests` の合成SHIOLINKで起動、再読込、キャッシュ復帰の要求順と宛先を照合。 [UKADOCの初期化通知](https://ukatech.shillest.net/ukadoc-spec/list_shiori_event.html#OnInitialize) |
+| `alignmenttodesktop,osuwari` | 桜スクリプトとゴースト・シェルの `descript.txt` からウィンドウを追尾できる。公式の座標例、ドラッグ比率、実ウィンドウの移動・前後関係を確認した。別プロセスへの追尾は `#` のウィンドウ番号と、macOSがタイトルを公開した状態での `@タイトル` を確認した。別プロセスを前面にした `active` の実測、内蔵SAORI、SSPのウィンドウモードへの連携は残る。 | `OsuwariTests`、`SerikoParserTests`、`scripts/prove_invariants.smt2`。[UKADOCのウィンドウ追尾](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-set-alignmenttodesktop.note) |
 | `--spectrum-skipbusy`、`OnSoundSpectrum` | 音声とローカル動画の再生位置・スペクトラムを所有ゴーストにGETで送る。再生音量を測定へ反映し、指定時は再生中と再生待ちの周期通知を間引く。開始と停止のゼロ通知は届き、先頭が `\C` の応答は再生待ちに加える。EQによる波形の加工、取得できないストリームの波形は未対応。 | `SoundSpectrumEngineTests`、`SoundPlayerTests`、生成したWAV・MP4からの波形取得。 [UKADOCのイベント仕様](https://ukatech.shillest.net/ukadoc-spec/list_shiori_event.html#OnSoundSpectrum) · [SSP 2.9.33](https://changelog.de10.moe/entry/2026/11/08/210619) |
 | `textareabox` | 複数行入力、開閉、SHIORI通知を実装した。`balloonc5` または指定された入力用画像の上に入力欄を置く。その画像が無い場合は、発話スコープで現在使うバルーンの `validrect` に、本文のフォント・文字色で横書きする。操作ボタンにはAppKit標準の表示を使う。 | `ScriptBoxPropertyTests` で入力領域、改行、フォント、背景の描画画素、決定・キャンセル時のイベントを照合。 [UKADOCの入力欄仕様](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-open-textareabox-ID) |
 | 名前付き `\![anim,offset]` | `animation*.name` を参照し、再生終了後のレイヤーにも絶対オフセットを適用する。移動先も `shared-index` を指定する場合は、サーフェス切り替え後の描画にオフセットを引き継ぐ。 | `SerikoParserTests`、`SerikoExecutorTests`、Mancalaの実画面操作。 [UKADOCのシェル仕様](https://ukatech.shillest.net/ukadoc-spec/descript/shell-surfaces/) |
@@ -35,7 +36,7 @@ Apple M2 Maxのarm64 Releaseで、翻訳済みの台本を受けてから、2体
 
 | 経路 | 既存の試験スイート | 未確認または制限 |
 |---|---|---|
-| 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | Emily4は `OURIN_EMILY4_DIR` が必要。上流の保存形式全般、任意SAORIは別途確認。 |
+| 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | 引数なしの `SAVEVAR()`・`RESTOREVAR()`、既定ファイルでの復元、`STRFORM` の `$04d` 書式、64ビットの単項マイナスを確認した。上流のテキスト・暗号化形式の読み込み、`include` の保存設定、任意SAORIは未対応または未確認。 |
 | 内蔵 里々 Mc172-3 | `ShioriRuntimeTests`、`HiroSatoriEngineTests` | 実配布Hiroの試験は `OURIN_HIRO_NAR` が必要。任意の里々辞書・SAORIは別途確認。 |
 | 内蔵 KAGARI（固定上流、Lua 5.4.4） | `KagariEngineTests`、`engines/kagari/tests/test_native_modules.py` | 同名のmacOS版がなければ、実NARのBudouX、Word2Vec、OSDetect、Connect6、Cocoa、Sharo、Charlotte、Kay、TexasHoldemUtil、MahjongUtilCustomの `shanten_normal` を組み込みで実行する。追加SAORIは個別対応。 |
 | 灯、ese-shiori、偽栞、忍、翡翠、結奈、美坂 | `AdditionalShioriEngineTests`、`MisakaEngineTests` | 固定MITソースからarm64/x86_64を生成し、arm64の通常FactoryとXPCで保存・再ロードを検証。旧Windows実装の全構文・保存形式、同時起動の制約は追加検証が必要。 [移植の固定ソース](https://github.com/opera7133/utatane-modules/tree/d0cc4cfa3d06aade166363d3864b56e750852328) |
@@ -68,11 +69,11 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 
 ## 公開マトリクスの実配布ゴースト
 
-公開マトリクスと関連資料に載る実配布物18作品を、macOS arm64で元の配布物から作った一時コピーを使って検証した。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠にはテストが割り当てる単一のローカルポートを許可した。表示試験では実応答を使った79ケースで、描画と選択肢のラベルをOurinの実ウィンドウで確認した。盤面の表示には連続する応答も組み合わせた。選択肢の送信先と参照は試験用に置き換え、盤面の `bind` は通知なしで再生した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
+公開マトリクスと関連資料に載る実配布物19作品を、macOS arm64で元の配布物から作った一時コピーを使って検証した。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠にはテストが割り当てる単一のローカルポートを許可した。表示試験では実応答を使った90ケースで、描画と選択肢のラベルをOurinの実ウィンドウで確認した。盤面の表示には連続する応答も組み合わせた。選択肢の送信先と参照は試験用に置き換え、盤面の `bind` は通知なしで再生した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
 
 | ゴースト | 栞の確認結果 | Ourinの表示と残件 |
 |---|---|---|
-| Emily4 | 内蔵YAYAで33辞書をロード。初回・通常起動、ダブルクリック、会話、終了の応答を確認。 | 起動・メニューのキャラクター窓とバルーンを確認。 |
+| Emily/Phase4.5 | 作者の現行NARから内蔵YAYAで33辞書をロード。初回・通常起動、ダブルクリック、会話と終了を確認し、別プロセスで起動回数が1から2に引き継がれた。 | 通常のNARインストーラで同梱バルーンも導入し、起動・会話・メニュー・終了を表示した。現行・旧版のメニュー3件で日付の展開と、チェック画像9個・閉じるボタンの描画画素を確認した。 [作者配布](https://sspnormal.shillest.net/ghost.html) |
 | 9-1（Ｒポストと狛犬） | 里々で初回・通常起動、ダブルクリック、会話、終了の応答を確認。 `fill_desktop.dll` の赤・青・黄・リセットをmacOS向けに実装。 | 起動・メニューを表示。実辞書から一時デスクトップ窓の3色とリセットを確認。外部由来の要求でも直前の色を保持した。 |
 | LOBO 1.0.0 | 華和梨で起動・ダブルクリック・終了、別プロセスで再ロード。 | 起動時のキャラクター窓とバルーンを確認。 [配布NAR](https://github.com/Okuajub/pcPets/blob/508f130e/Ukagakas/LOBO/LOBO_1.0.0.nar) |
 | もす | KAGARIで起動・ダブルクリック・終了、別プロセスで再ロード。macOS版 `choice` を使った選択応答も確認。 | 起動時のキャラクター窓とバルーンを確認。 [作者配布](https://tatakinov.github.io/mosu/) |
@@ -85,13 +86,13 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 | 盤上の隅っこで 1.0.0 | Connect6は11手目で終局。オセロは既定深さ9で初手のCPU応手を確認し、深さ3で55手・強制パス7回を経て黒2対白57で終局。五目並べは黒が125手目で五連を作った。コリドールは駒と壁の着手を照合し、2人・3人・4人戦は14手・20手・30手で終局。通常ビルドでのバックギャモンは375手番で白が勝ち、881回の駒移動を独立したルール実装と照合した。麻雀は6萬を切ってリーチした後、次のツモで和了を返した。最初の打牌判断はCPU約56 ms。 | 起動、ボードゲームの着手と終局、麻雀の開始・リーチ・ツモ・終了を実ウィンドウで表示。オセロと五目並べは選択可能なマスが着手後に無効になり、コリドールは駒と壁の着手前後を画像で照合。バックギャモンは駒とダイスを表示し、白の着手前後で盤面の画素と当たり判定を照合した。拡張子のない `element` は同名のPNGを補って描画する。原版DLLのCPU応手・評価値、4人麻雀卓の実通信、チェスと将棋の外部思考エンジンは未確認。 [作者配布](https://github.com/Tatakinov/banjou_no_sumikko_de/releases/tag/1.0.0) · [Cocoa](../engines/kagari/saori/cocoa/README.md) · [Sharo](../engines/kagari/saori/sharo/README.md) · [Charlotte](../engines/kagari/saori/charlotte/README.md) · [Kay](../engines/kagari/saori/kay/README.md) · [麻雀](../engines/kagari/saori/mahjong_util/README.md) |
 | よみびとみならい v1.1.0 | 実NAR同梱の4万4,872語を読み、オフラインで3句を生成。保存済みブックマークの説明文をBudouXで折り返す経路も確認。 | 起動・メニュー・終了、折り返した説明文と生成した句を表示。Windows版Word2Vecとの数値の全件照合と追加のAI解説は未確認。 [作者配布](https://github.com/Tatakinov/yomibito_minarai/releases/tag/v1.1.0) |
 | 卓上誘技（desktop_tempter 1.0.0） | 「盤上の隅っこで」と隔離起動し、本番の桜スクリプト再生、`raiseother`、SSTP受信Dispatcherを通してショーダウンと配当を確認。229イベントのうちゴースト間配送は32件で、配当前後のチップ総数は4000。配送の接続には試験用リレーを使用し、実リスナーとの通信は未確認。 | 作者別配布の600×600の専用バルーンで、メニュー、ショーダウンと配当を表示。白文字と指定サイズに加え、カード4色と勝者の強調色を描画画素で確認。 [作者配布と専用バルーン](https://tatakinov.github.io/desktop_tempter/index.html) |
-| 山茱萸しゃしゃぶ | 保存版の作者NARで2回のロード、起動、Head・Bustのクリック、終了を確認。`OnInitialize` は作者の辞書が `nil` を `pairs` に渡し、500を返す。 | 起動と両クリックのキャラクターとバルーンを表示。 [作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) · [Common Crawl保存索引](https://index.commoncrawl.org/CC-MAIN-2018-51-index?url=kinoko.pw%2F%2A&output=json&filter=status%3A200) |
+| 山茱萸しゃしゃぶ | 保存版の作者NARで2回のロード、起動、Head・Bustのクリック、終了を確認。`OnInitialize` は作者の辞書が `nil` を `pairs` に渡し、500を返す。起動前後と `reload` で再現した。 | 起動と両クリックのキャラクターとバルーンを表示。 [作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) · [Common Crawl保存索引](https://index.commoncrawl.org/CC-MAIN-2018-51-index?url=kinoko.pw%2F%2A&output=json&filter=status%3A200) |
 | 紺野ややめ | 公式YAYA Tc608-6で初回・通常起動、主メニュー、会話と頻度設定の選択、終了、保存と再ロードを確認。 | 起動、主メニューと設定、終了の応答を表示。 [整備班の配布](https://ms.shillest.net/yayame.xhtml) |
 | 紺野あやめ（文5.8版） | 作者原本のSHIOLINK子プロセスとdylibで、起動、頭のダブルクリック、トーク、終了時の保存を確認。 | 起動、ダブルクリック、終了の応答を表示。 [作者配布](http://umeici.onjn.jp/files/konnoayame_v5p8.nar) |
 | はろー、ぱすた！ | 公式NARの作業コピー2体で製品SHIOLINKを同時起動。起動、クリック、選択、終了、再ロードを含む88応答を確認。会話回数は再起動後も各体の値を引き継いだ。 | 初回・通常起動、頭のダブルクリック、胴体の2択メニュー、プリンの選択応答、終了を実ウィンドウで表示。 [作者配布](https://github.com/ekicyou/pasta/releases/tag/v0.6.5) |
 | 湊サンプルゴースト | 公式ZIPで起動、クリック、地域・都市選択、喋り間隔の変更、同梱リスト表示、終了と再起動。選んだ都市・間隔と起動回数を別プロセスで読み戻した。作者辞書は未定義キーを `notice` で返し、初回フラグは0のまま。 | 初回・通常起動、メニュー、地域選択、同梱リスト、終了などの応答を表示。 [作者配布](https://github.com/mizuki-yura/minato/releases/tag/v0.5.0) |
-| スチームにしき | 保存された作者ページで旧配布URLを確認。NAR本体は未取得。 | 実NARでの起動・表示は未確認。 [作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) |
+| スチームにしき（2012-11-14版） | 作者NARを隔離して初回・通常起動、頭・両目・顔のクリック、終了、保存の再読込を確認。 | 通常のNARインストーラで導入。CP932の入れ子のSHIORIパスと、起動・クリックのキャラクター窓とバルーンを確認した。2014-02-08更新版は未取得。 [作者配布の保存版](https://web.archive.org/web/20121115021734id_/http://wota.zbz.bz:80/tkytk.html) |
 
-表示テストの入口は `OurinTests/RealGhostDisplayTests`。OSで隔離して得た栞応答のUTF-8ファイルを用意する。作業ディレクトリ内のJSONに `ghostRoot`、`scriptPath`、`outputDirectory`、`eventID` を指定し、`TEST_RUNNER_OURIN_REAL_GHOST_DISPLAY_CASE` と使い捨て領域を指す `TEST_RUNNER_OURIN_TEST_BASE_DIR` を付けてXcodeから実行する。1件または配列を指定できる。専用バルーンは `TEST_RUNNER_OURIN_REAL_GHOST_BALLOON_NAR` で一時プロファイルへ導入する。`expectedGlyphColors` にRGB色を指定すると描画画素を照合し、`boardMove.hit` に領域名と座標を指定すると着手前後の当たり判定を照合する。PNGと `display.json` には配布物の内容が含まれるため、検証機上に保存する。
+表示テストの入口は `OurinTests/RealGhostDisplayTests`。OSで隔離して得た栞応答のUTF-8ファイルを用意する。作業ディレクトリ内のJSONに `ghostRoot`、`scriptPath`、`outputDirectory`、`eventID` を指定し、`TEST_RUNNER_OURIN_REAL_GHOST_DISPLAY_CASE` と使い捨て領域を指す `TEST_RUNNER_OURIN_TEST_BASE_DIR` を付けてXcodeから実行する。1件または配列を指定できる。`ghostArchive` を指定するとNARと同梱バルーンを通常のインストーラで導入する。別配布の専用バルーンは `TEST_RUNNER_OURIN_REAL_GHOST_BALLOON_NAR` を使う。`expectedGlyphColors` と `expectedInlineImages` は文字とインライン画像の描画画素を照合し、`expectedBalloonTextPattern` はスコープ0の表示文字列を正規表現で照合する。`boardMove.hit` に領域名と座標を指定すると着手前後の当たり判定を照合する。PNGと `display.json` には配布物の内容が含まれるため、検証機上に保存する。
 
 マンカラの実操作には [隔離ワーカー](../scripts/mancala_fixture.py) を使う。`/private/tmp/ourin-mancala-interaction.*` の新規ディレクトリへ `fixture.py` としてコピーし、`prepare --archive <公式NAR> --engine <検証済みAosora dylib>` を指定する。生成した `manifest.json` と `data` をそれぞれ `TEST_RUNNER_OURIN_MANCALA_INTERACTION_CASE` と `TEST_RUNNER_OURIN_TEST_BASE_DIR` に指定する。栞をロードする前に領域外の読み書き、実行形式ファイルの読み込み、別プロセスの実行と通信が拒否されることを検証する。

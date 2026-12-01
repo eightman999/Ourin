@@ -6,6 +6,7 @@ import XCTest
 final class RealGhostDisplayTests: XCTestCase {
     private struct DisplayCase: Decodable {
         let ghostRoot: String
+        let ghostArchive: String?
         let scriptPath: String
         let outputDirectory: String
         let eventID: String
@@ -14,6 +15,7 @@ final class RealGhostDisplayTests: XCTestCase {
         let boardMove: BoardMove?
         let minimumBalloonTextHeight: Double?
         let expectedBalloonDirectory: String?
+        let expectedBalloonTextPattern: String?
         let expectedGlyphColors: [String]?
         let emptyBalloonScopes: [Int]?
         let expectedInlineImages: [String]?
@@ -81,9 +83,33 @@ final class RealGhostDisplayTests: XCTestCase {
                            try XCTUnwrap(UkagakaModuleABI.physicalPath(for: expected)))
         }
 
+        var installedGhosts: [URL: URL] = [:]
         for displayCase in cases {
             do {
-                try await verifyDisplay(displayCase)
+                let ghost: URL
+                if let archivePath = displayCase.ghostArchive {
+                    let archive = try scratchURL(archivePath)
+                    if let installed = installedGhosts[archive] {
+                        ghost = installed
+                    } else {
+                        let installer = NarInstaller()
+                        let manifest = try installer.inspectManifest(fromNar: archive)
+                        guard manifest.type.caseInsensitiveCompare("ghost") == .orderedSame,
+                              manifest.attachedComponents.allSatisfy({ $0.type.caseInsensitiveCompare("balloon") == .orderedSame }) else {
+                            XCTFail("Expected a ghost archive with optional bundled balloons.")
+                            continue
+                        }
+                        let installed = try installer.installWithResult(fromNar: archive)
+                        let expected = base.appendingPathComponent("ghost").appendingPathComponent(manifest.directory)
+                        XCTAssertEqual(UkagakaModuleABI.physicalPath(for: installed.target),
+                                       UkagakaModuleABI.physicalPath(for: expected))
+                        ghost = try scratchURL(installed.target.path)
+                        installedGhosts[archive] = ghost
+                    }
+                } else {
+                    ghost = try scratchURL(displayCase.ghostRoot)
+                }
+                try await verifyDisplay(displayCase, ghost: ghost)
             } catch {
                 XCTFail("Display replay failed for \(displayCase.ghostRoot): \(error)")
             }
@@ -91,8 +117,7 @@ final class RealGhostDisplayTests: XCTestCase {
     }
 
     @MainActor
-    private func verifyDisplay(_ displayCase: DisplayCase) async throws {
-        let ghost = try scratchURL(displayCase.ghostRoot)
+    private func verifyDisplay(_ displayCase: DisplayCase, ghost: URL) async throws {
         let output = try scratchURL(displayCase.outputDirectory)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let descriptor = try XCTUnwrap(GhostConfiguration.load(from: ghost.appendingPathComponent("ghost/master")))
@@ -175,6 +200,11 @@ final class RealGhostDisplayTests: XCTestCase {
 
         var balloons: [[String: Any]] = []
         var blankScopes: Set<Int> = []
+        if let expected = displayCase.expectedBalloonTextPattern {
+            let primaryBalloon = try XCTUnwrap(manager.balloonViewModels[0])
+            XCTAssertNotNil(primaryBalloon.text.range(of: expected, options: .regularExpression),
+                            "The primary balloon did not contain the expected formatted text.")
+        }
         if let choices = displayCase.expectedScrollableChoices {
             XCTAssertEqual(replay.rewrittenChoices, choices)
             XCTAssertEqual(manager.pendingChoices.count, choices)
@@ -325,30 +355,32 @@ final class RealGhostDisplayTests: XCTestCase {
         } ? URL(fileURLWithPath: resolved) : nil, "Display path must be under a scratch directory: \(path)")
     }
 
-    private static let fixtureInlineImagePaths: Set<String> = ["ui/jewel.png", "ui/fan.png", "ui/heart.png", "ui/hiro.png"]
+    private static let fixtureInlineImageSizes: [String: CGSize] = [
+        "ui/jewel.png": CGSize(width: 16, height: 16),
+        "ui/fan.png": CGSize(width: 16, height: 16),
+        "ui/heart.png": CGSize(width: 16, height: 16),
+        "ui/hiro.png": CGSize(width: 16, height: 16),
+        "img/check.png": CGSize(width: 13, height: 11),
+        "img/close.png": CGSize(width: 13, height: 11),
+    ]
 
     @MainActor
     private func validateInlineImages(_ paths: [String], ghost: URL) throws -> [String: CGSize] {
-        let selected = Set(paths)
-        guard selected.count == paths.count, selected.isSubset(of: Self.fixtureInlineImagePaths) else {
-            throw NSError(domain: "RealGhostDisplayTests", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "Unexpected inline PNG in the display manifest."])
-        }
         var sizes: [String: CGSize] = [:]
-        for path in paths {
+        for path in Set(paths) {
+            let expected = try XCTUnwrap(Self.fixtureInlineImageSizes[path], "Unexpected inline PNG: \(path)")
             let asset = ghost.appendingPathComponent("ghost/master").appendingPathComponent(path)
             _ = try XCTUnwrap(UkagakaModuleABI.physicalPath(for: asset) == asset.path ? asset : nil,
                               "Inline PNG must be physically inside ghost/master with no symlinks: \(path)")
             let properties = try asset.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             _ = try XCTUnwrap(properties.isRegularFile == true && (8...32_768).contains(properties.fileSize ?? 0) ? asset : nil)
             let bytes = try Data(contentsOf: asset)
-            let png16x16: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13,
-                                    73, 72, 68, 82, 0, 0, 0, 16, 0, 0, 0, 16]
-            _ = try XCTUnwrap(bytes.starts(with: png16x16) ? asset : nil, "Expected a 16×16 PNG at \(path).")
+            let header: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+                                   0, 0, 0, UInt8(expected.width), 0, 0, 0, UInt8(expected.height)]
+            _ = try XCTUnwrap(bytes.starts(with: header) ? asset : nil, "Unexpected PNG size at \(path).")
             let decoded = try XCTUnwrap(NSBitmapImageRep(data: bytes))
-            XCTAssertEqual(decoded.pixelsWide, 16)
-            XCTAssertEqual(decoded.pixelsHigh, 16)
-            sizes[path] = CGSize(width: decoded.pixelsWide, height: decoded.pixelsHigh)
+            XCTAssertEqual(CGSize(width: decoded.pixelsWide, height: decoded.pixelsHigh), expected)
+            sizes[path] = expected
         }
         return sizes
     }
@@ -403,18 +435,28 @@ final class RealGhostDisplayTests: XCTestCase {
             model.autoscrollEnabled = autoscroll
         }
         let view = try XCTUnwrap(window.contentView)
-        func captureAtStart() throws -> NSBitmapImageRep {
+        func capture(at offset: CGFloat) throws -> NSBitmapImageRep {
             view.layoutSubtreeIfNeeded()
             if let scroll = menuScrollView(in: view) {
-                scrollMenu(scroll, to: 0)
-                XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 1)
+                scrollMenu(scroll, to: offset)
+                XCTAssertEqual(scroll.contentView.bounds.minY, offset, accuracy: 1)
             }
-            return try capture(window)
+            return try self.capture(window)
         }
         // Wait for the dialogue to be restored after the blank capture.
         try await Task.sleep(for: .milliseconds(100))
-        let original = try captureAtStart()
-        let originalPixels = try pixelData(original)
+        view.layoutSubtreeIfNeeded()
+        var offsets: [CGFloat] = [0]
+        if let scroll = menuScrollView(in: view), let document = scroll.documentView {
+            let height = scroll.contentView.bounds.height
+            let bottom = max(0, document.frame.height - height)
+            if height > 0, bottom > 0 {
+                offsets += stride(from: max(1, height / 2), to: bottom, by: max(1, height / 2))
+                offsets.append(bottom)
+            }
+        }
+        let originals = try offsets.map { try capture(at: $0) }
+        let originalPixels = try originals.map(pixelData)
         var evidence: [[String: Any]] = []
         for (index, path) in paths.enumerated() {
             let entry = images[index]
@@ -435,10 +477,12 @@ final class RealGhostDisplayTests: XCTestCase {
                 inlineTextOffset: offset, image: transparent)
             model.balloonImages = withoutImage
             try await Task.sleep(for: .milliseconds(100))
-            let without = try captureAtStart()
-            XCTAssertEqual(without.pixelsWide, original.pixelsWide)
-            XCTAssertEqual(without.pixelsHigh, original.pixelsHigh)
-            let rendered = try pixelData(without) != originalPixels
+            let rendered = try offsets.enumerated().contains { index, scrollOffset in
+                let without = try capture(at: scrollOffset)
+                XCTAssertEqual(without.pixelsWide, originals[index].pixelsWide)
+                XCTAssertEqual(without.pixelsHigh, originals[index].pixelsHigh)
+                return try pixelData(without) != originalPixels[index]
+            }
             XCTAssertTrue(rendered, "Balloon pixels should show the inline image \(path).")
             evidence.append(["path": path, "offset": offset, "width": cgImage.width, "height": cgImage.height,
                              "rendered": rendered])
@@ -554,7 +598,7 @@ final class RealGhostDisplayTests: XCTestCase {
                                    inlineImagePaths: Set<String> = []) throws -> Replay {
         let engine = SakuraScriptEngine()
         let tokens = engine.parse(script: script, expandEnvironment: false)
-        let images = inlineImagePaths.intersection(fixtureInlineImagePaths)
+        let images = inlineImagePaths.intersection(fixtureInlineImageSizes.keys)
         func replayTag(_ token: SakuraScriptEngine.Token) -> String? {
             inlineImageTag(token, paths: images) ?? visualTag(token)
         }

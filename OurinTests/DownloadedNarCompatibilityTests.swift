@@ -4,17 +4,27 @@ import Testing
 @testable import Ourin
 
 struct DownloadedNarCompatibilityTests {
+    private struct UpstreamArchive: Sendable {
+        let path: String
+        let module: String
+    }
+
     private static let fixtureDirectory = ProcessInfo.processInfo.environment["OURIN_DOWNLOADED_NAR_DIR"]
-    private static let upstreamArchives = ["OURIN_PASTA_NAR", "OURIN_MINATO_ZIP"].compactMap { key in
-        ProcessInfo.processInfo.environment[key].flatMap { $0.isEmpty ? nil : $0 }
+    private static let upstreamArchives: [UpstreamArchive] = [
+        ("OURIN_PASTA_NAR", "pasta.dll"),
+        ("OURIN_MINATO_ZIP", "minato.dll"),
+        ("OURIN_EMILY4_OFFICIAL_NAR", "yaya.dll"),
+        ("OURIN_NISHIKI_NAR", "tkytk_shiori\\tkytk.dll"),
+    ].compactMap { key, module in
+        guard let path = ProcessInfo.processInfo.environment[key], !path.isEmpty else { return nil }
+        return UpstreamArchive(path: path, module: module)
     }
 
     @Test(.enabled(if: !upstreamArchives.isEmpty, "Provide the author NAR or ZIP as a local fixture"),
           arguments: upstreamArchives)
-    func upstreamGhostArchiveInstallsWithItsOriginalModuleName(path: String) throws {
-        let archive = URL(fileURLWithPath: path)
-        try verifyGhostInstall(archive, digest: Self.digest(archive),
-                               expectedModule: archive.pathExtension.lowercased() == "zip" ? "minato.dll" : "pasta.dll")
+    private func upstreamGhostArchiveInstallsWithItsOriginalModuleName(fixture: UpstreamArchive) throws {
+        let archive = URL(fileURLWithPath: fixture.path)
+        try verifyGhostInstall(archive, digest: Self.digest(archive), expectedModule: fixture.module)
     }
 
     @Test(.enabled(if: fixtureDirectory?.isEmpty == false,
@@ -62,7 +72,14 @@ struct DownloadedNarCompatibilityTests {
         #expect(result.manifest.name == manifest.name)
         let master = ghost.appendingPathComponent("ghost/master", isDirectory: true)
         let configuration = try #require(GhostConfiguration.load(from: master))
-        if let expectedModule { #expect(configuration.shiori == expectedModule) }
+        if let expectedModule {
+            #expect(configuration.shiori == expectedModule)
+            #expect(ShioriRuntimeFactory.moduleName(for: configuration) == expectedModule)
+            if expectedModule.contains("\\") {
+                let relativePath = configuration.shiori.replacingOccurrences(of: "\\", with: "/")
+                #expect(UkagakaModuleABI.resolveCaseInsensitive(relativePath, in: master) != nil)
+            }
+        }
         if ShioriRuntimeFactory.kind(for: configuration.shiori) == .yaya {
             let settings = try Data(contentsOf: master.appendingPathComponent("yaya.txt"))
             let text = try #require(TextEncodingDetector.decode(settings))

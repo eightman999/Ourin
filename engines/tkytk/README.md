@@ -25,4 +25,6 @@ CP932で電文を送受信する辞書には `charmode=Shift_JIS` と `arguments
 
 `example/` はOurin側で作成した検証辞書です。実Luaの版、辞書のモジュール探索、UTF-8・CP932の応答、エラー後の継続、通常終了と途中EOFでの保存、別プロセスでの復元を試験します。`test_host.py` は旧要求テーブルと文字コード変換も検証します。
 
-Common Crawlの2018年保存版から、作者配布の `shashabu_120226.nar` と `tkytk_130221.nar` を確認しました。「山茱萸しゃしゃぶ」は未改変の辞書をOS隔離下で2回ロードし、起動、Head・Bustのクリック、終了応答と解放を確認しました。`OnInitialize` は辞書内のLuaエラーで500を返します。2013年の作者サンプルは `load()` が値を返さないためロードに失敗しました。「スチームにしき」は作者ページから配布URLを確認でき、NAR本体は未取得です。作者配布物はリポジトリへ収録していません。[作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) · [Common Crawl保存索引](https://index.commoncrawl.org/CC-MAIN-2018-51-index?url=kinoko.pw%2F%2A&output=json&filter=status%3A200)
+Common Crawlの2018年保存版から、作者配布の `shashabu_120226.nar` と `tkytk_130221.nar` を確認しました。「山茱萸しゃしゃぶ」は未改変の辞書をOS隔離下で2回ロードし、起動、Head・Bustのクリック、終了応答と解放を確認しました。`OnInitialize` は辞書内のLuaエラーで500を返します。2013年の作者サンプルは `load()` が値を返さないためロードに失敗しました。[作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) · [Common Crawl保存索引](https://index.commoncrawl.org/CC-MAIN-2018-51-index?url=kinoko.pw%2F%2A&output=json&filter=status%3A200)
+
+「スチームにしき」は作者の `type-02_121114.nar` で初回・通常起動、頭・両目・顔のクリック、終了、別プロセスでの保存復元をOS隔離下で確認しました。通常のNARインストーラで導入し、起動とクリック時のキャラクター窓とバルーンも表示しました。2014-02-08更新版は未取得です。[作者配布の保存版](https://web.archive.org/web/20121115021734id_/http://wota.zbz.bz:80/tkytk.html)
