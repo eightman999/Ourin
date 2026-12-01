@@ -39,6 +39,7 @@ struct ShioriRuntimeLoadContext {
     let ghostURL: URL
     let ghostRoot: URL
     let moduleName: String
+    let nativeModuleOverride: Bool
     let dictionaryBase: URL?
     let dictionaryEntries: [DicEntry]
     let dictionaryEncoding: String
@@ -48,6 +49,7 @@ struct ShioriRuntimeLoadContext {
         ghostURL: URL,
         ghostRoot: URL,
         moduleName: String,
+        nativeModuleOverride: Bool = false,
         dictionaryBase: URL? = nil,
         dictionaryEntries: [DicEntry] = [],
         dictionaryEncoding: String = "auto",
@@ -56,6 +58,7 @@ struct ShioriRuntimeLoadContext {
         self.ghostURL = ghostURL
         self.ghostRoot = ghostRoot
         self.moduleName = moduleName
+        self.nativeModuleOverride = nativeModuleOverride
         self.dictionaryBase = dictionaryBase
         self.dictionaryEntries = dictionaryEntries
         self.dictionaryEncoding = dictionaryEncoding

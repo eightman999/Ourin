@@ -24,7 +24,8 @@ final class ShioriRuntimeCache {
         return [
             context.ghostURL.standardizedFileURL.path,
             context.ghostRoot.standardizedFileURL.path,
-            context.moduleName.lowercased(),
+            context.nativeModuleOverride ? context.moduleName : context.moduleName.lowercased(),
+            context.nativeModuleOverride ? "native-override" : "automatic",
             context.dictionaryBase?.standardizedFileURL.path ?? "",
             c.version ?? "",
             c.encoding ?? "",

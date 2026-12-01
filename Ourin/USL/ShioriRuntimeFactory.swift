@@ -5,7 +5,13 @@ struct ShioriRuntimeFactory {
     /// 通常起動と再ロードで共有する、唯一のSHIORIモジュール選択規則。
     /// descript.txtを読めない旧ゴーストだけは従来互換でYAYAへフォールバックする。
     static func moduleName(for configuration: GhostConfiguration?) -> String {
-        configuration?.shiori ?? "yaya.dll"
+        nativeOverride(for: configuration) ?? configuration?.shiori ?? "yaya.dll"
+    }
+
+    static func nativeOverride(for configuration: GhostConfiguration?) -> String? {
+        guard let nativeModule = configuration?.shioriMacOS?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !nativeModule.isEmpty else { return nil }
+        return nativeModule
     }
 
     static func kind(for moduleName: String) -> ShioriRuntimeKind {
@@ -44,8 +50,9 @@ struct ShioriRuntimeFactory {
         return makeRuntime(for: context.moduleName)
     }
 
-    /// Explicit per-ghost port selection preserves the original Windows descriptor.
     static func makeRuntime(context: ShioriRuntimeLoadContext) -> GhostShioriRuntime? {
+        if context.nativeModuleOverride { return NativeShioriRuntime() }
+        // Explicit per-ghost port selection preserves the original Windows descriptor.
         if let directory = ShioriEnginePlugins.dictionaryDirectory(for: context),
            UkagakaModuleABI.resolveCaseInsensitive("SHIOLINK.ourin.ini", in: directory) != nil {
             if let configuration = try? ShiolinkConfiguration.loadExplicit(context: context) {
@@ -96,6 +103,24 @@ final class NativeShioriRuntime: GhostShioriRuntime {
     private var communication = ShioriCommunicationOptions()
 
     init(loaderFactory: @escaping LoaderFactory = { context in
+        if context.nativeModuleOverride {
+            let path = context.moduleName.replacingOccurrences(of: "\\", with: "/")
+            guard !path.hasPrefix("/"), !path.contains(":") else { return nil }
+            let relative = path.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
+            let root = context.ghostRoot.resolvingSymlinksInPath().standardizedFileURL
+            let rootComponents = root.pathComponents
+            let ghostComponents = context.ghostURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+            guard rootComponents.starts(with: ghostComponents),
+                  (try? ShioriEnginePlugins.containedURL(relative, in: root)) != nil,
+                  let moduleURL = UkagakaModuleABI.resolveCaseInsensitive(relative, in: root),
+                  moduleURL.resolvingSymlinksInPath().pathComponents.starts(with: rootComponents),
+                  let executable = UkagakaModuleABI.executableURL(forModuleAt: moduleURL),
+                  executable.resolvingSymlinksInPath().pathComponents.starts(with: rootComponents) else {
+                return nil
+            }
+            return ShioriLoader(moduleURL: moduleURL, communication: context.communication,
+                                loadDirectory: moduleURL.deletingLastPathComponent())
+        }
         let loadDirectory = ShioriEnginePlugins.dictionaryDirectory(for: context) ?? context.ghostRoot
             .appendingPathComponent(context.moduleName.replacingOccurrences(of: "\\", with: "/"))
             .deletingLastPathComponent()
@@ -120,13 +145,14 @@ final class NativeShioriRuntime: GhostShioriRuntime {
     func load(context: ShioriRuntimeLoadContext) -> Bool {
         unload()
         var options = context.communication
-        if options.encoding == nil, options.forceEncoding == nil,
+        if !context.nativeModuleOverride, options.encoding == nil, options.forceEncoding == nil,
            let plugin = ShioriEnginePlugins.matching(context: context), plugin.descriptor.kind == "native",
            let charset = plugin.descriptor.charset {
             options.encoding = charset
         }
         let effectiveContext = ShioriRuntimeLoadContext(
             ghostURL: context.ghostURL, ghostRoot: context.ghostRoot, moduleName: context.moduleName,
+            nativeModuleOverride: context.nativeModuleOverride,
             dictionaryBase: context.dictionaryBase,
             dictionaryEntries: context.dictionaryEntries, dictionaryEncoding: context.dictionaryEncoding,
             communication: options)

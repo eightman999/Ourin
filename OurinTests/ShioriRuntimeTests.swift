@@ -245,6 +245,67 @@ struct ShioriRuntimeTests {
         #expect(ShioriRuntimeFactory.moduleName(for: nil) == "yaya.dll")
     }
 
+    @MainActor
+    @Test
+    func explicitMacOSShioriLoadsTheGhostLocalModuleAndReloadsIt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let master = root.appendingPathComponent("ghost/master")
+        let directory = master.appendingPathComponent("Native")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/shiori/native_fixture.c")
+        let moduleURL = directory.appendingPathComponent("libYAYA.dylib")
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+        compiler.arguments = ["-dynamiclib", source.path, "-o", moduleURL.path]
+        try compiler.run()
+        compiler.waitUntilExit()
+        try #require(compiler.terminationStatus == 0)
+        try "[SHIOLINK]\nexecutable=/usr/bin/true\nmodule=libyaya.dylib\n"
+            .write(to: directory.appendingPathComponent("SHIOLINK.ourin.ini"), atomically: true, encoding: .utf8)
+
+        let manager = GhostManager(ghostURL: root)
+        manager.ghostConfig = try #require(GhostConfiguration.parse(from: [
+            "name": "fixture", "shiori": "yaya.dll", "shiori.macos": #"./native\\./libyaya.dylib"#
+        ]))
+        let module = ShioriRuntimeFactory.moduleName(for: manager.ghostConfig)
+        let context = manager.makeShioriLoadContext(moduleName: module, ghostRoot: master)
+        let automatic = ShioriRuntimeLoadContext(ghostURL: root, ghostRoot: master, moduleName: module)
+        let ordinary = ShioriRuntimeLoadContext(ghostURL: root, ghostRoot: master, moduleName: "Native/libyaya.dylib")
+        #expect(context.nativeModuleOverride)
+        #expect(context.dictionaryBase == nil)
+        #expect(ShioriRuntimeCache.key(for: context) != ShioriRuntimeCache.key(for: automatic))
+        #expect(ShioriRuntimeFactory.makeRuntime(context: ordinary)?.kind == .shiolink)
+
+        do {
+            let initial = try #require(manager.createLoadedShioriRuntime(moduleName: module, ghostRoot: master))
+            defer { initial.unload() }
+            #expect(initial.kind == .native)
+            let reply = initial.request(method: "GET", id: "OnBoot", headers: [:], refs: [], timeout: 5)
+            #expect(reply?.value?.contains("legacy-fixture") == true)
+            let pid = try String(contentsOf: directory.appendingPathComponent("native_loaded_pid.marker"), encoding: .utf8)
+            let servicePID = try #require(Int32(pid))
+            #expect(servicePID != ProcessInfo.processInfo.processIdentifier)
+        }
+        manager.executeLoad(target: "shiori")
+        defer { manager.executeUnload(target: "shiori") }
+        let reloaded = try #require(manager.shioriRuntime)
+        #expect(reloaded.kind == .native)
+        let reply = reloaded.request(method: "GET", id: "OnBoot", headers: [:], refs: [], timeout: 5)
+        #expect(reply?.value?.contains("legacy-fixture") == true)
+
+        let outside = master.deletingLastPathComponent().appendingPathComponent("Outside.dylib")
+        try FileManager.default.copyItem(at: moduleURL, to: outside)
+        try FileManager.default.createSymbolicLink(at: master.appendingPathComponent("Alias.dylib"), withDestinationURL: outside)
+        for name in ["yaya.dll", "Native/yaya.dylib", "../Outside.dylib", outside.path, "C:/Outside.dylib", "Alias.dylib"] {
+            let override = ShioriRuntimeLoadContext(
+                ghostURL: root, ghostRoot: master, moduleName: name, nativeModuleOverride: true
+            )
+            #expect(!NativeShioriRuntime().load(context: override), Comment(rawValue: name))
+        }
+    }
+
     @Test
     func translationContextUsesSpecifiedReasonAndReferenceDelimiters() {
         let context = ScriptTranslationContext(

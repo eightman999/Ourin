@@ -7,6 +7,22 @@ struct GhostConfigurationTests {
 
     // MARK: - Basic Parsing Tests
 
+    @Test
+    func macOSShioriOverridePreservesWindowsModuleAndIgnoresBlankOverride() throws {
+        let config = try #require(GhostConfiguration.parse(from: [
+            "name": "fixture", "shiori": "satori.dll", "shiori.macos": " native/libyaya.dylib "
+        ]))
+        #expect(config.shiori == "satori.dll")
+        #expect(config.shioriMacOS == "native/libyaya.dylib")
+        #expect(ShioriRuntimeFactory.moduleName(for: config) == "native/libyaya.dylib")
+
+        let blank = try #require(GhostConfiguration.parse(from: [
+            "name": "fixture", "shiori": "satori.dll", "shiori.macos": "  "
+        ]))
+        #expect(blank.shioriMacOS == nil)
+        #expect(ShioriRuntimeFactory.moduleName(for: blank) == "satori.dll")
+    }
+
     @Test("Parse basic ghost configuration")
     func testBasicParsing() throws {
         let dict: [String: String] = [

@@ -1621,12 +1621,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             escapeUnknown: ghostConfig?.shioriEscapeUnknown ?? false,
             cache: ghostConfig?.shioriCache ?? false
         )
-        return prepareYayaDictionaries(ShioriRuntimeLoadContext(
+        let context = ShioriRuntimeLoadContext(
             ghostURL: ghostURL,
             ghostRoot: ghostRoot,
             moduleName: moduleName,
+            nativeModuleOverride: ShioriRuntimeFactory.nativeOverride(for: ghostConfig) == moduleName,
             communication: communication
-        ))
+        )
+        return context.nativeModuleOverride ? context : prepareYayaDictionaries(context)
     }
 
     /// 共通Factoryとload(context:)を通じてSHIORIを生成・ロードする。

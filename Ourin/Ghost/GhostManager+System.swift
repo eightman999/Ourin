@@ -5926,7 +5926,7 @@ extension GhostManager: NSWindowDelegate {
         eventToken = EventBridge.shared.register(runtime: runtime, ghostManager: self)
         EventBridge.shared.notifyCustom(
             "OnShioriLoaded",
-            refs: ["name": moduleName, "kind": runtime.kind.rawValue]
+            refs: ["name": moduleName]
         )
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
     }
