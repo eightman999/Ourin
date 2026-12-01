@@ -15,7 +15,7 @@ final class MancalaRealInteractionTests: XCTestCase {
     }
 
     private static let archiveDigest = "f563f30707ddc099e9fa8e734ece3995db69a22768de44aaf1ac729e6455efce"
-    private static let workerDigest = "3e33fafd5d97375ffe91cdd42145cb6b963926f23ea4386d5366a638efb8117e"
+    private static let workerDigest = "394cbbf76a824d1b45a950c62cd57b5d6dee41ba00594859c39bc65a5633eb49"
     private static let menu = [
         ("対局を始める", "OnMancalaStartMenu"),
         ("先手", "OnMancalaUserSelectFirst"),
@@ -29,7 +29,7 @@ final class MancalaRealInteractionTests: XCTestCase {
     func testBoardClickMovesRealMancalaStonesAndKeepsTheTurn() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let manifestPath = environment["OURIN_MANCALA_INTERACTION_CASE"] else {
-            throw XCTSkip("Set OURIN_MANCALA_INTERACTION_CASE to a dedicated Mancala scratch manifest.")
+            throw XCTSkip("Set OURIN_MANCALA_INTERACTION_CASE to a manifest prepared with scripts/mancala_fixture.py.")
         }
         let manifestURL = Self.resolved(manifestPath)
         let root = manifestURL.deletingLastPathComponent()
@@ -257,7 +257,7 @@ private struct MancalaFixtureError: Error, CustomStringConvertible {
 }
 
 private final class IsolatedMancalaRuntime: GhostShioriRuntime {
-    static let gateProof = "kernel-isolation: outside-read=1 outside-write=1 scratch-write=1 loopback=1 child=1"
+    static let gateProof = "seatbelt: external-rw-denied macho-denied exec-denied network-denied"
     var kind: ShioriRuntimeKind { .native }
     var resourceManager: ResourceManager?
     private(set) var isLoaded = false

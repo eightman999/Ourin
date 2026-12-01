@@ -93,3 +93,5 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 | スチームにしき | 保存された作者ページで旧配布URLを確認。NAR本体は未取得。 | 実NARでの起動・表示は未確認。 [作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) |
 
 表示テストの入口は `OurinTests/RealGhostDisplayTests`。OSで隔離して得た栞応答のUTF-8ファイルを用意する。作業ディレクトリ内のJSONに `ghostRoot`、`scriptPath`、`outputDirectory`、`eventID` を指定し、`TEST_RUNNER_OURIN_REAL_GHOST_DISPLAY_CASE` と使い捨て領域を指す `TEST_RUNNER_OURIN_TEST_BASE_DIR` を付けてXcodeから実行する。1件または配列を指定できる。専用バルーンは `TEST_RUNNER_OURIN_REAL_GHOST_BALLOON_NAR` で一時プロファイルへ導入する。`expectedGlyphColors` にRGB色を指定すると描画画素を照合し、`boardMove.hit` に領域名と座標を指定すると着手前後の当たり判定を照合する。PNGと `display.json` には配布物の内容が含まれるため、検証機上に保存する。
+
+マンカラの実操作には [隔離ワーカー](../scripts/mancala_fixture.py) を使う。`/private/tmp/ourin-mancala-interaction.*` の新規ディレクトリへ `fixture.py` としてコピーし、`prepare --archive <公式NAR> --engine <検証済みAosora dylib>` を指定する。生成した `manifest.json` と `data` をそれぞれ `TEST_RUNNER_OURIN_MANCALA_INTERACTION_CASE` と `TEST_RUNNER_OURIN_TEST_BASE_DIR` に指定する。栞をロードする前に領域外の読み書き、実行形式ファイルの読み込み、別プロセスの実行と通信が拒否されることを検証する。
