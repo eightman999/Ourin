@@ -96,6 +96,7 @@ def main():
                     '-c', str(saori/'budoux/module.cpp'), '-o', str(args.objects/'saori_budoux.o')], check=True)
     subprocess.run([*cxx, '-c', str(saori/'charlotte/module.cpp'), '-o', str(args.objects/'saori_charlotte.o')], check=True)
     subprocess.run([*cxx, '-c', str(saori/'cocoa/module.cpp'), '-o', str(args.objects/'saori_cocoa.o')], check=True)
+    subprocess.run([*cxx, '-c', str(saori/'kay/module.cpp'), '-o', str(args.objects/'saori_kay.o')], check=True)
     subprocess.run([*cxx, '-c', str(saori/'mahjong_util/module.cpp'), '-o', str(args.objects/'saori_mahjong_util.o')], check=True)
     subprocess.run([*cxx, '-c', str(saori/'sharo/module.cpp'), '-o', str(args.objects/'saori_sharo.o')], check=True)
     subprocess.run([*cxx, '-c', str(saori/'word2vec/module.cpp'), '-o', str(args.objects/'saori_word2vec.o')], check=True)
@@ -115,6 +116,7 @@ def main():
     shutil.copyfile(paths['nlohmann-json']/'LICENSE.MIT', args.output/'LICENSE.nlohmann-json.txt')
     shutil.copyfile(saori/'mahjong_util/LICENSE.MahjongUtil.txt', args.output/'LICENSE.MahjongUtil.txt')
     shutil.copyfile(saori/'charlotte/LICENSE.Charlotte.txt', args.output/'LICENSE.Charlotte.txt')
+    shutil.copyfile(saori/'kay/LICENSE.Kay.txt', args.output/'LICENSE.Kay.txt')
     shutil.copyfile(saori/'sharo/LICENSE.Sharo.txt', args.output/'LICENSE.Sharo.txt')
     shutil.copyfile(ROOT/'DEPENDENCIES.json',args.output/'MODULE_DEPENDENCIES.json')
 

@@ -87,6 +87,7 @@ std::unique_ptr<Module> openBuiltin(const fs::path& root, const fs::path& dll) {
     if (lower == "budoux.dll") factory = openBudouX;
     else if (lower == "charlotte.dll") factory = openCharlotte;
     else if (lower == "cocoa.dll") factory = openCocoa;
+    else if (lower == "kay.dll") factory = openKay;
     else if (lower == "mahjongutilcustom.dll") factory = openMahjongUtil;
     else if (lower == "mio.dll") factory = openConnect6;
     else if (lower == "sharo.dll") factory = openSharo;

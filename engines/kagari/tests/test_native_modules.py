@@ -63,7 +63,7 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 (root / 'snippet.lua').write_text('return 42')
                 (root / 'saori/fixture').mkdir(parents=True)
                 shutil.copy2(native_library, root / 'saori/fixture/fixture.dylib')
-                for name in ('budoux', 'charlotte', 'cocoa', 'os_detect', 'mio', 'sharo', 'TexasHoldemUtil'):
+                for name in ('budoux', 'charlotte', 'cocoa', 'kay', 'os_detect', 'mio', 'sharo', 'TexasHoldemUtil'):
                     folder = root / 'saori' / name
                     folder.mkdir()
                     (folder / (name + '.dll')).write_bytes(b'MZ')
@@ -256,6 +256,27 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 assert(quoridor('genMoves'):find('Result: 3\r\nValue0: 3,8\r\nValue1: 5,8\r\nValue2: 4,7', 1, true))
                 assert(quoridor('move', 'Argument1: 4\r\nArgument2: 7\r\n'):find('Result: True', 1, true))
                 assert(quoridor('teban'):find('Result: Player2', 1, true))
+
+                local kay = native('saori\\kay\\kay.dll')
+                local otherKay = native('saori\\kay\\kay.dll')
+                assert(kay:load('.') and otherKay:load('.'))
+                local function backgammon(module, command, ...)
+                    local wire = 'EXECUTE SAORI/1.0\r\nArgument0: '..command..'\r\n'
+                    for i, value in ipairs({...}) do
+                        wire = wire..'Argument'..i..': '..value..'\r\n'
+                    end
+                    return module:request(wire..'\r\n')
+                end
+                assert(backgammon(kay, 'init'):find('204 No Content', 1, true))
+                assert(backgammon(otherKay, 'init'):find('204 No Content', 1, true))
+                local opening = backgammon(kay, 'search', 20000, 6, 1)
+                local from1, die1, from2, die2 = opening:match('Value0: (%d+),(%d+)\r\nValue1: (%d+),(%d+)')
+                assert(tonumber(from1) > 0 and tonumber(from2) > 0 and tonumber(die1) + tonumber(die2) == 7)
+                assert(opening:find('Value2: 0,0\r\nValue3: 0,0\r\n', 1, true))
+                assert(backgammon(kay, 'move', from1, die1, 25, 6, 0, 0, 0, 0):find('Result: False', 1, true))
+                assert(backgammon(kay, 'search', 20000, 6, 1) == opening)
+                assert(backgammon(kay, 'move', from1, die1, from2, die2, 0, 0, 0, 0):find('Result: True', 1, true))
+                assert(backgammon(otherKay, 'search', 20000, 6, 1) == opening)
             ''')
             run(states[0], r'''
                 -- Legacy ghost wrappers omit internal_allocator; that must not
@@ -333,7 +354,8 @@ return 'SHIORI/3.0 200 OK\\r\\nValue: '..text..'\\r\\n\\r\\n' end}'''
                                  'relative_io', 'native_modules', 'lanes_legacy_settings_and_worker',
                                  'native_saori_abi', 'per_ghost_builtin_saori', 'builtin_saori_charset',
                                  'native_saori_precedence', 'cocoa_saori', 'connect6_saori', 'texas_holdem_saori', 'word2vec_saori',
-                                 'mahjong_util_saori', 'sharo_saori', 'charlotte_saori', 'missing_saori', 'load_failure_cwd']}))
+                                 'mahjong_util_saori', 'sharo_saori', 'charlotte_saori', 'kay_saori',
+                                 'missing_saori', 'load_failure_cwd']}))
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()

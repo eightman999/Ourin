@@ -23,6 +23,7 @@ public:
 std::unique_ptr<Module> openBudouX(const std::filesystem::path& directory);
 std::unique_ptr<Module> openCharlotte(const std::filesystem::path& directory);
 std::unique_ptr<Module> openCocoa(const std::filesystem::path& directory);
+std::unique_ptr<Module> openKay(const std::filesystem::path& directory);
 std::unique_ptr<Module> openConnect6(const std::filesystem::path& directory);
 std::unique_ptr<Module> openMahjongUtil(const std::filesystem::path& directory);
 std::unique_ptr<Module> openSharo(const std::filesystem::path& directory);

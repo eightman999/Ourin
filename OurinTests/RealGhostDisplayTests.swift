@@ -396,14 +396,25 @@ final class RealGhostDisplayTests: XCTestCase {
         XCTAssertEqual(images.map { $0.filepath.replacingOccurrences(of: "\\", with: "/") }, paths)
         guard images.count == paths.count else { return [] }
         let sourceText = model.text as NSString
+        let autoscroll = model.autoscrollEnabled
+        model.autoscrollEnabled = false
+        defer {
+            model.balloonImages = images
+            model.autoscrollEnabled = autoscroll
+        }
+        let view = try XCTUnwrap(window.contentView)
+        func captureAtStart() throws -> NSBitmapImageRep {
+            view.layoutSubtreeIfNeeded()
+            if let scroll = menuScrollView(in: view) {
+                scrollMenu(scroll, to: 0)
+                XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 1)
+            }
+            return try capture(window)
+        }
         // Wait for the dialogue to be restored after the blank capture.
         try await Task.sleep(for: .milliseconds(100))
-        if let view = window.contentView, let scroll = menuScrollView(in: view) {
-            scrollMenu(scroll, to: 0)
-        }
-        let original = try capture(window)
+        let original = try captureAtStart()
         let originalPixels = try pixelData(original)
-        defer { model.balloonImages = images }
         var evidence: [[String: Any]] = []
         for (index, path) in paths.enumerated() {
             let entry = images[index]
@@ -424,7 +435,7 @@ final class RealGhostDisplayTests: XCTestCase {
                 inlineTextOffset: offset, image: transparent)
             model.balloonImages = withoutImage
             try await Task.sleep(for: .milliseconds(100))
-            let without = try capture(window)
+            let without = try captureAtStart()
             XCTAssertEqual(without.pixelsWide, original.pixelsWide)
             XCTAssertEqual(without.pixelsHigh, original.pixelsHigh)
             let rendered = try pixelData(without) != originalPixels
@@ -670,7 +681,14 @@ final class RealGhostDisplayTests: XCTestCase {
             && ["", "P1", "P2", "P3", "P4", "DUMMY", "HIGHLIGHT"].contains(args[2])
         let quoridorWall = args[1].wholeMatch(of: #/(?:DUMMY_)?QUORIDOR_BAR_[HV]_[1-8]{2}/#) != nil
             && ["", "DUMMY", "BAR"].contains(args[2])
-        guard fifteenByFifteen || othello || quoridorPawn || quoridorWall else { return nil }
+        let backgammonPoint = args[1].wholeMatch(of: #/POINT(?:[0-9]|1[0-9]|2[0-5])/#) != nil
+            && (args[2].isEmpty || args[2].wholeMatch(of: #/[WB](?:[1-9]|1[0-5])/#) != nil)
+        let backgammonDice = args[1].wholeMatch(of: #/DICE[12]/#) != nil
+            && (args[2].isEmpty || args[2].wholeMatch(of: #/[WB][1-6]/#) != nil)
+        let backgammonHit = args[1].wholeMatch(of: #/(?:POINT(?:[0-9]|1[0-9]|2[0-5])|DICE[12])_DUMMY/#) != nil
+            && ["", "DUMMY"].contains(args[2])
+        guard fifteenByFifteen || othello || quoridorPawn || quoridorWall
+                || backgammonPoint || backgammonDice || backgammonHit else { return nil }
         return "\\![bind-noevent,\(args[1]),\(args[2]),\(args[3])]"
     }
 
