@@ -33,6 +33,27 @@ struct BalloonSelectionTests {
         }
     }
 
+    @Test(arguments: [16, 18, 24])
+    func configuredFontAppliesToNewAndExistingBalloons(size: Int) throws {
+        try withFixture { manager, base in
+            let directory = base.appendingPathComponent("balloon/colored")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try "charset,UTF-8\nname,Colored\nfont.height,\(size)\nfont.color.r,255\nfont.color.g,255\nfont.color.b,255\n"
+                .write(to: directory.appendingPathComponent("descript.txt"), atomically: true, encoding: .utf8)
+            let existing = manager.getBalloonVM(for: 0)
+            let styled = manager.getBalloonVM(for: 1)
+            styled.fontColor = .systemRed
+            styled.fontSize = 28
+
+            #expect(manager.activateBalloonDirectory(directory))
+            let fresh = manager.getBalloonVM(for: 2)
+            #expect(existing.fontColor == manager.balloonConfig?.fontColor)
+            #expect(fresh.fontColor == existing.fontColor)
+            #expect(fresh.fontSize == CGFloat(size) && existing.fontSize == CGFloat(size))
+            #expect(styled.fontColor == .systemRed && styled.fontSize == 28)
+        }
+    }
+
     @Test func explicitSelectionSurvivesStartupDefaultsAndMenuDecodesNames() throws {
         try withFixture { manager, base in
             let standard = try writeBalloon(name: "Standard", directory: base.appendingPathComponent("balloon/standard"))

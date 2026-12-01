@@ -160,6 +160,11 @@ final class RealGhostDisplayTests: XCTestCase {
             let vm = try XCTUnwrap(manager.balloonViewModels[scope])
             let text = vm.text
             XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if displayCase.expectedBalloonDirectory != nil {
+                let config = try XCTUnwrap(manager.balloonConfig)
+                XCTAssertEqual(vm.fontColor, config.fontColor)
+                XCTAssertEqual(vm.fontSize, CGFloat(config.fontHeight))
+            }
             try await verifyOnScreen(window, label: "Balloon \(scope)")
             let image = try capture(window, at: output.appendingPathComponent("balloon-\(scope).png"))
             // Keep the same window and layout visible while making its glyphs transparent.

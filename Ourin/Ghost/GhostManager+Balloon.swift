@@ -45,6 +45,8 @@ extension GhostManager {
         if let vm = balloonViewModels[scope] { return vm }
         let vm = BalloonViewModel()
         vm.scope = scope
+        vm.fontSize = CGFloat(balloonConfig?.fontHeight ?? 12)
+        vm.fontColor = balloonConfig?.fontColor ?? .textColor
         // アンカー装飾の既定値をバルーン設定（descript.txt の anchor.pen.color / anchor.font.color）から取る。
         vm.applyBalloonConfigAnchorDefaults(config: balloonConfig)
         // Initialize balloon ID from character view model
