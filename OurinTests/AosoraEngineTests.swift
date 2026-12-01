@@ -18,7 +18,7 @@ struct AosoraEngineTests {
         let dictionary = root.appendingPathComponent("ghost/master/蒼空")
         try FileManager.default.createDirectory(at: dictionary, withIntermediateDirectories: true)
         let example = Self.repository.appendingPathComponent("engines/aosora/example")
-        for file in ["ghost.asproj", "main.as"] {
+        for file in ["ghost.asproj", "main.as", "root-init.as"] {
             try FileManager.default.copyItem(at: example.appendingPathComponent(file), to: dictionary.appendingPathComponent(file))
         }
         return dictionary
@@ -41,6 +41,9 @@ struct AosoraEngineTests {
                 return try #require(ShioriWireCodec.parseResponse(answer))
             }
             #expect(try request("OnBoot").value == #"\0蒼空・桜鈴起動\e"#)
+            let initialization = try request("OnRootInitialized")
+            #expect(initialization.value == "root initialized")
+            #expect(initialization.headers?["ErrorLevel"] == nil)
             #expect(try request("OnEcho", ref: "表ソ・桜鈴😀").value == "表ソ・桜鈴😀")
             #expect(try request("OnUnknown", method: "NOTIFY").status == 204)
             #expect(loader.request("POST SHIORI/3.0\r\n\r\n")?.contains("400 Bad Request") == true)

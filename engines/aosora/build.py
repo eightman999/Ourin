@@ -80,6 +80,15 @@ def main():
         if original.count(before) != 1:
             raise ValueError("unexpected Aosora POSIX unload entrypoint")
         entrypoint.write_bytes(original.replace(before, after))
+        stack_header = source / "aosora-shiori/Interpreter/ScriptExecutor.h"
+        original_stack = stack_header.read_bytes()
+        before = b"\t\t\tparent(nullptr),\n\t\t\tleaveMode(LeaveMode::None),\n\t\t\tisTalkLineEnd(false),"
+        after = (b"\t\t\tparent(nullptr),\n\t\t\tleaveMode(LeaveMode::None),\n"
+                 b"\t\t\tloopDepth(0),\n\t\t\tloopMode(LoopMode::Normal),\n\t\t\ttryDepth(0),\n"
+                 b"\t\t\tisTalkLineEnd(false),")
+        if original_stack.count(before) != 1:
+            raise ValueError("unexpected Aosora root stack constructor")
+        stack_header.write_bytes(original_stack.replace(before, after))
         files = sorted((source / "aosora-shiori").rglob("*.cpp"))
         files += sorted((source / "aosora-shiori-dll").rglob("*.cpp"))
         files += sorted((source / "thirdparty/jsoncpp-1.9.6/src/lib_json").glob("*.cpp"))
@@ -118,7 +127,9 @@ def main():
             subprocess.run(["/usr/bin/lipo", "-create", *[str(p) for p in libraries], "-output", str(final)], check=True)
         else:
             shutil.copyfile(libraries[0], final)
-        subprocess.run(["/usr/bin/lipo", str(final), "-verify_arch", *architectures], check=True)
+        built_architectures = subprocess.check_output(["/usr/bin/lipo", "-archs", str(final)], text=True).split()
+        if set(built_architectures) != set(architectures):
+            raise ValueError(f"Unexpected architectures in Aosora output: {built_architectures}")
         final.with_suffix(".dylib.plist").write_bytes(plistlib.dumps({"OurinShioriABI": "aosora"}))
         shutil.copyfile(source / "license.txt", output / "LICENSE.aosora-local-use.txt")
         shutil.copyfile(source / "readme.md", output / "README.upstream.md")
@@ -127,10 +138,11 @@ def main():
         (output / "BUILD.json").write_text(json.dumps({
             "upstream": pin, "architectures": architectures, "abi": "aosora", "deployment_target": "13.0",
             "compiler": subprocess.check_output([args.cxx, "--version"], text=True).splitlines()[0],
-            "source_modifications": [pin["source_patch"]], "jsoncpp": "1.9.6 (vendored)",
+            "source_modifications": [pin["source_patch"], pin["root_stack_patch"]], "jsoncpp": "1.9.6 (vendored)",
             "debugger_md5": "upstream default disabled; no OpenSSL dependency",
             "sources": {str(p.relative_to(source)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files},
             "upstream_entrypoint_sha256": hashlib.sha256(original).hexdigest(),
+            "upstream_stack_header_sha256": hashlib.sha256(original_stack).hexdigest(),
             "artifact_sha256": hashlib.sha256(final.read_bytes()).hexdigest(),
         }, indent=2) + "\n")
         if diagnostics:

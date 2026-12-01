@@ -7,5 +7,6 @@
   "license_scope": "local-use-only",
   "dependency": "vendored thirdparty/jsoncpp-1.9.6",
   "abi": "aosora",
-  "source_patch": "Call Shiori::Unload before erasing a POSIX instance, matching the Windows entrypoint and preserving SaveData::Save."
+  "source_patch": "Call Shiori::Unload before erasing a POSIX instance, matching the Windows entrypoint and preserving SaveData::Save.",
+  "root_stack_patch": "Initialize the root stack loop and try state to the same defaults as child frames so source-level declarations execute to completion."
 }

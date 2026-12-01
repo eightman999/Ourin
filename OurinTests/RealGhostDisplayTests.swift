@@ -93,15 +93,31 @@ final class RealGhostDisplayTests: XCTestCase {
             .compactMap { $0[kCGWindowNumber as String] as? Int })
 
         var characters: [[String: Any]] = []
+        var visibleCharacters = 0
         for (scope, window) in manager.characterWindows.sorted(by: { $0.key < $1.key }) where window.isVisible {
             let vm = try XCTUnwrap(manager.characterViewModels[scope])
             let sourceImage = try XCTUnwrap(vm.image, "Scope \(scope) should have a decoded shell surface.")
             XCTAssertGreaterThan(sourceImage.size.width, 0)
             XCTAssertGreaterThan(sourceImage.size.height, 0)
             XCTAssertTrue(onScreen.contains(window.windowNumber), "Character \(scope) should be on screen.")
-            let image = try capture(window, at: output.appendingPathComponent("character-\(scope).png"))
-            XCTAssertTrue(hasVisiblePixels(image), "Character \(scope) rendered no visible pixels.")
+            var image = try capture(window)
+            var hasPixels = try hasVisiblePixels(try XCTUnwrap(image.cgImage))
+            if !hasPixels {
+                let source = try XCTUnwrap(sourceImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
+                if try hasVisiblePixels(source) {
+                    let deadline = ContinuousClock.now + .seconds(1)
+                    while !hasPixels, ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(50))
+                        image = try capture(window)
+                        hasPixels = try hasVisiblePixels(try XCTUnwrap(image.cgImage))
+                    }
+                    XCTAssertTrue(hasPixels, "Character \(scope) rendered no pixels from a nontransparent surface.")
+                }
+            }
+            if hasPixels { visibleCharacters += 1 }
+            try png(image).write(to: output.appendingPathComponent("character-\(scope).png"), options: .atomic)
             characters.append(["scope": scope, "surface": vm.currentSurfaceID,
+                               "visiblePixels": hasPixels,
                                "width": image.pixelsWide, "height": image.pixelsHigh])
         }
 
@@ -141,7 +157,7 @@ final class RealGhostDisplayTests: XCTestCase {
         ]
         let report = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
         try report.write(to: output.appendingPathComponent("display.json"), options: .atomic)
-        XCTAssertFalse(characters.isEmpty, "No character window was displayed.")
+        XCTAssertGreaterThan(visibleCharacters, 0, "No character window rendered visible pixels.")
         XCTAssertFalse(balloons.isEmpty, "No dialogue balloon was displayed.")
     }
 
@@ -176,15 +192,19 @@ final class RealGhostDisplayTests: XCTestCase {
         try XCTUnwrap(image.cgImage?.dataProvider?.data) as Data
     }
 
-    private func hasVisiblePixels(_ image: NSBitmapImageRep) -> Bool {
-        for y in stride(from: 0, to: image.pixelsHigh, by: 4) {
-            for x in stride(from: 0, to: image.pixelsWide, by: 4) {
-                if let color = image.colorAt(x: x, y: y), color.alphaComponent > 0.1 {
-                    return true
-                }
-            }
+    private func hasVisiblePixels(_ image: CGImage) throws -> Bool {
+        if [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return true }
+        let bytesPerRow = image.width * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * image.height)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(
+                data: bytes.baseAddress, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
-        return false
+        return stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] != 0 }
     }
 
     private static let replayTiming = SakuraScriptEngine.Token.command(name: "!", args: ["set", "timerinterval", "0"])
