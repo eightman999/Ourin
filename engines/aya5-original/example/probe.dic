@@ -1,0 +1,44 @@
+load
+{
+    ourin_phase = "loaded"
+}
+
+request
+{
+    _crlf = CHR(13) + CHR(10)
+    _value = ourin_phase
+    if "ID: version" _in_ _argv[0]
+    {
+        _value = GETSETTING(0)
+    }
+    elseif "ID: OnBoot" _in_ _argv[0]
+    {
+        _value = "\0原本の文で起動。\e"
+    }
+    elseif "ID: OnClose" _in_ _argv[0]
+    {
+        _value = "\0原本の文を終了。\-"
+    }
+    elseif "ID: OnSet" _in_ _argv[0]
+    {
+        _lines = SPLIT(_argv[0], _crlf)
+        foreach _lines; _line
+        {
+            if SUBSTR(_line, 0, 12) == "Reference0: "
+            {
+                ourin_phase = SUBSTR(_line, 12, STRLEN(_line))
+            }
+        }
+        _value = ourin_phase
+    }
+    elseif "ID: OnRegex" _in_ _argv[0]
+    {
+        _value = RE_REPLACE("2026-12", "([0-9]+)-([0-9]+)", "matched")
+    }
+    "SHIORI/3.0 200 OK" + _crlf + "Charset: Shift_JIS" + _crlf + "Value: " + _value + _crlf + _crlf
+}
+
+unload
+{
+    ourin_ended = "unloaded"
+}

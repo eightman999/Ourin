@@ -8,8 +8,10 @@ struct ShioriEnginePluginTests {
         let existing = ["kawari", "aktk", "dktrtk", "krht", "dnproxy", "kanahebi", "rosalind",
                         "miyojs", "aosora", "sana", "sanajk", "phiori", "emo-rs", "emo-rs-lua54",
                         "yaya", "aya", "nashi"]
-        let tkytk = realPluginDirectory.appendingPathComponent("tkytk.plugin/Contents/Resources/engine.json")
-        return FileManager.default.fileExists(atPath: tkytk.path) ? existing + ["tkytk"] : existing
+        let optional = ["tkytk", "aya5-original"].filter {
+            FileManager.default.fileExists(atPath: realPluginDirectory.appendingPathComponent("\($0).plugin/Contents/Resources/engine.json").path)
+        }
+        return existing + optional
     }
     private static var realPluginDirectory: URL {
         ProcessInfo.processInfo.environment["OURIN_ENGINE_PLUGIN_TEST_DIR"].map { URL(fileURLWithPath: $0) }
@@ -250,14 +252,20 @@ struct ShioriEnginePluginTests {
         let snapshots = try FileManager.default.contentsOfDirectory(at: master, includingPropertiesForKeys: nil)
             .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
             .map { ($0, try Data(contentsOf: $0)) }
-        let module = installed.descriptor.moduleNames.first ?? "emo.dll"
-        if id == "emo-rs" { try ShioriEnginePlugins.assign(engineID: id, to: root, root: pluginRoot) }
+        let module = id == "aya5-original" ? "aya5.dll" : (installed.descriptor.moduleNames.first ?? "emo.dll")
+        if id == "emo-rs" || id == "aya5-original" {
+            try ShioriEnginePlugins.assign(engineID: id, to: root, root: pluginRoot)
+        }
         let context = ShioriRuntimeLoadContext(ghostURL: root, ghostRoot: master, moduleName: module)
         #expect(ShioriEnginePlugins.matching(context: context)?.id == id)
         let runtime = try #require(ShioriRuntimeFactory.makeRuntime(context: context))
         defer { runtime.unload() }
         for _ in 0..<2 {
             try #require(runtime.load(context: context), "Real plugin \(id) must load")
+            if id == "aya5-original" {
+                #expect(runtime.kind == .shiolink)
+                #expect(runtime.request(method: "GET", id: "version", timeout: 5)?.value == "5.8.0.240")
+            }
             if id == "phiori" {
                 #expect(runtime.request(method: "NOTIFY", id: "ownerghostname", refs: ["probe"], timeout: 5) != nil)
             }
@@ -281,6 +289,9 @@ struct ShioriEnginePluginTests {
         OurinPaths.testBaseOverride = root
         defer { OurinPaths.testBaseOverride = previous }
         try ShioriEnginePlugins.install(from: Self.realPluginDirectory.appendingPathComponent("aya.plugin"))
+        if Self.realEngineIDs.contains("aya5-original") {
+            try ShioriEnginePlugins.install(from: Self.realPluginDirectory.appendingPathComponent("aya5-original.plugin"))
+        }
         let master = root.appendingPathComponent("ghost/master")
         let directory = master.appendingPathComponent("Engine")
         try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)
@@ -292,7 +303,7 @@ struct ShioriEnginePluginTests {
         #expect(runtime.kind == .native)
         defer { runtime.unload() }
         try #require(runtime.load(context: context))
-        #expect(runtime.request(method: "GET", id: "version", timeout: 5)?.value == "Tc607-2")
+        #expect(runtime.request(method: "GET", id: "version", timeout: 5)?.value == "Tc608-6")
         let text = "表ソ・半角ｶﾅ・①髙"
         #expect(runtime.request(method: "GET", id: "OnEcho", refs: [text], timeout: 5)?.value == text)
         runtime.unload()
@@ -317,7 +328,7 @@ struct ShioriEnginePluginTests {
         let compressor = Process()
         compressor.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         compressor.arguments = ["-c", "-k", "--keepParent",
-            repository.appendingPathComponent("build/engine-plugins/packages/kawari.plugin").path, archive.path]
+            Self.realPluginDirectory.appendingPathComponent("kawari.plugin").path, archive.path]
         try compressor.run(); compressor.waitUntilExit()
         try #require(compressor.terminationStatus == 0)
         let before = try Data(contentsOf: archive)

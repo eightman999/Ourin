@@ -639,7 +639,10 @@ struct YayaEmily4RegressionTests {
             #expect(resp?["ok"] as? Bool == true, "\(id)")
             #expect(resp?["status"] as? Int == 200, "\(id)")
             let value = resp?["value"] as? String ?? ""
-            #expect(value.contains("\\0") || value.contains("\\1"), "\(id) should return a Sakura Script: \(value)")
+            let tokens = SakuraScriptEngine().parse(script: value, expandEnvironment: false)
+            #expect(tokens.contains { if case .scope = $0 { true } else { false } },
+                    "\(id) should set a Sakura Script scope: \(value)")
+            #expect(SakuraScriptEngine.containsText(in: tokens), "\(id) should include dialogue: \(value)")
         }
     }
 

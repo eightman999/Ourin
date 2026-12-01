@@ -1,0 +1,25 @@
+{
+  "aya5": {
+    "version": "5.8.0.240",
+    "filename": "aya5_240.zip",
+    "url": "http://umeici.onjn.jp/files/aya5_240.zip",
+    "sha256": "91805a1dacd11ebe87c533667e460e756f0475696f95bc4c0b04b3b42129dd4a"
+  },
+  "boost_regex": {
+    "version": "1.92.0",
+    "filename": "boost-regex-1.92.0.tar.gz",
+    "url": "https://codeload.github.com/boostorg/regex/tar.gz/refs/tags/boost-1.92.0",
+    "sha256": "dbf86a09bc840aea69333f6b1f0bef870de6ac7b78a5e3a4c8eb4dbc6310bbae"
+  },
+  "boost_license": {
+    "filename": "BOOST-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/boostorg/boost/boost-1.92.0/LICENSE_1_0.txt",
+    "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+  },
+  "konnoayame": {
+    "version": "5.8",
+    "filename": "konnoayame_v5p8.nar",
+    "url": "http://umeici.onjn.jp/files/konnoayame_v5p8.nar",
+    "sha256": "f964e5ff6440b32b24d2b353c32b212c2b8ab4a948619b9e66129b3aa31dd5cb"
+  }
+}

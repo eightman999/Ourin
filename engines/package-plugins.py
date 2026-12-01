@@ -24,7 +24,7 @@ NAMES = {
     'sanajk': 'SanaJK', 'sana': 'Sana', 'phiori': 'phiori', 'aktk': 'aktk',
     'dktrtk': 'dktrtk', 'krht': 'krht', 'emo-rs': 'emo-rs (LuaJIT)',
     'emo-rs-lua54': 'emo-rs (Lua 5.4)', 'dnproxy': 'D.N.Proxy',
-    'kanahebi': 'Kanahebi', 'rosalind': 'Rosalind',
+    'kanahebi': 'Kanahebi', 'rosalind': 'Rosalind', 'aya5-original': '文 5.8（原本）',
 }
 
 
@@ -74,6 +74,8 @@ def package(stage: Path, entry: dict, output: Path, archive: bool) -> dict:
     if engine_id == 'rosalind':
         descriptor['moduleNames'] = ['rosalind.dll', 'SHIOLINK.dll']
         descriptor['markers'] = ['Ghost.csx']
+    if engine_id == 'aya5-original':
+        descriptor['limitations'] = '対象ゴーストに明示的に割り当てます。辞書パスと栞の通信はCP932です。'
     if entry['kind'] == 'development-sample':
         descriptor['moduleNames'] = []
         descriptor['limitations'] = '開発用のコンパイル済みサンプルです。任意のWindows DLLの代替にはなりません。'
