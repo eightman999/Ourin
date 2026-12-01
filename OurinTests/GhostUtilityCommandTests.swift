@@ -105,8 +105,10 @@ struct GhostUtilityCommandTests {
         #expect(manager.characterViewModels[0]?.alpha == 0.42)
     }
 
-    @Test @MainActor
-    func explicitNegativeSurfaceHidesAndClearsTheScope() async throws {
+    @Test(arguments: [NSSize(width: 32, height: 32), NSSize(width: 279, height: 161),
+                      NSSize(width: 370, height: 620)])
+    @MainActor
+    func explicitNegativeSurfaceHidesAndClearsTheScope(size: NSSize) async throws {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-negative-surface-test"))
         defer { _ = manager.shutdown() }
 
@@ -115,17 +117,22 @@ struct GhostUtilityCommandTests {
             Issue.record("Expected a lazily created scope 2 window and view model")
             return
         }
-        viewModel.image = NSImage(size: NSSize(width: 32, height: 32))
+        viewModel.image = NSImage(size: size)
         viewModel.currentSurfaceID = 7
+        window.setContentSize(size)
         window.orderFront(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        let visibleFrame = window.frame
 
         manager.currentScope = 2
         manager.updateSurface(id: -1)
         try await Task.sleep(nanoseconds: 50_000_000)
 
         #expect(viewModel.image == nil)
+        #expect(viewModel.lastSurfaceSize == size)
         #expect(viewModel.currentSurfaceID == -1)
         #expect(window.isVisible == false)
+        #expect(window.frame == visibleFrame)
     }
 
     @Test @MainActor

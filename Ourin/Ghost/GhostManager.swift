@@ -9,7 +9,12 @@ import AVFoundation
 
 /// ViewModel for the character view.
 class CharacterViewModel: ObservableObject {
-    @Published var image: NSImage?
+    @Published var image: NSImage? {
+        didSet {
+            if let image { lastSurfaceSize = image.size }
+        }
+    }
+    private(set) var lastSurfaceSize: CGSize?
     @Published var currentSurfaceID: Int = 0
 
     // Visual effects state (persists until ghost terminates)
