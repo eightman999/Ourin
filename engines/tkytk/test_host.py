@@ -78,6 +78,43 @@ class HostTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, self.expected(ERROR, ERROR, ERROR, ERROR, response(r"\01\e")))
 
+    def test_legacy_request_table_and_encoding_globals(self):
+        program = r"""
+function load()
+    local value = "桜鈴"
+    for _, charset in ipairs({"Shift_JIS", "EUC-JP", "ISO-2022-JP"}) do
+        local encoded = assert(encoding(value, "UTF-8", charset))
+        assert(encoded ~= value and conv_enc(encoded, charset, "UTF-8") == value)
+    end
+    assert(encoding("sample", "unsupported", "UTF-8") == nil)
+    assert(encoding(string.char(255), "UTF-8", "UTF-8") == nil)
+    return true
+end
+function request(wire)
+    local frame = reqparse(wire)
+    local value = frame.command .. " " .. frame.version
+    if frame.Reference0 then
+        value = value .. "|" .. assert(encoding(frame.Reference0, frame.Charset, "UTF-8"))
+    end
+    return "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nValue: " .. value .. "\r\n\r\n"
+end
+function unload() return true end
+"""
+        (self.root / "index.lua").write_text(program, encoding="utf-8")
+        frames = [
+            b"GET Version SHIORI/2.6\r\n\r\n",
+            request("OnEcho", reference="桜: 鈴", charset="Shift_JIS"),
+            b"NOTIFY SHIORI/3.0\r\nReference0: \r\nCharset: UTF-8\r\n\r\n",
+            b"BROKEN\r\n\r\n",
+            b"GET SHIORI/3.0\r\n\r\n",
+        ]
+        result = self.invoke(frames)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.expected(
+            response("GET Version SHIORI/2.6"), response("GET SHIORI/3.0|桜: 鈴"),
+            response("NOTIFY SHIORI/3.0|"), ERROR, response("GET SHIORI/3.0"),
+        ))
+
     def test_incomplete_frame_runs_unload(self):
         result = self.invoke([request("OnBoot"), b"GET SHIORI/3.0\r\n"], finish=b"")
         self.assertEqual(result.returncode, 7, result.stderr)
@@ -85,7 +122,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual((self.root / "counter.txt").read_text(), "1\n")
 
     def test_failed_load_cannot_reply_to_requests(self):
-        for program in ("broken Lua }", "function load() return false end"):
+        for program in ("broken Lua }", "function load() return false end", "function load() end"):
             with self.subTest(program=program):
                 (self.root / "index.lua").write_text(program, encoding="utf-8")
                 result = self.invoke([request("version")])

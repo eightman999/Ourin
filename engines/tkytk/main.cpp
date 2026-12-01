@@ -1,5 +1,6 @@
 #include <lua.hpp>
 
+#include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
 #include <iconv.h>
@@ -70,22 +71,114 @@ ProtocolPipe openProtocolPipe() {
     return {nullptr, std::fclose};
 }
 
+std::optional<std::string> transcode(std::string_view text, const char* from, const char* to) {
+    if (!from || !to || text.size() > maxMessageBytes) return std::nullopt;
+    const iconv_t converter = iconv_open(to, from);
+    if (converter == reinterpret_cast<iconv_t>(-1)) return std::nullopt;
+
+    std::string result;
+    char* input = const_cast<char*>(text.data());
+    size_t unread = text.size();
+    while (true) {
+        char buffer[4096];
+        char* output = buffer;
+        size_t space = sizeof(buffer);
+        const bool flushing = unread == 0;
+        const size_t status = flushing ? iconv(converter, nullptr, nullptr, &output, &space)
+                                       : iconv(converter, &input, &unread, &output, &space);
+        const size_t produced = sizeof(buffer) - space;
+        if (produced > maxMessageBytes - result.size() || (status == size_t(-1) && errno != E2BIG)) break;
+        result.append(buffer, produced);
+        if (flushing && status != size_t(-1)) {
+            iconv_close(converter);
+            return result;
+        }
+    }
+    iconv_close(converter);
+    return std::nullopt;
+}
+
+const char* legacyEncodingName(std::string_view name) {
+    if (name.size() > 16) return nullptr;
+    std::string normalized(name);
+    for (char& byte : normalized) {
+        if (byte >= 'a' && byte <= 'z') byte = byte - 'a' + 'A';
+    }
+    if (normalized == "UTF-8" || normalized == "UTF8") return "UTF-8";
+    if (normalized == "SHIFT_JIS" || normalized == "CP932" || normalized == "WINDOWS-31J") return "CP932";
+    if (normalized == "EUC-JP") return "EUC-JP";
+    if (normalized == "ISO-2022-JP") return "ISO-2022-JP";
+    return nullptr;
+}
+
+std::string_view luaString(lua_State* state, int index) {
+    size_t size = 0;
+    const char* bytes = luaL_checklstring(state, index, &size);
+    return {bytes, size};
+}
+
+int legacyEncoding(lua_State* state) {
+    const auto text = luaString(state, 1);
+    const auto from = luaString(state, 2);
+    const auto to = luaString(state, 3);
+    const auto result = transcode(text, legacyEncodingName(from), legacyEncodingName(to));
+    if (result) lua_pushlstring(state, result->data(), result->size());
+    else lua_pushnil(state);
+    return 1;
+}
+
+std::string_view nextLegacyLine(std::string_view& text) {
+    const size_t newline = text.find('\n');
+    if (newline == text.npos) {
+        return std::exchange(text, {});
+    }
+    std::string_view line = text.substr(0, newline);
+    text.remove_prefix(newline + 1);
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    return line;
+}
+
+void setLegacyField(lua_State* state, std::string_view key, std::string_view value) {
+    lua_pushlstring(state, key.data(), key.size());
+    lua_pushlstring(state, value.data(), value.size());
+    lua_rawset(state, -3);
+}
+
+int legacyRequestTable(lua_State* state) {
+    auto wire = luaString(state, 1);
+    if (wire.size() > maxMessageBytes || wire.find('\0') != wire.npos) {
+        return luaL_error(state, "invalid SHIORI request");
+    }
+    const auto firstLine = nextLegacyLine(wire);
+    const size_t separator = firstLine.rfind(' ');
+    if (separator == 0 || separator == firstLine.npos ||
+        firstLine.substr(separator + 1, 7) != "SHIORI/") {
+        return luaL_error(state, "invalid SHIORI request line");
+    }
+
+    lua_newtable(state);
+    setLegacyField(state, "command", firstLine.substr(0, separator));
+    setLegacyField(state, "version", firstLine.substr(separator + 1));
+    while (!wire.empty()) {
+        const auto line = nextLegacyLine(wire);
+        if (line.empty()) break;
+        const size_t colon = line.find(':');
+        if (colon == 0 || colon == line.npos) continue;
+        auto value = line.substr(colon + 1);
+        const size_t start = value.find_first_not_of(" \t");
+        value.remove_prefix(start == value.npos ? value.size() : start);
+        setLegacyField(state, line.substr(0, colon), value);
+    }
+    return 1;
+}
+
 // SHIOLINK may send CP932 filesystem names. Darwin and Lua IO need UTF-8.
 bool decodeLoadPath(std::string& directory, bool cp932) {
     if (directory.empty() || directory.front() != '/' || directory.find('\0') != directory.npos) return false;
     if (cp932) {
-        const iconv_t encoding = iconv_open("UTF-8", "CP932");
-        if (encoding == reinterpret_cast<iconv_t>(-1)) return false;
-        std::string converted(directory.size() * 4, '\0');
-        char* input = directory.data();
-        char* output = converted.data();
-        size_t inputSize = directory.size();
-        size_t outputSize = converted.size();
-        const bool ok = iconv(encoding, &input, &inputSize, &output, &outputSize) != size_t(-1) && inputSize == 0;
-        iconv_close(encoding);
-        if (!ok) return false;
-        converted.resize(converted.size() - outputSize);
-        directory = std::move(converted);
+        auto converted = transcode(directory, "CP932", "UTF-8");
+        if (!converted) return false;
+        directory = std::move(*converted);
     }
     if (directory.back() != '/') directory.push_back('/');
     return true;
@@ -99,6 +192,9 @@ public:
         state_.reset(luaL_newstate());
         if (!state_) return false;
         luaL_openlibs(state_.get());
+        lua_register(state_.get(), "reqparse", legacyRequestTable);
+        lua_register(state_.get(), "encoding", legacyEncoding);
+        lua_register(state_.get(), "conv_enc", legacyEncoding);
         lua_getglobal(state_.get(), "package");
         lua_pushstring(state_.get(), (directory + "?.lua").c_str());
         lua_setfield(state_.get(), -2, "path");
