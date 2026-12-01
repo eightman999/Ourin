@@ -1,5 +1,5 @@
 ; z3 scripts/prove_invariants.smt2
-; Each query asks for a counterexample. Expected output: unsat, unsat.
+; Each query asks for a counterexample. Expected output: three unsat results.
 (set-logic QF_LIA)
 
 ; GhostManager+Window.swift, clampToVisibleScreens: both axes use the same
@@ -34,6 +34,7 @@
 (declare-const inputCount Int)
 (define-fun written () Int (minI inputCount (- capacity 5)))
 (define-fun terminator () Int (+ 4 written))
+(push)
 (assert (and (<= 5 capacity 4294967300) (<= 0 inputCount 9223372036854775807)))
 (assert (not (and
     (<= 0 written 4294967295)
@@ -41,4 +42,27 @@
     (< terminator capacity)
     (=> (<= inputCount (- capacity 5)) (= written inputCount))
     (=> (> inputCount (- capacity 5)) (= terminator (- capacity 1))))))
+(check-sat)
+(pop)
+
+; GhostManager.swift, BalloonViewModel.transformedBoundary(_:deletion:).
+; Remapping a removed text interval preserves boundary order and the
+; ordering of each boundary relative to any surviving UTF-16 code unit.
+(declare-const oldLength Int)
+(declare-const deletionStart Int)
+(declare-const deletionEnd Int)
+(declare-const firstBoundary Int)
+(declare-const secondBoundary Int)
+(declare-const survivor Int)
+(define-fun removedLength () Int (- deletionEnd deletionStart))
+(define-fun remap ((offset Int)) Int
+    (ite (<= offset deletionStart) offset
+        (ite (>= offset deletionEnd) (- offset removedLength) deletionStart)))
+(assert (and (<= 0 deletionStart) (< deletionStart deletionEnd) (<= deletionEnd oldLength)
+             (<= 0 firstBoundary secondBoundary oldLength)
+             (<= 0 survivor) (< survivor oldLength)
+             (or (< survivor deletionStart) (>= survivor deletionEnd))))
+(assert (not (and
+    (<= 0 (remap firstBoundary) (remap secondBoundary) (- oldLength removedLength))
+    (= (<= firstBoundary survivor) (<= (remap firstBoundary) (remap survivor))))))
 (check-sat)

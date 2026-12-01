@@ -1680,4 +1680,77 @@ struct FontCommandExecutionTests {
         #expect(vm.fontStrike)
         #expect(!vm.fontUnderline)
     }
+
+    @Test func resolvesFontFallbacksAndMovesScriptGlyphsRelativeToBaseline() throws {
+        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-font-fallbacks"))
+        defer { _ = manager.shutdown() }
+        let vm = manager.getBalloonVM(for: 0)
+        let fallback = try #require(NSFont(name: "Helvetica", size: 12))
+
+        apply(manager, ["name", "ourin-missing-font", "Helvetica"])
+        #expect(vm.textStyle.namedFont?.fontName == fallback.fontName)
+        apply(manager, ["name", "ourin-missing-font"])
+        #expect(vm.textStyle.namedFont == nil)
+        #expect(vm.textFont.pointSize == 12)
+
+        apply(manager, ["sup", "true"])
+        #expect(vm.textStyle.pointSize < 12)
+        #expect(vm.textStyle.baselineOffset > 0)
+        apply(manager, ["sub", "true"])
+        #expect(vm.textStyle.pointSize < 12)
+        #expect(vm.textStyle.baselineOffset < 0)
+        #expect(!vm.fontSuperscript)
+        apply(manager, ["default"])
+        #expect(vm.textStyle.baselineOffset == 0)
+        #expect(vm.textStyle.pointSize == 12)
+    }
+
+    @Test(arguments: ["A", "♠", "😀", "葛󠄀", "e\u{301}"])
+    func playbackKeepsFontChangesAtUTF16Offsets(first: String) async throws {
+        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-font-style-ranges"))
+        defer { _ = manager.shutdown() }
+        #expect(manager.balloonViewModels[0] == nil)
+        manager.runTranslatedScript(
+            #"\0\![set,timerinterval,0]\f[color,red]"# + first
+                + #"\f[color,blue]\f[bold,true]\f[height,24]\f[shadowcolor,green]\f[shadowstyle,offset]乙\f[default]丙\f[color,yellow]\e"#
+        )
+        try await waitForPlaybackToStop(manager)
+        let vm = try #require(manager.balloonViewModels[0])
+        #expect(vm.text == first + "乙丙")
+        let length = first.utf16.count
+        let spans = vm.styledTextRanges(in: NSRange(location: 0, length: vm.text.utf16.count))
+        #expect(spans.map(\.range) == [NSRange(location: 0, length: length), NSRange(location: length, length: 1),
+                                      NSRange(location: length + 1, length: 1)])
+        #expect(spans.map(\.style.color) == [.red, .blue, .textColor])
+        #expect(spans.map(\.style.size) == [12, 24, 12])
+        #expect(spans.map(\.style.weight) == [.regular, .bold, .regular])
+        #expect(spans.map(\.style.shadow) == [.none, .offset, .none])
+        #expect(vm.textStyle(at: length + 2).color == .yellow)
+    }
+
+    @Test func textDeletionKeepsStylesOfSurvivingCharacters() {
+        let characters = ["a", "😀", "葛󠄀", "e\u{301}", "乙"]
+        let colors: [NSColor] = [.red, .blue, .green, .blue, .red]
+        for start in characters.indices {
+            for end in (start + 1)...characters.count {
+                let vm = BalloonViewModel()
+                for (character, color) in zip(characters, colors) {
+                    let previous = vm.textStyle
+                    vm.fontColor = color
+                    vm.recordTextStyleChange(from: previous)
+                    vm.text += character
+                }
+                vm.clearCharacters(end - start, start: start)
+                let remaining = characters.indices.filter { !((start..<end).contains($0)) }
+                #expect(vm.text == remaining.map { characters[$0] }.joined())
+                var offset = 0
+                for index in remaining {
+                    #expect(vm.textStyle(at: offset).color == colors[index])
+                    offset += characters[index].utf16.count
+                }
+                vm.text += "x"
+                #expect(vm.textStyle(at: offset).color == .red)
+            }
+        }
+    }
 }

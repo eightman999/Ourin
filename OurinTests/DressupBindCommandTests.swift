@@ -215,6 +215,46 @@ struct DressupBindTests {
         #expect(manager.eventLog == ["changed:head:ribbon:0", "info"])
     }
 
+    @MainActor @Test(arguments: [0, 5, 8])
+    func staticBindContributesCollisionWhileSelected(scope: Int) async throws {
+        let manager = RecordingGhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-static-bind-collision"))
+        defer { manager.shutdown() }
+        let surfaces = """
+        surface0
+        {
+            animation7.interval,bind
+            animation7.pattern0,overlay,-1,0,0,0
+            animation7.collision0,10,10,25,25,LegalMove
+            collision0,10,10,25,25,Board
+        }
+        surface1
+        {
+            animation7.interval,bind
+            animation7.pattern0,overlay,-1,0,0,0
+            animation7.collision0,10,10,25,25,OtherSurface
+        }
+        """
+        manager.characterViewModels[scope] = CharacterViewModel()
+        manager.parsedSurfaceDefs = SerikoParser.parseSurfaces(surfaces)
+        manager.animationEngine.loadAnimations(surfaceID: 0, content: surfaces)
+        manager.animationEngine.loadAnimations(surfaceID: 1, content: surfaces)
+        manager.dressupBindGroupsByScope[scope] = [
+            7: .init(scope: scope, bindGroupID: 7, category: "highlight", part: "square", thumbnail: nil, isDefault: false)
+        ]
+        let point = CGPoint(x: 20, y: 20)
+        #expect(manager.collisionRegionName(at: point, scope: scope) == "Board")
+        #expect(manager.collectCollisionNames(params: [String(scope)]) == "Board")
+
+        manager.handleBindDressup(category: "highlight", part: "square", value: "1", scope: scope, emitEvents: false, emitInfo: false)
+        try await waitUntil { manager.collisionRegionName(at: point, scope: scope) == "LegalMove" }
+        #expect(manager.collectCollisionNames(params: [String(scope)]) == "LegalMove,Board")
+        #expect(manager.collectCollisionNames(params: [String(scope), "1"]).isEmpty)
+
+        manager.handleBindDressup(category: "highlight", part: "square", value: "0", scope: scope, emitEvents: false, emitInfo: false)
+        try await waitUntil { manager.collisionRegionName(at: point, scope: scope) == "Board" }
+        #expect(manager.collectCollisionNames(params: [String(scope)]) == "Board")
+    }
+
     @MainActor @Test
     func bindOmittedValueTogglesCurrentState() async throws {
         let manager = RecordingGhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-bind-3"))

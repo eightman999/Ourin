@@ -749,8 +749,11 @@ extension GhostManager {
     /// 現在のサーフェスのコリジョン領域に、与えられたウィンドウ座標の点が含まれる場合はその領域名を返す。
     /// サーフェス座標系=ウィンドウ座標系として扱う（将来的に拡張時はスケール/オフセットを考慮）。
     func collisionRegionName(at pointInWindow: CGPoint, scope: Int) -> String? {
-        guard let vm = characterViewModels[scope] else { return nil }
-        let surfaceID = vm.currentSurfaceID
+        guard let surfaceID = characterViewModels[scope]?.currentSurfaceID else { return nil }
+        return collisionRegions(for: scope, surfaceID: surfaceID).first { $0.contains(pointInWindow) }?.name
+    }
+
+    func collisionRegions(for scope: Int, surfaceID: Int) -> [CollisionRegion] {
         var activeAnimationIDs = activeAnimationIDsByScope[scope] ?? []
         if scope == currentScope {
             // Keep the hit-test in sync with the actual executors even during
@@ -759,15 +762,10 @@ extension GhostManager {
             activeAnimationIDs.formUnion(serikoExecutor.activeAnimations.keys)
             activeAnimationIDs.formUnion(animationEngine.activeAnimationIDs)
         }
-        let regions = animationEngine.getCollisions(
-            for: surfaceID,
-            activeAnimationIDs: activeAnimationIDs
-        )
-        for region in regions {
-            if region.contains(pointInWindow) {
-                return region.name
-            }
+        // Plain bind animations are displayed as static overlays outside the executors.
+        if let vm = characterViewModels[scope], vm.currentSurfaceID == surfaceID {
+            activeAnimationIDs.formUnion(vm.displayedStaticBindAnimations)
         }
-        return nil
+        return animationEngine.getCollisions(for: surfaceID, activeAnimationIDs: activeAnimationIDs)
     }
 }

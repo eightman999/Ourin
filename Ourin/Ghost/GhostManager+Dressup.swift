@@ -369,9 +369,11 @@ extension GhostManager {
         guard let vm = characterViewModels[scope] else { return }
         let enabled = enabledDressupAnimationIDs(for: scope)
         vm.overlays.removeAll { $0.id.hasPrefix("dressup_seriko_") }
+        vm.displayedStaticBindAnimations.removeAll(keepingCapacity: true)
         guard let definitions = parsedSurfaceDefs[vm.currentSurfaceID]?.animations else { return }
         for id in enabled.sorted() {
             guard let definition = definitions[id], definition.interval.components == [.bind] else { continue }
+            vm.displayedStaticBindAnimations.insert(id)
             for (index, pattern) in definition.patterns.enumerated() {
                 guard pattern.surfaceID >= 0,
                       let image = loadImage(surfaceId: pattern.surfaceID, scope: scope) else { continue }

@@ -51,6 +51,7 @@ class CharacterViewModel: ObservableObject {
     
     // Dressup bindings
     var dressupBindings: [String: [String: String]] = [:] // category -> part -> value
+    var displayedStaticBindAnimations: Set<Int> = []
 
     // Dressup parts
     @Published var dressupParts: [DressupPart] = []
@@ -101,6 +102,63 @@ class BalloonViewModel: ObservableObject {
         let firstLine: Int
     }
     private var textPositions: [TextPosition] = []
+    private var textStyleBoundaries: [TextStyleBoundary] = []
+
+    private struct TextStyleBoundary {
+        let offset: Int
+        let style: TextStyle
+    }
+
+    struct StyledTextRange {
+        let range: NSRange
+        let style: TextStyle
+    }
+
+    struct TextStyle: Equatable {
+        let name: String
+        let size: CGFloat
+        let weight: Font.Weight
+        let italic: Bool
+        let underline: Bool
+        let strike: Bool
+        let subscripted: Bool
+        let superscripted: Bool
+        let color: NSColor
+        let shadowColor: NSColor
+        let shadow: BalloonShadowStyle
+        let outlineWidth: CGFloat
+
+        var pointSize: CGFloat {
+            guard size.isFinite, size > 0 else { return 1 }
+            return (subscripted || superscripted) ? size * 0.85 : size
+        }
+
+        var namedFont: NSFont? {
+            for candidate in name.split(separator: ",") {
+                if let font = NSFont(name: candidate.trimmingCharacters(in: .whitespaces), size: pointSize) {
+                    return font
+                }
+            }
+            return nil
+        }
+
+        var baselineOffset: CGFloat {
+            if subscripted { return -size * 0.2 }
+            return superscripted ? size * 0.2 : 0
+        }
+
+        var measurementFont: NSFont {
+            let font: NSFont
+            if let namedFont {
+                font = weight == .bold ? NSFontManager.shared.convert(namedFont, toHaveTrait: .boldFontMask) : namedFont
+            } else {
+                font = .systemFont(ofSize: pointSize, weight: weight == .bold ? .bold : .regular)
+            }
+            return italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+        }
+
+        var castsShadow: Bool { shadow != .none && shadowColor != .clear }
+    }
 
     // Balloon offset for \![set,balloonoffset,...] command
     @Published var balloonOffsetX: CGFloat = 0
@@ -194,7 +252,7 @@ class BalloonViewModel: ObservableObject {
         case bottom
     }
 
-    enum BalloonShadowStyle {
+    enum BalloonShadowStyle: Hashable {
         case none
         case offset
         case outline
@@ -256,6 +314,7 @@ class BalloonViewModel: ObservableObject {
     func resetBalloonContent() {
         text = ""
         textPositions.removeAll()
+        textStyleBoundaries.removeAll()
         cursorX = 0
         cursorY = 0
         // \c / 新規スクリプト開始では、本文に貼り付けた画像も同時に消去する。
@@ -500,13 +559,81 @@ class BalloonViewModel: ObservableObject {
         resetCurrentLineAlignment()
     }
 
-    var textFont: NSFont {
-        let size = (fontSubscript || fontSuperscript) ? fontSize * 0.85 : fontSize
-        return NSFont(name: fontName, size: size) ?? NSFont.systemFont(ofSize: size)
+    var textStyle: TextStyle {
+        TextStyle(name: fontName, size: fontSize, weight: fontWeight, italic: fontItalic,
+                  underline: fontUnderline, strike: fontStrike, subscripted: fontSubscript,
+                  superscripted: fontSuperscript, color: fontColor, shadowColor: shadowColor,
+                  shadow: shadowStyle, outlineWidth: outlineWidth)
     }
 
+    var hasTextShadow: Bool {
+        textStyle.castsShadow || textStyleBoundaries.contains { $0.style.castsShadow }
+    }
+
+    /// Each boundary is a UTF-16 start offset. Changes at the same offset apply only once.
+    func recordTextStyleChange(from previous: TextStyle) {
+        let current = textStyle
+        guard current != previous, !text.isEmpty else { return }
+        if textStyleBoundaries.isEmpty {
+            textStyleBoundaries.append(TextStyleBoundary(offset: 0, style: previous))
+        }
+        let offset = text.utf16.count
+        if textStyleBoundaries.last?.offset == offset { textStyleBoundaries.removeLast() }
+        if textStyleBoundaries.last?.style != current {
+            textStyleBoundaries.append(TextStyleBoundary(offset: offset, style: current))
+        }
+    }
+
+    private func styleIndex(at offset: Int) -> Int? {
+        guard !textStyleBoundaries.isEmpty else { return nil }
+        var lower = 0
+        var upper = textStyleBoundaries.count
+        while lower + 1 < upper {
+            let middle = lower + (upper - lower) / 2
+            if textStyleBoundaries[middle].offset <= offset {
+                lower = middle
+            } else {
+                upper = middle
+            }
+        }
+        return lower
+    }
+
+    func textStyle(at offset: Int) -> TextStyle {
+        styleIndex(at: offset).map { textStyleBoundaries[$0].style } ?? textStyle
+    }
+
+    func styledTextRanges(in range: NSRange) -> [StyledTextRange] {
+        guard range.length > 0 else { return [] }
+        guard let first = styleIndex(at: range.location) else {
+            return [StyledTextRange(range: range, style: textStyle)]
+        }
+        let end = NSMaxRange(range)
+        var start = range.location
+        var index = first
+        var runs: [StyledTextRange] = []
+        while start < end {
+            let next = index + 1 < textStyleBoundaries.count ? min(end, textStyleBoundaries[index + 1].offset) : end
+            runs.append(StyledTextRange(range: NSRange(location: start, length: next - start),
+                                        style: textStyleBoundaries[index].style))
+            start = next
+            index += 1
+        }
+        return runs
+    }
+
+    var textFont: NSFont { textStyle.measurementFont }
+
     var textLineHeight: CGFloat {
-        let font = textFont
+        Self.lineHeight(for: textFont)
+    }
+
+    func textLineHeight(at offset: Int, defaultHeight: CGFloat) -> CGFloat {
+        guard let index = styleIndex(at: offset) else { return defaultHeight }
+        return Self.lineHeight(for: textStyleBoundaries[index].style.measurementFont)
+    }
+
+    private static func lineHeight(for font: NSFont) -> CGFloat {
         return font.ascender + abs(font.descender) + font.leading
     }
 
@@ -516,7 +643,19 @@ class BalloonViewModel: ObservableObject {
         let origin = textPositions.last?.origin ?? .zero
         let tail = source.substring(from: offset).components(separatedBy: "\n")
         let last = tail.last ?? ""
-        let width = (last as NSString).size(withAttributes: [.font: font]).width
+        let length = last.utf16.count
+        let width: CGFloat
+        if textStyleBoundaries.isEmpty || length == 0 {
+            width = (last as NSString).size(withAttributes: [.font: font]).width
+        } else {
+            let start = source.length - length
+            let styled = NSMutableAttributedString(string: last)
+            for run in styledTextRanges(in: NSRange(location: start, length: length)) {
+                styled.addAttribute(.font, value: run.style.measurementFont,
+                                    range: NSRange(location: run.range.location - start, length: run.range.length))
+            }
+            width = styled.size().width
+        }
         guard tail.count > 1 else { return CGPoint(x: origin.x + width, y: origin.y) }
         let line = lineIndex(in: source, at: offset)
         let advances = (1..<tail.count).reduce(CGFloat(0)) { $0 + leadingAdvance(forLineIndex: line + $1) }
@@ -654,6 +793,7 @@ class BalloonViewModel: ObservableObject {
 
         if text.isEmpty {
             textPositions.removeAll()
+            textStyleBoundaries.removeAll()
             cursorX = 0
             cursorY = 0
         } else {
@@ -661,6 +801,18 @@ class BalloonViewModel: ObservableObject {
                 let offset = transformedBoundary(position.offset, deletion: safeRange)
                 if result.last?.offset == offset { result.removeLast() }
                 result.append(TextPosition(offset: offset, origin: position.origin))
+            }
+            textStyleBoundaries = textStyleBoundaries.reduce(into: []) { result, boundary in
+                let offset = transformedBoundary(boundary.offset, deletion: safeRange)
+                if result.last?.offset == offset { result.removeLast() }
+                if result.last?.style != boundary.style {
+                    result.append(TextStyleBoundary(offset: offset, style: boundary.style))
+                }
+            }
+            // Deleting the suffix can expose a different style at the cursor. New text
+            // continues with the current script style.
+            if let last = textStyleBoundaries.last {
+                recordTextStyleChange(from: last.style)
             }
         }
 
@@ -1239,6 +1391,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var pendingPluginTalkAfter: PluginTalkNotificationContext?
     var isEmittingPluginTalk = false
     var currentScriptIsPluginOrigin = false
+    var sstpEventCommunicator: (any SSTPEventCommunicator)?
     /// 直近にスクリプトを送ってきたプラグインの ID（選択肢・アンカーの横流し先。不明なら全プラグイン）。
     var pluginScriptOriginID: String?
 
@@ -4408,7 +4561,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 let subcmd = args[0].lowercased()
                 playbackQueue.append(.deferredCommand { [weak self] in
                     guard let self else { return }
-                    guard let vm = self.balloonViewModels[self.currentScope] else { return }
+                    let vm = self.getBalloonVM(for: self.currentScope)
+                    let previousStyle = vm.textStyle
+                    defer { vm.recordTextStyleChange(from: previousStyle) }
                     
                     switch subcmd {
                     case "align":

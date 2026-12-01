@@ -176,8 +176,10 @@ extension GhostManager {
         activeBalloonDirectoryURL = directory
         let refresh = {
             for (scope, vm) in self.balloonViewModels {
+                let previousStyle = vm.textStyle
                 if vm.fontSize == previousFontSize { vm.fontSize = CGFloat(config.fontHeight) }
                 if vm.fontColor == previousFontColor { vm.fontColor = config.fontColor }
+                vm.recordTextStyleChange(from: previousStyle)
                 vm.applyBalloonConfigAnchorDefaults(config: config)
                 guard let controller = self.balloonWindows[scope]?.contentViewController as? NSHostingController<BalloonView> else { continue }
                 controller.rootView = BalloonView(

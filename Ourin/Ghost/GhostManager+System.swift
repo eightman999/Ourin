@@ -437,6 +437,11 @@ enum SSTPEventDeliveryResult: Equatable {
     case failure(reason: String)
 }
 
+protocol SSTPEventCommunicator: Sendable {
+    func runningGhostNames() -> [String]
+    func send(request: String, waitForResponse: Bool) -> SSTPEventDeliveryResult
+}
+
 struct ParsedSSTPResponse: Equatable {
     let statusCode: Int
     let status: String?
@@ -846,6 +851,7 @@ extension GhostManager: NSWindowDelegate {
         security: ShioriSecurityContext = .local,
         completion: ((SSTPEventDeliveryResult) -> Void)? = nil
     ) {
+        let communicator = sstpEventCommunicator
         DispatchQueue.global(qos: .utility).async {
             let request = Self.makeSSTPEventRequest(
                 method: method,
@@ -854,7 +860,8 @@ extension GhostManager: NSWindowDelegate {
                 receiverGhostName: receiverGhostName,
                 security: security
             )
-            let result = self.sendSSTPToLocalhost(
+            let result = communicator?.send(request: request, waitForResponse: completion != nil)
+                ?? self.sendSSTPToLocalhost(
                 request: request,
                 waitForResponse: completion != nil
             )
@@ -959,7 +966,7 @@ extension GhostManager: NSWindowDelegate {
 
         let targets = Self.planOtherGhostTargets(
             requestedTargets,
-            allGhostNames: EventBridge.shared.runningGhostNames()
+            allGhostNames: sstpEventCommunicator?.runningGhostNames() ?? EventBridge.shared.runningGhostNames()
         )
         let referenceMap = Dictionary(uniqueKeysWithValues: references.enumerated().map { ("Reference\($0.offset)", $0.element) })
         let dispatchGroup = DispatchGroup()
@@ -6383,12 +6390,7 @@ extension GhostManager: NSWindowDelegate {
         } else {
             surfaceID = characterViewModels[scope]?.currentSurfaceID ?? 0
         }
-        var activeIDs = activeAnimationIDsByScope[scope] ?? []
-        if scope == currentScope {
-            activeIDs.formUnion(serikoExecutor.activeAnimations.keys)
-            activeIDs.formUnion(animationEngine.activeAnimationIDs)
-        }
-        let regions = animationEngine.getCollisions(for: surfaceID, activeAnimationIDs: activeIDs)
+        let regions = collisionRegions(for: scope, surfaceID: surfaceID)
         return regions.map(\.name).filter { !$0.isEmpty }.joined(separator: ",")
     }
 

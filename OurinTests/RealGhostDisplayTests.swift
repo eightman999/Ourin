@@ -14,6 +14,7 @@ final class RealGhostDisplayTests: XCTestCase {
         let boardMove: BoardMove?
         let minimumBalloonTextHeight: Double?
         let expectedBalloonDirectory: String?
+        let expectedGlyphColors: [String]?
     }
 
     private struct BoardMove: Decodable {
@@ -21,6 +22,13 @@ final class RealGhostDisplayTests: XCTestCase {
         let scope: Int
         let category: String
         let part: String
+        let hit: BoardHit?
+    }
+
+    private struct BoardHit: Decodable {
+        let x: Double
+        let y: Double
+        let region: String
     }
 
     private struct Replay {
@@ -167,20 +175,7 @@ final class RealGhostDisplayTests: XCTestCase {
             }
             try await verifyOnScreen(window, label: "Balloon \(scope)")
             let image = try capture(window, at: output.appendingPathComponent("balloon-\(scope).png"))
-            // Keep the same window and layout visible while making its glyphs transparent.
-            let fontColor = vm.fontColor
-            let shadowColor = vm.shadowColor
-            let anchorColors = (vm.anchorFontColor, vm.anchorNotSelectFontColor, vm.anchorVisitedFontColor)
-            vm.fontColor = .clear
-            vm.shadowColor = .clear
-            (vm.anchorFontColor, vm.anchorNotSelectFontColor, vm.anchorVisitedFontColor) = (.clear, .clear, .clear)
-            defer {
-                vm.fontColor = fontColor
-                vm.shadowColor = shadowColor
-                (vm.anchorFontColor, vm.anchorNotSelectFontColor, vm.anchorVisitedFontColor) = anchorColors
-            }
-            try await Task.sleep(for: .milliseconds(100))
-            let blank = try capture(window)
+            let blank = try await captureWithoutDialogue(window, model: vm)
             XCTAssertEqual(image.pixelsWide, blank.pixelsWide)
             XCTAssertEqual(image.pixelsHigh, blank.pixelsHigh)
             XCTAssertNotEqual(try pixelData(image), try pixelData(blank),
@@ -193,7 +188,13 @@ final class RealGhostDisplayTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(height, CGFloat(expected), "The dialogue should span multiple positioned rows.")
                 balloon["textHeight"] = height
             }
+            if scope == 0, let colors = displayCase.expectedGlyphColors {
+                balloon["glyphColors"] = try verifyGlyphColors(colors, image: image, blank: blank)
+            }
             balloons.append(balloon)
+        }
+        if displayCase.expectedGlyphColors != nil {
+            XCTAssertTrue(balloons.contains { $0["glyphColors"] != nil }, "Expected a rendered scope 0 balloon.")
         }
 
         var summary: [String: Any] = [
@@ -240,6 +241,12 @@ final class RealGhostDisplayTests: XCTestCase {
         let character = try XCTUnwrap(manager.characterViewModels[move.scope])
         XCTAssertTrue(window.isVisible)
         XCTAssertNil(character.dressupBindings[move.category]?[move.part])
+        var evidence: [String: Any] = ["scope": move.scope, "category": move.category, "part": move.part]
+        if let hit = move.hit {
+            let region = manager.collisionRegionName(at: CGPoint(x: hit.x, y: hit.y), scope: move.scope)
+            XCTAssertEqual(region, hit.region, "The initial board should accept this move.")
+            evidence["initialHitRegion"] = region
+        }
         let before = try capture(window, at: output.appendingPathComponent("board-before.png"))
         manager.runTranslatedScript(replay.script)
 
@@ -250,12 +257,18 @@ final class RealGhostDisplayTests: XCTestCase {
         }
         XCTAssertFalse(manager.isPlaying)
         XCTAssertNotNil(character.dressupBindings[move.category]?[move.part])
+        if let hit = move.hit {
+            let region = manager.collisionRegionName(at: CGPoint(x: hit.x, y: hit.y), scope: move.scope)
+            XCTAssertNotEqual(region, hit.region, "The occupied square should no longer accept the same move.")
+            evidence["occupiedHitRegion"] = region as Any? ?? NSNull()
+        }
         let after = try capture(window, at: output.appendingPathComponent("board-after.png"))
         XCTAssertEqual(before.pixelsWide, after.pixelsWide)
         XCTAssertEqual(before.pixelsHigh, after.pixelsHigh)
         let changed = try pixelData(before) != pixelData(after)
         XCTAssertTrue(changed, "The piece should change the rendered board pixels.")
-        return ["scope": move.scope, "category": move.category, "part": move.part, "changedPixels": changed]
+        evidence["changedPixels"] = changed
+        return evidence
     }
 
     private func scratchURL(_ path: String) throws -> URL {
@@ -270,6 +283,21 @@ final class RealGhostDisplayTests: XCTestCase {
         return try XCTUnwrap(path.hasPrefix("/") && temporaryRoots.contains {
             resolved.hasPrefix($0 + "/")
         } ? URL(fileURLWithPath: resolved) : nil, "Display path must be under a scratch directory: \(path)")
+    }
+
+    @MainActor
+    private func captureWithoutDialogue(_ window: NSWindow, model: BalloonViewModel) async throws -> NSBitmapImageRep {
+        let text = model.text
+        let marker = model.balloonMarkerText
+        // A whitespace marker keeps the background in the same visible window.
+        if marker.isEmpty { model.balloonMarkerText = " " }
+        model.text = ""
+        defer {
+            model.balloonMarkerText = marker
+            model.text = text
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        return try capture(window)
     }
 
     @MainActor
@@ -310,17 +338,52 @@ final class RealGhostDisplayTests: XCTestCase {
 
     private func hasVisiblePixels(_ image: CGImage) throws -> Bool {
         if [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return true }
+        let pixels = try rgbaBytes(image)
+        return stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] != 0 }
+    }
+
+    private func verifyGlyphColors(_ colors: [String], image: NSBitmapImageRep, blank: NSBitmapImageRep) throws -> [String: Int] {
+        let visible = try rgbaBytes(XCTUnwrap(image.cgImage))
+        let background = try rgbaBytes(XCTUnwrap(blank.cgImage))
+        guard visible.count == background.count else {
+            throw NSError(domain: "RealGhostDisplayTests", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Balloon capture dimensions changed."])
+        }
+        var result: [String: Int] = [:]
+        for color in colors {
+            _ = try XCTUnwrap(color.wholeMatch(of: #/#[0-9a-fA-F]{6}/#))
+            let value = try XCTUnwrap(UInt32(color.dropFirst(), radix: 16))
+            let red = Int((value >> 16) & 255)
+            let green = Int((value >> 8) & 255)
+            let blue = Int(value & 255)
+            func matches(_ pixels: [UInt8], at offset: Int) -> Bool {
+                pixels[offset + 3] > 240
+                    && abs(Int(pixels[offset]) - red) <= 18
+                    && abs(Int(pixels[offset + 1]) - green) <= 18
+                    && abs(Int(pixels[offset + 2]) - blue) <= 18
+            }
+            let count = stride(from: 0, to: visible.count, by: 4).reduce(into: 0) { total, offset in
+                if matches(visible, at: offset), !matches(background, at: offset) { total += 1 }
+            }
+            XCTAssertGreaterThanOrEqual(count, 3, "No matching glyph pixels for \(color)")
+            result[color] = count
+        }
+        return result
+    }
+
+    private func rgbaBytes(_ image: CGImage) throws -> [UInt8] {
         let bytesPerRow = image.width * 4
         var pixels = [UInt8](repeating: 0, count: bytesPerRow * image.height)
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         try pixels.withUnsafeMutableBytes { bytes in
             let context = try XCTUnwrap(CGContext(
                 data: bytes.baseAddress, width: image.width, height: image.height,
-                bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: colorSpace,
                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
             ))
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
-        return stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] != 0 }
+        return pixels
     }
 
     private static let replayTiming = SakuraScriptEngine.Token.command(name: "!", args: ["set", "timerinterval", "0"])
@@ -389,12 +452,15 @@ final class RealGhostDisplayTests: XCTestCase {
         case .command("_l", let args) where args.count == 2 && args.allSatisfy({
             $0.isEmpty || $0.wholeMatch(of: #/-?[0-9]{1,4}(?:\.[0-9]{1,3})?(?:em|px)?/#) != nil
         }): return "\\_l[\(args[0]),\(args[1])]"
+        case .command("f", let args): return visualFontTag(args)
         case .command("!", let args): return boardBindTag(args)
         case .command("q", let args) where args.count >= 2: return choiceTag(title: args[0])
         case .choiceLegacy(let title, _, _): return choiceTag(title: title)
         case .choiceQueueContent(let title, _, _, let body):
             let parts = body.compactMap(visualTag)
-            guard parts.contains(where: { $0.hasPrefix(#"\_l["#) }) else { return choiceTag(title: title) }
+            guard parts.contains(where: { $0.hasPrefix(#"\_l["#) || $0.hasPrefix(#"\f["#) }) else {
+                return choiceTag(title: title)
+            }
             return "\\__q[\(replayChoiceID)]" + parts.joined() + #"\__q"#
         case .choiceQueue(let title, _, _): return choiceTag(title: title)
         case .end: return #"\e"#
@@ -402,11 +468,44 @@ final class RealGhostDisplayTests: XCTestCase {
         }
     }
 
+    private static func visualFontTag(_ args: [String]) -> String? {
+        let values = args.map { $0.lowercased() }
+        guard let name = values.first else { return nil }
+        switch name {
+        case "default", "disable":
+            guard values.count == 1 else { return nil }
+        case "color", "shadowcolor":
+            if values.count == 2 {
+                let color = values[1]
+                guard color.wholeMatch(of: #/#[0-9a-f]{6}(?:[0-9a-f]{2})?/#) != nil ||
+                    ["default", "none", "red", "green", "blue", "yellow", "cyan", "magenta", "black", "white",
+                     "gray", "darkgray"].contains(color) else { return nil }
+            } else {
+                guard values.count == 4, values.dropFirst().allSatisfy({ UInt8($0) != nil }) else { return nil }
+            }
+        case "bold", "italic", "strike", "underline", "sub", "sup":
+            guard values.count == 2,
+                  ["0", "1", "true", "false", "default", "disable"].contains(values[1]) else { return nil }
+        case "height":
+            guard values.count == 2,
+                  values[1] == "default" || Int(values[1]).map({ (1...128).contains($0) }) == true else { return nil }
+        case "shadowstyle":
+            guard values.count == 2,
+                  ["offset", "outline", "none", "default"].contains(values[1]) else { return nil }
+        default:
+            return nil
+        }
+        return "\\f[\(values.joined(separator: ","))]"
+    }
+
     private static func boardBindTag(_ args: [String]) -> String? {
         guard args.count == 4, args[0] == "bind" || args[0] == "bind-noevent",
-              args[1].wholeMatch(of: #/(?:DUMMY_|HIGHLIGHT_)?CONNECT6(?:0[1-9]|1[0-5]){2}/#) != nil,
-              ["", "BLACK", "WHITE", "HIGHLIGHT", "DUMMY"].contains(args[2]),
               args[3] == "0" || args[3] == "1" else { return nil }
+        let connect6 = args[1].wholeMatch(of: #/(?:DUMMY_|HIGHLIGHT_)?CONNECT6(?:0[1-9]|1[0-5]){2}/#) != nil
+            && ["", "BLACK", "WHITE", "HIGHLIGHT", "DUMMY"].contains(args[2])
+        let othello = args[1].wholeMatch(of: #/(?:DUMMY_)?OTHELLO[1-8]{2}/#) != nil
+            && ["", "BLACK", "WHITE", "DUMMY"].contains(args[2])
+        guard connect6 || othello else { return nil }
         return "\\![bind-noevent,\(args[1]),\(args[2]),\(args[3])]"
     }
 
@@ -416,6 +515,16 @@ final class RealGhostDisplayTests: XCTestCase {
         XCTAssertEqual(tokens, [Self.replayTiming, .scope(0), .surface(21), .text("始まり"),
                                 .newlineVariation("100"), .text("続き[discard]"), .end])
         XCTAssertEqual(replay.excludedTokens, 3)
+    }
+
+    func testReplayKeepsFontSpansWithoutExpandingFontArguments() throws {
+        let script = #"\f[color,#ff7f00]♦2\f[color,default]\f[bold,true]勝ち\f[height,50000]\f[name,%username]\e"#
+        let replay = try Self.safeReplay(of: script)
+        let tokens = SakuraScriptEngine().parse(script: replay.script, expandEnvironment: false)
+        XCTAssertEqual(tokens, [Self.replayTiming, .command(name: "f", args: ["color", "#ff7f00"]), .text("♦2"),
+                                .command(name: "f", args: ["color", "default"]),
+                                .command(name: "f", args: ["bold", "true"]), .text("勝ち"), .end])
+        XCTAssertEqual(replay.excludedTokens, 2)
     }
 
     func testChoiceOnlyReplayKeepsLabelsWithoutTargetsOrReferences() throws {
@@ -430,11 +539,14 @@ final class RealGhostDisplayTests: XCTestCase {
     }
 
     func testBoardReplayKeepsBindingsWithoutGhostEvents() throws {
-        let script = #"\p[8]\s[20000]\![bind,CONNECT60606,WHITE,1]\![bind,OTHER,PIECE,1]\![raise,OnExternal]\e"#
+        let script = #"\p[8]\s[20000]\![bind,CONNECT60606,WHITE,1]\p[5]\s[17000]\![bind,OTHELLO34,BLACK,1]\![bind,DUMMY_OTHELLO35,DUMMY,1]\![bind,OTHELLO09,BLACK,1]\![bind,OTHER,PIECE,1]\![raise,OnExternal]\e"#
         let replay = try Self.safeReplay(of: script, expectsBalloon: false)
         let tokens = SakuraScriptEngine().parse(script: replay.script, expandEnvironment: false)
         XCTAssertEqual(tokens, [Self.replayTiming, .scope(8), .surface(20000),
-                                .command(name: "!", args: ["bind-noevent", "CONNECT60606", "WHITE", "1"]), .end])
-        XCTAssertEqual(replay.excludedTokens, 2)
+                                .command(name: "!", args: ["bind-noevent", "CONNECT60606", "WHITE", "1"]),
+                                .scope(5), .surface(17000),
+                                .command(name: "!", args: ["bind-noevent", "OTHELLO34", "BLACK", "1"]),
+                                .command(name: "!", args: ["bind-noevent", "DUMMY_OTHELLO35", "DUMMY", "1"]), .end])
+        XCTAssertEqual(replay.excludedTokens, 3)
     }
 }
