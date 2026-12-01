@@ -37,6 +37,13 @@ struct ShioriRuntimeFactory {
         }
     }
 
+    private static func makeDefaultRuntime(context: ShioriRuntimeLoadContext) -> GhostShioriRuntime? {
+        if kind(for: context.moduleName) == .native, context.dictionaryBase != nil {
+            return YayaAdapter()
+        }
+        return makeRuntime(for: context.moduleName)
+    }
+
     /// Explicit per-ghost port selection preserves the original Windows descriptor.
     static func makeRuntime(context: ShioriRuntimeLoadContext) -> GhostShioriRuntime? {
         if let directory = ShioriEnginePlugins.dictionaryDirectory(for: context),
@@ -48,7 +55,7 @@ struct ShioriRuntimeFactory {
                         return ShiolinkAdapter()
                     }
                     // A port for a different DLL must not change this module's normal route.
-                    return makeRuntime(for: context.moduleName)
+                    return makeDefaultRuntime(context: context)
                 }
                 if kind(for: context.moduleName) == .shiolink { return ShiolinkAdapter() }
             }
@@ -66,7 +73,7 @@ struct ShioriRuntimeFactory {
         case .unavailableSelection, .ambiguous:
             return nil
         case .noMatch:
-            return makeRuntime(for: context.moduleName)
+            return makeDefaultRuntime(context: context)
         }
     }
 
@@ -120,6 +127,7 @@ final class NativeShioriRuntime: GhostShioriRuntime {
         }
         let effectiveContext = ShioriRuntimeLoadContext(
             ghostURL: context.ghostURL, ghostRoot: context.ghostRoot, moduleName: context.moduleName,
+            dictionaryBase: context.dictionaryBase,
             dictionaryEntries: context.dictionaryEntries, dictionaryEncoding: context.dictionaryEncoding,
             communication: options)
         guard let loaded = loaderFactory(effectiveContext) else {

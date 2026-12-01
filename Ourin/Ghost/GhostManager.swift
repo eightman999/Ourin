@@ -1612,7 +1612,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     // MARK: - Public API
 
     /// descript.txtのSHIORI指定から、実装言語に依存しないロード入力を作る。
-    /// YAYAの場合だけyaya.txtを解釈し、他ランタイムへYAYA辞書規則を持ち込まない。
+    /// YAYA の設定があれば辞書用の基準を用意し、モジュールの検索基準は保持する。
     func makeShioriLoadContext(moduleName: String, ghostRoot: URL) -> ShioriRuntimeLoadContext {
         let communication = ShioriCommunicationOptions(
             version: ghostConfig?.shioriVersion,
@@ -1621,44 +1621,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             escapeUnknown: ghostConfig?.shioriEscapeUnknown ?? false,
             cache: ghostConfig?.shioriCache ?? false
         )
-        guard ShioriRuntimeFactory.kind(for: moduleName) == .yaya else {
-            return ShioriRuntimeLoadContext(
-                ghostURL: ghostURL,
-                ghostRoot: ghostRoot,
-                moduleName: moduleName,
-                communication: communication
-            )
-        }
-
-        let fm = FileManager.default
-        var collector = DicCollector()
-        let yayaTxtPath = ghostRoot.appendingPathComponent("yaya.txt")
-        if let yayaContent = (try? String(contentsOf: yayaTxtPath, encoding: .utf8)) ??
-                             (try? String(contentsOf: yayaTxtPath, encoding: .shiftJIS)) {
-            Log.debug("[GhostManager] Found yaya.txt, parsing dictionary list with includes...")
-            collectDicEntries(
-                content: yayaContent,
-                baseURL: ghostRoot,
-                sourceName: "yaya.txt",
-                collector: &collector,
-                visited: []
-            )
-        } else {
-            let contents = (try? fm.contentsOfDirectory(at: ghostRoot, includingPropertiesForKeys: nil)) ?? []
-            collector.entries = contents
-                .filter { $0.pathExtension.lowercased() == "dic" }
-                .map { DicEntry(path: $0.lastPathComponent, encoding: nil, sourceConfig: "(fallback)", sourceLine: 0) }
-            Log.debug("[GhostManager] yaya.txt not found, loading all \(collector.entries.count) .dic files")
-        }
-
-        return ShioriRuntimeLoadContext(
+        return prepareYayaDictionaries(ShioriRuntimeLoadContext(
             ghostURL: ghostURL,
             ghostRoot: ghostRoot,
             moduleName: moduleName,
-            dictionaryEntries: collector.entries,
-            dictionaryEncoding: collector.globalCharset ?? "auto",
             communication: communication
-        )
+        ))
     }
 
     /// 共通Factoryとload(context:)を通じてSHIORIを生成・ロードする。

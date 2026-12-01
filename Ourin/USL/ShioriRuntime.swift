@@ -39,6 +39,7 @@ struct ShioriRuntimeLoadContext {
     let ghostURL: URL
     let ghostRoot: URL
     let moduleName: String
+    let dictionaryBase: URL?
     let dictionaryEntries: [DicEntry]
     let dictionaryEncoding: String
     let communication: ShioriCommunicationOptions
@@ -47,6 +48,7 @@ struct ShioriRuntimeLoadContext {
         ghostURL: URL,
         ghostRoot: URL,
         moduleName: String,
+        dictionaryBase: URL? = nil,
         dictionaryEntries: [DicEntry] = [],
         dictionaryEncoding: String = "auto",
         communication: ShioriCommunicationOptions = .init()
@@ -54,10 +56,13 @@ struct ShioriRuntimeLoadContext {
         self.ghostURL = ghostURL
         self.ghostRoot = ghostRoot
         self.moduleName = moduleName
+        self.dictionaryBase = dictionaryBase
         self.dictionaryEntries = dictionaryEntries
         self.dictionaryEncoding = dictionaryEncoding
         self.communication = communication
     }
+
+    var yayaRoot: URL { dictionaryBase ?? ghostRoot }
 }
 
 /// SHIORI ヘルパーが返す構造化応答。

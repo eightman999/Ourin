@@ -140,8 +140,19 @@ struct DicEntry: Equatable {
 final class DicCollector {
     var entries: [DicEntry] = []
     var globalCharset: String? = nil
+    var runtimeDirectory: URL?
+    let ghostBoundary: URL?
+    private let containedPaths: Bool
     /// Already-visited absolute config paths (include cycle prevention).
     private var visited: Set<String> = []
+
+    init(ghostBoundary: URL? = nil, containedPaths: Bool = false) {
+        self.ghostBoundary = ghostBoundary
+        self.containedPaths = containedPaths
+    }
+
+    // Preserve the existing shared dicdir convention for ordinary YAYA configs.
+    var pathBoundary: URL? { containedPaths || runtimeDirectory != nil ? ghostBoundary : nil }
 
     func wasVisited(_ absolutePath: String) -> Bool { visited.contains(absolutePath) }
     func markVisited(_ absolutePath: String) { visited.insert(absolutePath) }
@@ -159,6 +170,86 @@ final class DicCollector {
         entries.append(candidate)
         return true
     }
+}
+
+private func isYayaPath(_ url: URL, inside root: URL) -> Bool {
+    let lexicalRoot = root.standardizedFileURL
+    var ancestor = url.standardizedFileURL
+    guard ancestor.pathComponents.starts(with: lexicalRoot.pathComponents) else { return false }
+    let fm = FileManager.default
+    // Foundation cannot resolve a symlink followed by a missing leaf. Resolve
+    // the nearest existing ancestor and reject dangling links along the way.
+    while ancestor.path != lexicalRoot.path, !fm.fileExists(atPath: ancestor.path) {
+        guard (try? fm.destinationOfSymbolicLink(atPath: ancestor.path)) == nil else { return false }
+        ancestor.deleteLastPathComponent()
+    }
+    let physicalRoot = lexicalRoot.resolvingSymlinksInPath().pathComponents
+    return ancestor.resolvingSymlinksInPath().pathComponents.starts(with: physicalRoot)
+}
+
+private func yayaPath(_ path: String, relativeTo directory: URL, within root: URL?) -> URL? {
+    let path = path.replacingOccurrences(of: "\\", with: "/")
+    guard !path.isEmpty, !path.hasPrefix("/"), !path.contains(":"), !path.contains("\0") else { return nil }
+    let url = directory.appendingPathComponent(path)
+    guard root.map({ isYayaPath(url, inside: $0) }) ?? true else { return nil }
+    let resolved = UkagakaModuleABI.resolveCaseInsensitive(path, in: directory) ?? url
+    guard root.map({ isYayaPath(resolved, inside: $0) }) ?? true else { return nil }
+    return resolved.standardizedFileURL
+}
+
+private func yayaRelativePath(from base: URL, to target: URL) -> String {
+    let baseParts = base.standardizedFileURL.pathComponents
+    let targetParts = target.standardizedFileURL.pathComponents
+    let common = zip(baseParts, targetParts).prefix(while: { $0.0 == $0.1 }).count
+    return (Array(repeating: "..", count: baseParts.count - common) + targetParts[common...]).joined(separator: "/")
+}
+
+/// Resolve the dictionary configuration without changing the descriptor or native plug-in lookup root.
+func prepareYayaDictionaries(_ context: ShioriRuntimeLoadContext) -> ShioriRuntimeLoadContext {
+    let kind = ShioriRuntimeFactory.kind(for: context.moduleName)
+    guard kind == .yaya || kind == .native else { return context }
+    let module = context.moduleName.replacingOccurrences(of: "\\", with: "/") as NSString
+    guard kind == .yaya || module.pathExtension.lowercased() == "dll" else { return context }
+
+    let configName = (module.lastPathComponent as NSString).deletingPathExtension + ".txt"
+    let moduleDirectory = ShioriEnginePlugins.dictionaryDirectory(for: context)
+    let config = moduleDirectory.flatMap { yayaPath(configName, relativeTo: $0, within: context.ghostURL) }
+    let configText = config.flatMap { try? Data(contentsOf: $0) }.flatMap(LegacyDescriptor.decode)
+    if kind == .native {
+        guard let configText else { return context }
+        let settings = LegacyDescriptor.parseDictionary(configText)
+        guard ["dic", "dicdir", "include"].contains(where: { key in
+            settings[key].map { !$0.isEmpty && !$0.hasPrefix("//") } ?? false
+        }) else { return context }
+    }
+
+    let preferredConfig = configText == nil ? nil : config
+    let directory = preferredConfig?.deletingLastPathComponent() ?? context.ghostRoot
+    let configURL = preferredConfig ?? context.ghostRoot.appendingPathComponent("yaya.txt")
+    let text = configText ?? (try? Data(contentsOf: configURL)).flatMap(LegacyDescriptor.decode)
+    let strict = kind == .native || directory.standardizedFileURL.path != context.ghostRoot.standardizedFileURL.path
+    var collector = DicCollector(ghostBoundary: context.ghostURL, containedPaths: strict)
+    if let text {
+        let configKey = configURL.resolvingSymlinksInPath().standardizedFileURL.path
+        collectDicEntries(content: text, baseURL: directory, sourceName: configURL.lastPathComponent,
+                          collector: &collector, visited: [configKey])
+    } else {
+        let contents = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for file in contents.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.pathExtension.lowercased() == "dic" {
+            collector.addEntry(path: file.lastPathComponent, encoding: nil, source: "(fallback)", line: 0)
+        }
+    }
+
+    let runtimeDirectory = collector.runtimeDirectory ?? directory
+    let entries = collector.entries.map { entry in
+        let file = directory.appendingPathComponent(entry.path)
+        return DicEntry(path: yayaRelativePath(from: runtimeDirectory, to: file), encoding: entry.encoding,
+                        sourceConfig: entry.sourceConfig, sourceLine: entry.sourceLine)
+    }
+    return ShioriRuntimeLoadContext(ghostURL: context.ghostURL, ghostRoot: context.ghostRoot,
+                                    moduleName: context.moduleName, dictionaryBase: runtimeDirectory,
+                                    dictionaryEntries: entries, dictionaryEncoding: collector.globalCharset ?? "auto",
+                                    communication: context.communication)
 }
 
 /// Resolve a YAYA config file encoding token (e.g. "UTF-8", "Shift_JIS", "sjis") to a
@@ -222,6 +313,16 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
 
         let lower = lineWithoutComment.lowercased()
 
+        if lower.hasPrefix("basepath,"), let boundary = collector.ghostBoundary {
+            let value = lineWithoutComment.dropFirst("basepath,".count).trimmingCharacters(in: .whitespaces)
+            let current = collector.runtimeDirectory ?? baseURL
+            if let directory = yayaPath(value, relativeTo: current, within: boundary),
+               (try? directory.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                collector.runtimeDirectory = directory
+            }
+            continue
+        }
+
         // Parse charset directives: "charset, X" and "charset.<scope>, X"
         // Relevant scope for dictionaries is "dic" (e.g. charset.dic, UTF-8).
         if lower.hasPrefix("charset") {
@@ -243,7 +344,10 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
         if lower.hasPrefix("dic,") {
             let remainder = String(lineWithoutComment.dropFirst(4)).trimmingCharacters(in: .whitespaces)
             let parts = remainder.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            guard let dicPath = parts.first, !dicPath.isEmpty else { continue }
+            guard let written = parts.first,
+                  let file = yayaPath(written, relativeTo: collector.runtimeDirectory ?? baseURL,
+                                      within: collector.pathBoundary) else { continue }
+            let dicPath = yayaRelativePath(from: baseURL, to: file)
             // parts[1], if present, is the per-dic encoding
             var perDicEnc: String? = nil
             if parts.count >= 2 {
@@ -257,10 +361,13 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
         // Parse "dicdir, path" — load a directory of .dic files in declared order.
         if lower.hasPrefix("dicdir,") {
             let dirRel = String(lineWithoutComment.dropFirst("dicdir,".count)).trimmingCharacters(in: .whitespaces)
-            let dirURL = baseURL.appendingPathComponent(dirRel)
+            let configured = yayaPath(dirRel, relativeTo: baseURL, within: collector.pathBoundary)
+            let scan = yayaPath(dirRel, relativeTo: collector.runtimeDirectory ?? baseURL, within: collector.pathBoundary)
+            let order = configured.flatMap { yayaLoadingOrder(in: $0, within: collector.pathBoundary) }
+            guard let dirURL = order == nil ? scan : configured else { continue }
             NSLog("[YayaBackend] Processing dicdir: \(dirRel)")
             let dirEntries = expandDicDir(dirURL: dirURL, baseURL: baseURL, globalCharset: collector.globalCharset,
-                                          source: sourceName, line: lineNumber)
+                                          source: sourceName, line: lineNumber, ghostBoundary: collector.pathBoundary)
             for e in dirEntries {
                 collector.addEntry(path: e.path, encoding: e.encoding, source: sourceName, line: lineNumber)
             }
@@ -270,8 +377,8 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
         // Parse "include, filename"
         if lower.hasPrefix("include,") {
             let includePath = String(lineWithoutComment.dropFirst(8)).trimmingCharacters(in: .whitespaces)
-            let includeURL = baseURL.appendingPathComponent(includePath)
-            let absolutePath = includeURL.path
+            guard let includeURL = yayaPath(includePath, relativeTo: baseURL, within: collector.pathBoundary) else { continue }
+            let absolutePath = includeURL.resolvingSymlinksInPath().standardizedFileURL.path
 
             NSLog("[YayaBackend] Processing include: \(includePath)")
 
@@ -282,8 +389,7 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
             }
             collector.markVisited(absolutePath)
 
-            // Try to read the included file (try UTF-8 first, then Shift-JIS)
-            if let includeContent = (try? String(contentsOf: includeURL, encoding: .utf8)) ?? (try? String(contentsOf: includeURL, encoding: .shiftJIS)) {
+            if let bytes = try? Data(contentsOf: includeURL), let includeContent = LegacyDescriptor.decode(bytes) {
                 NSLog("[YayaBackend] Successfully read include file: \(includePath)")
                 var nested = visited
                 nested.insert(absolutePath)
@@ -299,11 +405,22 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
     }
 }
 
+private func yayaLoadingOrder(in directory: URL, within root: URL?) -> URL? {
+    for name in ["_loading_order_override.txt", "_loading_order.txt"] {
+        if let candidate = yayaPath(name, relativeTo: directory, within: root),
+           (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            return candidate
+        }
+    }
+    return nil
+}
+
 /// Expand a `dicdir` directory into ordered dic entries.
 /// If `_loading_order.txt` exists, honor its enable/disable + ordering; otherwise load `.dic`
 /// files in deterministic lexical order. Paths are returned relative to baseURL (ghost/master).
 private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, source: String, line: Int,
-                          ancestors: Set<String> = [], permittedRoot: String? = nil) -> [DicEntry] {
+                          ancestors: Set<String> = [], permittedRoot: String? = nil,
+                          ghostBoundary: URL? = nil) -> [DicEntry] {
     let fm = FileManager.default
     let physicalDirectory = dirURL.resolvingSymlinksInPath().standardizedFileURL.path
     func isWithin(_ root: String) -> Bool {
@@ -313,7 +430,8 @@ private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, sou
     // The original top-level dicdir can name an existing shared directory via a symlink.
     // Limit newly recursive lookups to the original base or that shared directory's root.
     let expansionRoot = permittedRoot ?? (isWithin(physicalBase) ? physicalBase : physicalDirectory)
-    guard isWithin(expansionRoot), !ancestors.contains(physicalDirectory) else { return [] }
+    guard isWithin(expansionRoot), !ancestors.contains(physicalDirectory),
+          ghostBoundary.map({ isYayaPath(dirURL, inside: $0) }) ?? true else { return [] }
     var isDirectory: ObjCBool = false
     guard fm.fileExists(atPath: dirURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
         NSLog("[YayaBackend] dicdir not found: \(dirURL.path)")
@@ -321,27 +439,16 @@ private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, sou
     }
     let descendants = ancestors.union([physicalDirectory])
 
-    let loadingOrderURL = dirURL.appendingPathComponent("_loading_order.txt")
-
     // Helper: build a DicEntry relative to baseURL from a filename inside dirURL.
-    func entry(forFile filename: String, encoding: String?) -> DicEntry {
-        // Path relative to baseURL (ghost/master). dicdir entries are typically subpaths.
-        let fileRelToBase: String
-        if dirURL.path == baseURL.path {
-            fileRelToBase = filename
-        } else {
-            // Compute relative path dirRel/filename
-            let baseStd = baseURL.standardizedFileURL.path
-            let dirStd = dirURL.standardizedFileURL.path
-            if dirStd.hasPrefix(baseStd) {
-                let rel = String(dirStd.dropFirst(baseStd.count))
-                let cleaned = rel.hasPrefix("/") ? String(rel.dropFirst()) : rel
-                fileRelToBase = cleaned.isEmpty ? filename : "\(cleaned)/\(filename)"
-            } else {
-                fileRelToBase = filename
-            }
-        }
-        return DicEntry(path: fileRelToBase, encoding: encoding ?? globalCharset, sourceConfig: source, sourceLine: line)
+    func entry(forFile filename: String, encoding: String?) -> DicEntry? {
+        guard let file = yayaPath(filename, relativeTo: dirURL, within: ghostBoundary) else { return nil }
+        return DicEntry(path: yayaRelativePath(from: baseURL, to: file), encoding: encoding ?? globalCharset,
+                        sourceConfig: source, sourceLine: line)
+    }
+
+    func expandSubdirectory(_ child: URL) -> [DicEntry] {
+        expandDicDir(dirURL: child, baseURL: baseURL, globalCharset: globalCharset, source: source,
+                     line: line, ancestors: descendants, permittedRoot: expansionRoot, ghostBoundary: ghostBoundary)
     }
 
     // 1) Honor _loading_order.txt if present.
@@ -350,8 +457,9 @@ private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, sou
     //      dicif, filename, encoding   -> load if exists (skip silently if missing)
     //      dicdir, subdirectory        -> expand its order at this position
     //    Bare filenames are also tolerated as a convenience.
-    if let orderContent = (try? String(contentsOf: loadingOrderURL, encoding: .utf8)) ?? (try? String(contentsOf: loadingOrderURL, encoding: .shiftJIS)) {
-        NSLog("[YayaBackend] dicdir: using _loading_order.txt in \(dirURL.lastPathComponent)")
+    if let orderURL = yayaLoadingOrder(in: dirURL, within: ghostBoundary),
+       let bytes = try? Data(contentsOf: orderURL), let orderContent = LegacyDescriptor.decode(bytes) {
+        NSLog("[YayaBackend] dicdir: using \(orderURL.lastPathComponent) in \(dirURL.lastPathComponent)")
         var result: [DicEntry] = []
         for rawLine in orderContent.components(separatedBy: .newlines) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
@@ -364,12 +472,8 @@ private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, sou
             let lower = entryToken.lowercased()
             if lower.hasPrefix("dicdir,") {
                 let name = entryToken.dropFirst("dicdir,".count).trimmingCharacters(in: .whitespaces)
-                    .replacingOccurrences(of: "\\", with: "/")
-                guard !name.isEmpty else { continue }
-                let subdirectory = dirURL.appendingPathComponent(name, isDirectory: true)
-                result.append(contentsOf: expandDicDir(dirURL: subdirectory, baseURL: baseURL,
-                                                       globalCharset: globalCharset, source: source, line: line,
-                                                       ancestors: descendants, permittedRoot: expansionRoot))
+                guard let child = yayaPath(name, relativeTo: dirURL, within: ghostBoundary) else { continue }
+                result.append(contentsOf: expandSubdirectory(child))
                 continue
             }
             // Parse "dic, filename[, encoding]" and "dicif, filename[, encoding]"
@@ -382,13 +486,13 @@ private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, sou
                 let enc: String? = (parts.count >= 2) ? canonicalCharset(parts[1]) : nil
                 // dicif: skip silently if the file does not exist
                 if isDicif {
-                    let fileURL = dirURL.appendingPathComponent(filename)
-                    if !fm.fileExists(atPath: fileURL.path) {
+                    if let fileURL = yayaPath(filename, relativeTo: dirURL, within: ghostBoundary),
+                       !fm.fileExists(atPath: fileURL.path) {
                         NSLog("[YayaBackend] dicif: skipping missing \(filename) in \(dirURL.lastPathComponent)")
                         continue
                     }
                 }
-                result.append(entry(forFile: filename, encoding: enc))
+                if let file = entry(forFile: filename, encoding: enc) { result.append(file) }
                 continue
             }
 
@@ -398,20 +502,30 @@ private func expandDicDir(dirURL: URL, baseURL: URL, globalCharset: String?, sou
             if parts.count >= 2, let flag = Int(first) {
                 // 0,filepath (disabled) -> skip; 1,filepath (enabled) -> load
                 if flag == 0 { continue }
-                result.append(entry(forFile: parts[1], encoding: nil))
-            } else {
-                result.append(entry(forFile: first, encoding: nil))
+                if let file = entry(forFile: parts[1], encoding: nil) { result.append(file) }
+            } else if parts.count == 1, let file = entry(forFile: first, encoding: nil) {
+                result.append(file)
             }
         }
         if !result.isEmpty { return result }
         // Fall through to lexical enumeration if order file was empty.
     }
 
-    // 2) Lexical fallback: enumerate .dic files in the directory (shallow).
+    // 2) Lexical fallback: enumerate .dic files and descend into subdirectories.
     NSLog("[YayaBackend] dicdir: no usable _loading_order.txt, loading .dic files lexically from \(dirURL.lastPathComponent)")
     guard let contents = try? fm.contentsOfDirectory(atPath: dirURL.path) else { return [] }
-    let dicFiles = contents.filter { $0.lowercased().hasSuffix(".dic") }.sorted()
-    return dicFiles.map { entry(forFile: $0, encoding: nil) }
+    var result: [DicEntry] = []
+    for name in contents.sorted() where !name.hasPrefix(".") {
+        let child = dirURL.appendingPathComponent(name)
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: child.path, isDirectory: &isDirectory) else { continue }
+        if isDirectory.boolValue {
+            result.append(contentsOf: expandSubdirectory(child))
+        } else if child.pathExtension.lowercased() == "dic", let file = entry(forFile: name, encoding: nil) {
+            result.append(file)
+        }
+    }
+    return result
 }
 
 // MARK: - YayaBackend Helpers

@@ -301,13 +301,14 @@ final class YayaAdapter: GhostShioriRuntime {
     @discardableResult
     func load(context: ShioriRuntimeLoadContext) -> Bool {
         saoriManager.discover(under: context.ghostURL)
-        saoriManager.addSearchPath(context.ghostRoot.appendingPathComponent(".saori", isDirectory: true))
-        saoriManager.addSearchPath(context.ghostRoot.appendingPathComponent("saori", isDirectory: true))
-        // YAYA の LOADLIB 等に渡るパスは ghost/master 基準の相対パス（例: `saori\foo.dll`）。
+        let root = context.yayaRoot
+        saoriManager.addSearchPath(root.appendingPathComponent(".saori", isDirectory: true))
+        saoriManager.addSearchPath(root.appendingPathComponent("saori", isDirectory: true))
+        // YAYA の LOADLIB 等には辞書の実行時基準からの相対パスが渡る（例: `saori\foo.dll`）。
         // ゴースト固有の SAORI を baseware 既定の saori/ より先に探す。
-        saoriManager.addSearchPath(context.ghostRoot, prioritized: true)
+        saoriManager.addSearchPath(root, prioritized: true)
         let loaded = load(
-            ghostRoot: context.ghostRoot,
+            ghostRoot: root,
             dicEntries: context.dictionaryEntries,
             encoding: context.dictionaryEncoding
         )
@@ -351,7 +352,7 @@ final class YayaAdapter: GhostShioriRuntime {
         }
         guard launchHelper() else { return false }
         let restored = load(
-            ghostRoot: context.ghostRoot,
+            ghostRoot: context.yayaRoot,
             dicEntries: context.dictionaryEntries,
             encoding: context.dictionaryEncoding
         )

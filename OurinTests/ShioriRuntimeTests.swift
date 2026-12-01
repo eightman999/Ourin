@@ -161,6 +161,83 @@ struct ShioriRuntimeTests {
         #expect(ShioriRuntimeFactory.kind(for: "shiori.bundle") == .native)
     }
 
+    @MainActor
+    @Test
+    func renamedYayaPreservesModuleRootAndUsesTaromatiDictionaryLayout() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let previous = OurinPaths.testBaseOverride
+        OurinPaths.testBaseOverride = base
+        defer { OurinPaths.testBaseOverride = previous }
+
+        let ghost = base.appendingPathComponent("taromati-fixture")
+        let master = ghost.appendingPathComponent("ghost/master")
+        let shiori = master.appendingPathComponent("shiori")
+        let dictionaries = master.appendingPathComponent("dic")
+        try FileManager.default.createDirectory(at: shiori, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dictionaries.appendingPathComponent("nested/deep"),
+                                                withIntermediateDirectories: true)
+        try Data([0x4D, 0x5A]).write(to: shiori.appendingPathComponent("aya.dll"))
+        try "include, aya_common.txt\n".write(to: shiori.appendingPathComponent("aya.txt"), atomically: true, encoding: .utf8)
+        try "include, aya_base.txt\ndicdir, ..\\dic\ndic, final.dic\n"
+            .write(to: shiori.appendingPathComponent("aya_common.txt"), atomically: true, encoding: .utf8)
+        try "basepath, ..\ncharset.dic, UTF-8\n"
+            .write(to: shiori.appendingPathComponent("aya_base.txt"), atomically: true, encoding: .utf8)
+        try "dicdir, nested\ncharset.dic, UTF-8\n"
+            .write(to: dictionaries.appendingPathComponent("_loading_order.txt"), atomically: true, encoding: .utf8)
+        try "OnBoot { 'hello' }".write(to: dictionaries.appendingPathComponent("nested/deep/boot.dic"), atomically: true, encoding: .utf8)
+        try "OnClose { 'bye' }".write(to: master.appendingPathComponent("final.dic"), atomically: true, encoding: .utf8)
+
+        let module = "shiori\\AYA.DLL"
+        let manager = GhostManager(ghostURL: ghost)
+        defer { manager.shutdown() }
+        let context = manager.makeShioriLoadContext(moduleName: module, ghostRoot: master)
+        #expect(context.moduleName == module)
+        #expect(context.ghostRoot.path == master.path)
+        #expect(context.yayaRoot.path == master.path)
+        #expect(ShioriEnginePlugins.dictionaryDirectory(for: context)?.path == shiori.path)
+        #expect(context.dictionaryEncoding == "UTF-8")
+        #expect(context.dictionaryEntries.map(\.path) == ["dic/nested/deep/boot.dic", "final.dic"])
+        let fallback = try #require(ShioriRuntimeFactory.makeRuntime(context: context))
+        #expect(fallback.kind == .yaya)
+        fallback.unload()
+
+        let portConfig = shiori.appendingPathComponent("SHIOLINK.ourin.ini")
+        try "[SHIOLINK]\nexecutable=/usr/bin/true\nmodule=aya.dll\n"
+            .write(to: portConfig, atomically: true, encoding: .utf8)
+        #expect(ShioriRuntimeFactory.makeRuntime(context: context)?.kind == .shiolink)
+        try FileManager.default.removeItem(at: portConfig)
+        try Data().write(to: shiori.appendingPathComponent("libaya.dylib"))
+        #expect(ShioriRuntimeFactory.makeRuntime(context: context)?.kind == .native)
+    }
+
+    @Test
+    func renamedYayaCannotReadExternalConfigOrMoveItsBaseThroughASymlink() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let ghost = base.appendingPathComponent("ghost-package")
+        let master = ghost.appendingPathComponent("ghost/master")
+        let shiori = master.appendingPathComponent("shiori")
+        let external = base.appendingPathComponent("external")
+        try FileManager.default.createDirectory(at: shiori, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+        let config = shiori.appendingPathComponent("aya.txt")
+        let target = external.appendingPathComponent("aya.txt")
+        try "dic, secret.dic\n".write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: config, withDestinationURL: target)
+
+        let unprepared = ShioriRuntimeLoadContext(ghostURL: ghost, ghostRoot: master, moduleName: "shiori/aya.dll")
+        #expect(prepareYayaDictionaries(unprepared).dictionaryBase == nil)
+        try FileManager.default.removeItem(at: config)
+        try FileManager.default.createSymbolicLink(at: shiori.appendingPathComponent("outside"), withDestinationURL: external)
+        try "basepath, outside\nbasepath, ../../../..\ninclude, outside/aya.txt\ndic, outside/secret.dic\ndic, own.dic\n"
+            .write(to: config, atomically: true, encoding: .utf8)
+        let context = prepareYayaDictionaries(unprepared)
+        #expect(context.yayaRoot.path == shiori.path)
+        #expect(context.dictionaryEntries.map(\.path) == ["own.dic"])
+        #expect(ShioriRuntimeCache.key(for: context) != ShioriRuntimeCache.key(for: unprepared))
+    }
+
     @Test
     func configuredModuleNameIsPassedThroughUnchanged() {
         let config = GhostConfiguration(name: "fixture", shiori: "custom_shiori.bundle")
