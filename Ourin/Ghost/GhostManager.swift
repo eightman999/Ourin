@@ -1240,6 +1240,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
     var playbackQueue = PlaybackQueue()
     var isPlaying: Bool = false
+    var hasPendingScriptPlayback: Bool { isPlaying || !playbackQueue.isEmpty }
     /// OnVanishSelected の応答を再生中で、完了後に消滅処理を続ける状態。
     /// 元スクリプトと表示用スクリプトを分け、OnVanishButtonHold の Reference0 は
     /// SHIORI の返答本文、Reference2 は実際に表示したスクリプトの進捗から作る。
@@ -2525,8 +2526,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             return
         }
         let translated = translateForDisplay(script, context: translationContext)
-        runTranslatedScript(translated, security: .init(level: translationContext.securityLevel,
-                                                        origin: translationContext.securityOrigin))
+        runTranslatedScript(
+            translated,
+            security: .init(level: translationContext.securityLevel, origin: translationContext.securityOrigin),
+            queueAppendDuringPlayback: translationContext.eventID == EventID.OnSoundSpectrum.rawValue
+        )
     }
 
     /// SHIORIのイベント応答はSakura Scriptであり、裸の数値は会話本文ではなく
@@ -2557,17 +2561,19 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     /// 既にOnTranslate/MAKOTOを通過したスクリプトを再生する。
     /// SSTP応答と実再生で同じ翻訳結果を共有し、二重翻訳を避けるための内部境界。
-    func runTranslatedScript(_ script: String, security: ShioriSecurityContext = .local) {
+    func runTranslatedScript(_ script: String, security: ShioriSecurityContext = .local,
+                             queueAppendDuringPlayback: Bool = false) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        choiceSourceScript = trimmed
         let tokens = sakuraEngine.parse(script: trimmed, expandEnvironment: false)
-        // Backlog and plugin notifications historically expand text variables themselves.
-        // Only reuse the playback tokens for these consumers when expansion is an identity.
-        let displayTokens = trimmed.utf8.contains(0x25) ? nil : tokens
-        recordBacklog(from: trimmed, displayTokens: displayTokens)
-        beginPluginTalkNotification(script: trimmed, reasons: ["owned"],
-                                    hasText: displayTokens.map(SakuraScriptEngine.containsText))
+        if queueAppendDuringPlayback, tokens.first == .appendMode, hasPendingScriptPlayback {
+            playbackQueue.append(.deferredCommand { [weak self] in
+                self?.playQueuedAppendScript(trimmed, tokens: tokens, security: security)
+            })
+            startPlaybackIfNeeded()
+            return
+        }
+        recordTranslatedScriptStart(trimmed, tokens: tokens)
 
         // Reset playback state and balloon text for new script
         discardPlayback()
@@ -2590,11 +2596,45 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             }
         }
         resetScriptScopedBalloonSettings()
+        emitOwnedPlaybackTokens(tokens, security: security)
+        startPlaybackIfNeeded()
+    }
+
+    private func recordTranslatedScriptStart(_ script: String, tokens: [SakuraScriptEngine.Token]) {
+        choiceSourceScript = script
+        // Backlog and plugin notifications expand text variables themselves.
+        let displayTokens = script.utf8.contains(0x25) ? nil : tokens
+        recordBacklog(from: script, displayTokens: displayTokens)
+        beginPluginTalkNotification(script: script, reasons: ["owned"],
+                                    hasText: displayTokens.map(SakuraScriptEngine.containsText))
+    }
+
+    private func emitOwnedPlaybackTokens(_ tokens: [SakuraScriptEngine.Token], security: ShioriSecurityContext) {
         let previousPluginOrigin = currentScriptIsPluginOrigin
         currentScriptIsPluginOrigin = false
         emitPlaybackTokens(tokens, security: security)
         currentScriptIsPluginOrigin = previousPluginOrigin
-        startPlaybackIfNeeded()
+    }
+
+    /// A leading \C from OnSoundSpectrum preserves the current or waiting script.
+    /// Emit its commands only when earlier scripts have reached their end.
+    private func playQueuedAppendScript(_ script: String, tokens: [SakuraScriptEngine.Token],
+                                        security: ShioriSecurityContext) {
+        let generation = playbackGeneration
+        finalizePendingAnchorIfNeeded()
+        emitPluginTalkAfterIfNeeded()
+        guard generation == playbackGeneration else { return }
+        recordTranslatedScriptStart(script, tokens: tokens)
+        guard generation == playbackGeneration else { return }
+        currentScope = 0
+        quickMode = false
+        preciseBase = Date()
+        timeCriticalActive = false
+        resetVoiceSynthesisState()
+        resetScriptScopedBalloonSettings()
+        let remaining = playbackQueue.count
+        emitOwnedPlaybackTokens(tokens, security: security)
+        playbackQueue.prioritizeAppendedUnits(after: remaining)
     }
 
     /// Run a script originating from NOTIFY. If the script contains no visible text

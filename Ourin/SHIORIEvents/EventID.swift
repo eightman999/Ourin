@@ -340,6 +340,7 @@ public enum EventID: String, CaseIterable {
     case OnShellScaling = "OnShellScaling"
     case OnSoundError = "OnSoundError"
     case OnSoundLoop = "OnSoundLoop"
+    case OnSoundSpectrum = "OnSoundSpectrum"
     case OnSoundStop = "OnSoundStop"
     case OnSpaceChanged = "OnSpaceChanged"
     case OnSpectrePlugin = "OnSpectrePlugin"

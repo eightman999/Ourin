@@ -217,6 +217,7 @@ public enum EventReferenceTable {
         .init(id: "OnMusicPlayEx", references: ["title", "artist"], category: "media"),
         .init(id: "OnMusicStop", references: ["filename"], category: "media"),
         .init(id: "OnSoundLoop", references: ["filename"], category: "media"),
+        .init(id: "OnSoundSpectrum", references: ["filename", "bandCount", "channelLevels", "channelPeaks", "bandLevels", "bandPeaks", "position"], category: "media"),
         .init(id: "OnSoundStop", references: ["filename", "reason"], category: "media"),
         .init(id: "OnSoundError", references: ["command", "errorCode", "filename", "message"], category: "media"),
         .init(id: "OnVideoPlayEx", references: ["filename", "loopMode"], category: "media"),

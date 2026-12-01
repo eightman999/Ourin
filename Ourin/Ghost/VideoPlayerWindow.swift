@@ -17,10 +17,18 @@ struct SoundPlaybackOptions: Equatable {
     var seektime: SeekTime?
     var showWindow: Bool?
     var soundOnly: Bool?
+    var spectrum: Int?
+    var spectrumBands: Int?
+    var spectrumHold: Int?
+    var spectrumSkipBusy: Bool?
+
+    var hasSpectrumOptions: Bool {
+        spectrum != nil || spectrumBands != nil || spectrumHold != nil || spectrumSkipBusy != nil
+    }
 
     var isEmpty: Bool {
         volume == nil && balance == nil && rate == nil && seektime == nil
-            && showWindow == nil && soundOnly == nil
+            && showWindow == nil && soundOnly == nil && !hasSpectrumOptions
     }
 
     static func parse(_ options: [String]) -> SoundPlaybackOptions {
@@ -62,6 +70,22 @@ struct SoundPlaybackOptions: Equatable {
             case "sound-only":
                 if let boolean = parseBool(value) {
                     parsed.soundOnly = boolean
+                }
+            case "spectrum":
+                if let raw = value, let interval = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    parsed.spectrum = SoundSpectrumEngine.boundedInterval(interval)
+                }
+            case "spectrum-bands":
+                if let raw = value, let bands = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    parsed.spectrumBands = SpectrumBands.nearestSupported(bands)
+                }
+            case "spectrum-hold":
+                if let raw = value, let hold = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    parsed.spectrumHold = max(0, min(10_000, hold))
+                }
+            case "spectrum-skipbusy":
+                if let boolean = parseBool(value) {
+                    parsed.spectrumSkipBusy = boolean
                 }
             default:
                 continue
@@ -139,6 +163,10 @@ struct SoundPlaybackOptions: Equatable {
         if let value = newer.seektime { merged.seektime = value }
         if let value = newer.showWindow { merged.showWindow = value }
         if let value = newer.soundOnly { merged.soundOnly = value }
+        if let value = newer.spectrum { merged.spectrum = value }
+        if let value = newer.spectrumBands { merged.spectrumBands = value }
+        if let value = newer.spectrumHold { merged.spectrumHold = value }
+        if let value = newer.spectrumSkipBusy { merged.spectrumSkipBusy = value }
         return merged
     }
 }
@@ -335,12 +363,22 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
     private var player: AVPlayer?
     private var playerView: AVPlayerView?
     private var endObserver: NSObjectProtocol?
+    private var failureObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
+    private var timeControlObserver: NSKeyValueObservation?
+    private var spectrumEngine: SoundSpectrumEngine?
+    private var playbackRequested = false
+    private var playbackPaused = false
     private var playbackRate: Float = 1.0
     private var loops = false
     private var shouldShowWindow = true
     private var soundOnly = false
     private var didStop = false
     private let onClose: () -> Void
+
+    var spectrumFilename: String?
+    var onSpectrum: ((SpectrumReport) -> Void)?
+    var isSpectrumBusy: (() -> Bool)?
 
     init(onClose: @escaping () -> Void) {
         self.onClose = onClose
@@ -382,6 +420,7 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
         let player = AVPlayer(playerItem: item)
         player.volume = max(0, min(1, options.volume ?? 1.0))
         installPlayer(player: player, item: item)
+        applySpectrum(options)
         updateWindowVisibility(for: url)
         beginPlayback(seektime: options.seektime)
         return true
@@ -404,6 +443,7 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
             item.audioMix = audioMix
         }
         installPlayer(player: player, item: item)
+        applySpectrum(merged)
         preloaded.markConsumed()
         updateWindowVisibility(for: preloaded.asset.url)
         beginPlayback(seektime: merged.seektime)
@@ -411,11 +451,15 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
     }
 
     func pause() {
+        playbackPaused = true
         player?.pause()
+        spectrumEngine?.setPaused(true)
     }
 
     func resume() {
+        playbackPaused = false
         player?.playImmediately(atRate: playbackRate)
+        spectrumEngine?.setPaused(false)
     }
 
     func stop() {
@@ -446,7 +490,30 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
         if let showWindow = options.showWindow {
             shouldShowWindow = showWindow
         }
+        applySpectrum(options)
         updateWindowVisibility(for: nil)
+    }
+
+    private func applySpectrum(_ options: SoundPlaybackOptions) {
+        guard options.hasSpectrumOptions, let player,
+              let asset = player.currentItem?.asset as? AVURLAsset else { return }
+        if let spectrumEngine {
+            spectrumEngine.configure(options)
+            return
+        }
+        let engine = SoundSpectrumEngine(
+            filename: spectrumFilename ?? asset.url.lastPathComponent,
+            fileURL: asset.url.isFileURL ? asset.url : nil,
+            readsContainerAudio: true,
+            position: { [weak player] in player?.currentTime().seconds ?? 0 },
+            isPlaying: { [weak player] in player?.timeControlStatus == .playing },
+            volume: { [weak player] in player?.volume ?? 0 },
+            isBusy: { [weak self] in self?.isSpectrumBusy?() ?? false },
+            report: { [weak self] in self?.onSpectrum?($0) }
+        )
+        spectrumEngine = engine
+        engine.configure(options)
+        if playbackRequested { engine.beginPlayback(paused: playbackPaused) }
     }
 
     func estimatedRemainingDuration() -> TimeInterval {
@@ -469,11 +536,13 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func preparePlayback(loop: Bool, soundOnly: Bool, showWindow: Bool) {
+        let oldSpectrum = spectrumEngine
         cleanupPlayer()
         didStop = false
         loops = loop
         self.soundOnly = soundOnly
         shouldShowWindow = showWindow
+        oldSpectrum?.endPlayback()
     }
 
     private func installPlayer(player: AVPlayer, item: AVPlayerItem) {
@@ -486,19 +555,56 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
         ) { [weak self] _ in
             self?.handlePlaybackEnded()
         }
+        failureObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: item,
+            queue: .main
+        ) { [weak self, weak item] _ in
+            guard let item else { return }
+            self?.stopSpectrumAfterFailure(item: item)
+        }
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self, weak item] _, change in
+            guard change.newValue == .failed else { return }
+            DispatchQueue.main.async { [weak self, weak item] in
+                guard let item else { return }
+                self?.stopSpectrumAfterFailure(item: item)
+            }
+        }
+        // AVPlayerView の操作で再開した場合もサンプルの更新を再開する。
+        timeControlObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self, weak player] _, change in
+            guard change.newValue == .playing else { return }
+            DispatchQueue.main.async { [weak self, weak player] in
+                guard let self, let player, self.player === player, player.timeControlStatus == .playing else { return }
+                self.playbackPaused = false
+                self.spectrumEngine?.setPaused(false)
+            }
+        }
     }
 
     private func beginPlayback(seektime: SeekTime?) {
         guard let player else { return }
+        let start = { [weak self, weak player] in
+            guard let self, let player, self.player === player, !self.didStop, player.currentItem?.status != .failed else { return }
+            self.playbackRequested = true
+            if !self.playbackPaused { player.playImmediately(atRate: self.playbackRate) }
+            self.spectrumEngine?.beginPlayback(paused: self.playbackPaused)
+        }
         if let seektime {
             // 再生開始前にシークを完了させてから再生を始める。
-            applySeek(seektime) { [weak self] _ in
-                guard let self, let player = self.player else { return }
-                player.playImmediately(atRate: self.playbackRate)
+            applySeek(seektime) { _ in
+                DispatchQueue.main.async(execute: start)
             }
         } else {
-            player.playImmediately(atRate: playbackRate)
+            start()
         }
+    }
+
+    private func stopSpectrumAfterFailure(item: AVPlayerItem) {
+        guard player?.currentItem === item else { return }
+        playbackRequested = false
+        let failedSpectrum = spectrumEngine
+        spectrumEngine = nil
+        failedSpectrum?.endPlayback()
     }
 
     /// --seektime（絶対/相対）を適用する。再生開始前の適用は beginPlayback が
@@ -615,11 +721,13 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
     private func performStop(closeWindow: Bool) {
         guard !didStop else { return }
         didStop = true
+        let stoppedSpectrum = spectrumEngine
         cleanupPlayer()
         if closeWindow {
             window?.delegate = nil
             close()
         }
+        stoppedSpectrum?.endPlayback()
         onClose()
     }
 
@@ -628,9 +736,20 @@ final class VideoPlayerWindow: NSWindowController, NSWindowDelegate {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
+        if let failureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
+            self.failureObserver = nil
+        }
+        statusObserver?.invalidate()
+        statusObserver = nil
+        timeControlObserver?.invalidate()
+        timeControlObserver = nil
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         playerView?.player = nil
         player = nil
+        spectrumEngine = nil
+        playbackRequested = false
+        playbackPaused = false
     }
 }

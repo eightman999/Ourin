@@ -458,6 +458,7 @@ final class EventBridge {
                        params: [String:String] = [:],
                        to target: GhostManager,
                        playResponse: Bool = true,
+                       deferPlayback: Bool = false,
                        security: ShioriSecurityContext = .local) -> String? {
         let send: () -> String? = {
             guard let session = self.session(for: target) else { return nil }
@@ -465,7 +466,15 @@ final class EventBridge {
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             if playResponse {
-                target.runScript(trimmed, translationContext: Self.translationContext(eventID: id.rawValue, params: params, security: security))
+                let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
+                if deferPlayback {
+                    DispatchQueue.main.async { [weak self, weak target] in
+                        guard let target, self?.session(for: target)?.dispatcher === session.dispatcher else { return }
+                        target.runScript(trimmed, translationContext: context)
+                    }
+                } else {
+                    target.runScript(trimmed, translationContext: context)
+                }
             }
             return trimmed
         }

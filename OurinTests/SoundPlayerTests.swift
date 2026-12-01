@@ -7,6 +7,7 @@ private final class SoundEventCapturingRuntime: GhostShioriRuntime {
     var isLoaded = true
     var resourceManager: ResourceManager?
     var requests: [(method: String, id: String, refs: [String])] = []
+    var spectrumResponse: String?
 
     func load(context: ShioriRuntimeLoadContext) -> Bool { true }
 
@@ -18,6 +19,9 @@ private final class SoundEventCapturingRuntime: GhostShioriRuntime {
         timeout: TimeInterval
     ) -> ShioriRuntimeResponse? {
         requests.append((method, id, refs))
+        if id == "OnSoundSpectrum", let spectrumResponse {
+            return .init(ok: true, status: 200, value: spectrumResponse)
+        }
         return .init(ok: true, status: 204)
     }
 
@@ -528,6 +532,75 @@ struct SoundPlayerTests {
         let endEvent = try #require(runtime.requests.last { $0.id == "OnSoundStop" })
         #expect(endEvent.refs == ["short.wav", "end"])
         #expect(manager.currentSounds.isEmpty)
+    }
+
+    @Test(arguments: [true, false]) @MainActor
+    func spectrumRequestsOnlyTheOwningGhostAndHonorsLeadingAppend(append: Bool) async throws {
+        let ghostURL = try makeTempGhostURL()
+        defer { try? FileManager.default.removeItem(at: ghostURL) }
+        let owner = GhostManager(ghostURL: ghostURL)
+        let other = GhostManager(ghostURL: ghostURL)
+        let ownerRuntime = SoundEventCapturingRuntime()
+        let otherRuntime = SoundEventCapturingRuntime()
+        let bridge = EventBridge.shared
+        let ownerToken = bridge.register(runtime: ownerRuntime, ghostManager: owner)
+        let otherToken = bridge.register(runtime: otherRuntime, ghostManager: other)
+        defer {
+            bridge.unregister(ownerToken)
+            bridge.unregister(otherToken)
+            owner.shutdown()
+            other.shutdown()
+        }
+
+        owner.runTranslatedScript(#"\![set,timerinterval,0]本編\_w[200]続き\e"#)
+        #expect(owner.hasPendingScriptPlayback)
+        ownerRuntime.spectrumResponse = append
+            ? #"\C\![set,timerinterval,0]追記一\e"#
+            : #"\![set,timerinterval,0]割り込み\e"#
+        let report = SpectrumReport(filename: "tone.wav", bandCount: 0, channelLevels: [12, 30],
+                                    channelPeaks: [25, 31], bandLevels: [], bandPeaks: [], positionMilliseconds: 250)
+        owner.dispatchSoundSpectrum(report)
+        if append {
+            ownerRuntime.spectrumResponse = #"\C\![set,timerinterval,0]追記二\e"#
+            owner.dispatchSoundSpectrum(report)
+        }
+
+        let requests = ownerRuntime.requests.filter { $0.id == "OnSoundSpectrum" }
+        #expect(requests.count == (append ? 2 : 1))
+        for request in requests {
+            #expect(request.method == "GET")
+            #expect(request.refs == ["tone.wav", "0", "12\u{1}30", "25\u{1}31", "", "", "250"])
+        }
+        #expect(!otherRuntime.requests.contains { $0.id == "OnSoundSpectrum" })
+        let expected = append ? "本編続き追記一追記二" : "割り込み"
+        try await waitUntil { !owner.hasPendingScriptPlayback && owner.balloonViewModels[0]?.text == expected }
+        #expect(owner.balloonViewModels[0]?.text == expected)
+    }
+
+    @Test @MainActor
+    func soundStopDeliversTheTerminalSpectrumBeforeTheStopEvent() async throws {
+        let ghostURL = try makeTempGhostURL()
+        defer { try? FileManager.default.removeItem(at: ghostURL) }
+        let wav = ghostURL.appendingPathComponent("sound/tone.wav")
+        try makeWav(at: wav, seconds: 3)
+        let owner = GhostManager(ghostURL: ghostURL)
+        let runtime = SoundEventCapturingRuntime()
+        let token = EventBridge.shared.register(runtime: runtime, ghostManager: owner)
+        defer {
+            owner.stopAllSounds()
+            EventBridge.shared.unregister(token)
+            owner.shutdown()
+        }
+
+        owner.playSound(filename: "tone.wav", options: ["--volume=0", "--spectrum=20", "--spectrum-bands=0"])
+        try await waitUntil { runtime.requests.contains { $0.id == "OnSoundSpectrum" && (Int($0.refs.last ?? "") ?? 0) > 0 } }
+        let previous = try #require(runtime.requests.last { $0.id == "OnSoundSpectrum" })
+        #expect((Int(previous.refs.last ?? "") ?? 0) > 0)
+        owner.stopSound(filename: "tone.wav")
+        let terminal = runtime.requests.suffix(2)
+        #expect(terminal.map(\.id) == ["OnSoundSpectrum", "OnSoundStop"])
+        #expect(terminal.first?.refs == ["tone.wav", "0", "0", "0", "", "", previous.refs.last ?? ""])
+        #expect(terminal.last?.refs == ["tone.wav", "close"])
     }
 
     @Test @MainActor

@@ -9,6 +9,8 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     let filename: String
     private let localPlayer: AVAudioPlayer?
     private let remotePlayer: AVPlayer?
+    private let sourceURL: URL
+    private var spectrumEngine: SoundSpectrumEngine?
     private var remoteItem: AVPlayerItem?
     private var remoteEndObserver: NSObjectProtocol?
     private var remoteStatusObserver: NSKeyValueObservation?
@@ -21,12 +23,15 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     var onFinish: ((SoundPlayer, Bool) -> Void)?
     var onLoop: ((SoundPlayer) -> Void)?
     var onError: ((SoundPlayer, Int, String) -> Void)?
+    var onSpectrum: ((SpectrumReport) -> Void)?
+    var isSpectrumBusy: (() -> Bool)?
 
     /// リモート URL かどうかで再生基盤を選択する。
     /// - Parameters:
     ///   - isRemote: リモートなら AVPlayer、ローカルなら AVAudioPlayer。
     init?(filename: String, url: URL, options: SoundPlaybackOptions, isRemote: Bool = false) {
         self.filename = filename
+        self.sourceURL = url
         if isRemote {
             self.remotePlayer = AVPlayer(url: url)
             self.localPlayer = nil
@@ -46,6 +51,8 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             apply(options: options)
         } else {
             observeRemotePlayback()
+            // 既存のストリーム開始制御を保ち、スペクトラム設定だけプリロードする。
+            applySpectrum(options)
         }
     }
 
@@ -92,11 +99,14 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             if !localPlayer.play() {
                 Log.info("[SoundPlayer] play() failed: \(filename)")
                 didFinish = true
+                spectrumEngine?.endPlayback()
                 onError?(self, -1, "play_failed")
+                return
             }
         } else {
             remotePlayer?.play()
         }
+        spectrumEngine?.beginPlayback()
     }
 
     func pause() {
@@ -108,6 +118,7 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             remotePlayer?.pause()
             isPaused = true
         }
+        spectrumEngine?.setPaused(true)
     }
 
     func resume() {
@@ -117,13 +128,16 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             if !localPlayer.play() {
                 Log.info("[SoundPlayer] resume() failed: \(filename)")
                 didFinish = true
+                spectrumEngine?.endPlayback()
                 onError?(self, -1, "resume_failed")
+                return
             }
         } else {
             guard isPaused else { return }
             isPaused = false
             remotePlayer?.play()
         }
+        spectrumEngine?.setPaused(false)
     }
 
     func stop() {
@@ -137,6 +151,7 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         }
         isPaused = false
         didFinish = false
+        spectrumEngine?.endPlayback()
     }
 
     func setLoop(_ loop: Bool) {
@@ -167,6 +182,30 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
                 applyRemoteSeek(seektime, to: remotePlayer)
             }
             // balance は AVPlayer に pan が無いため無視（ローカル専用オプション）。
+        }
+        applySpectrum(options)
+    }
+
+    private func applySpectrum(_ options: SoundPlaybackOptions) {
+        guard options.hasSpectrumOptions else { return }
+        if let spectrumEngine {
+            spectrumEngine.configure(options)
+            return
+        }
+        let engine = SoundSpectrumEngine(
+            filename: filename,
+            fileURL: localPlayer == nil ? nil : sourceURL,
+            position: { [weak self] in self?.currentTime ?? 0 },
+            isPlaying: { [weak self] in self?.isPlaying ?? false },
+            volume: { [weak self] in self?.effectiveVolume ?? 0 },
+            channelCount: { [weak self] in self?.localPlayer?.numberOfChannels },
+            isBusy: { [weak self] in self?.isSpectrumBusy?() ?? false },
+            report: { [weak self] in self?.onSpectrum?($0) }
+        )
+        spectrumEngine = engine
+        engine.configure(options)
+        if isPlaying || isPaused || remotePlayer?.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            engine.beginPlayback(paused: isPaused)
         }
     }
 
@@ -224,11 +263,13 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         guard let remotePlayer else { return }
         remoteItem = remotePlayer.currentItem
         remoteStatusObserver = remoteItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard let self, !self.isStopped else { return }
-            if item.status == .failed {
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isStopped, !self.didFinish, self.remoteItem === item else { return }
                 self.didFinish = true
                 self.isPaused = false
                 let nsError = item.error as NSError?
+                self.spectrumEngine?.endPlayback()
                 self.onError?(self, nsError?.code ?? -1, nsError?.localizedDescription ?? "stream_error")
             }
         }
@@ -253,6 +294,7 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         }
         didFinish = true
         isPaused = false
+        spectrumEngine?.endPlayback()
         onFinish?(self, true)
     }
 
@@ -266,11 +308,19 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     // MARK: - AVAudioPlayerDelegate
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        guard !isPaused, !isStopped else { return }
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self, weak player] in
+                guard let player else { return }
+                self?.audioPlayerDidFinishPlaying(player, successfully: flag)
+            }
+            return
+        }
+        guard !isPaused, !isStopped, !didFinish else { return }
         if loops && flag {
             player.currentTime = 0
             guard player.play() else {
                 didFinish = true
+                spectrumEngine?.endPlayback()
                 onError?(self, -1, "loop_restart_failed")
                 onFinish?(self, false)
                 return
@@ -281,14 +331,23 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
 
         didFinish = true
         isPaused = false
+        spectrumEngine?.endPlayback()
         onFinish?(self, flag)
     }
 
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        guard !isStopped else { return }
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self, weak player] in
+                guard let player else { return }
+                self?.audioPlayerDecodeErrorDidOccur(player, error: error)
+            }
+            return
+        }
+        guard !isStopped, !didFinish else { return }
         didFinish = true
         isPaused = false
         let nsError = error as NSError?
+        spectrumEngine?.endPlayback()
         onError?(self, nsError?.code ?? -1, nsError?.localizedDescription ?? "decode_error")
     }
 }

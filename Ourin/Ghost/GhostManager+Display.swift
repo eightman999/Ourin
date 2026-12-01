@@ -241,6 +241,14 @@ extension GhostManager {
         player.onError = { [weak self] player, code, message in
             self?.handleSoundError(player, code: code, message: message)
         }
+        player.onSpectrum = { [weak self] report in self?.dispatchSoundSpectrum(report) }
+        player.isSpectrumBusy = { [weak self] in self?.hasPendingScriptPlayback ?? false }
+    }
+
+    func dispatchSoundSpectrum(_ report: SpectrumReport) {
+        // SHIORI sees boundary frames before OnSoundStop. Defer only the
+        // response script so it cannot reenter the player during start/stop.
+        EventBridge.shared.requestScript(.OnSoundSpectrum, params: report.references, to: self, deferPlayback: true)
     }
 
     private func removeSoundPlayer(_ player: SoundPlayer) {
@@ -577,6 +585,9 @@ extension GhostManager {
             let controller = VideoPlayerWindow { [weak self] in
                 self?.videoPlayers[filename] = nil
             }
+            controller.spectrumFilename = filename
+            controller.onSpectrum = { [weak self] report in self?.dispatchSoundSpectrum(report) }
+            controller.isSpectrumBusy = { [weak self] in self?.hasPendingScriptPlayback ?? false }
             self.videoPlayers[filename] = controller
             // プリロード済みインスタンスを1つ消費し、なければ従来どおり URL から新規再生する。
             // プリロード時はオプションが load/play でマージされ、play 時指定が優先される。
