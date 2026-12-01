@@ -1,8 +1,8 @@
 # SHIORIエンジンプラグイン
 
-2026-10-30。SHIORIの追加実装と、その実行環境をまとめて導入するための `.plugin` パッケージです。Finderでは1つのファイルとして表示され、展開せずにOurinへ導入できます。伺かのPLUGINイベントAPIとは別の機能です。YAYA・里々・KAGARIの既存内蔵経路を維持します。
+2026-12-02。SHIORIの追加実装と、その実行環境をまとめて導入するための `.plugin` パッケージです。Finderでは1項目として表示され、展開せずにOurinへ導入できます。
 
-追加パッケージは**22個（実行用17・開発用サンプル5）**です。公式YAYA Tc607-2、AYA5互換構成、なし栞の移植版を追加しました。成果物の外部公開は行っていません。
+追加パッケージは**実行用19個と開発用サンプル5個**です。公式YAYA Tc608-6、同版のAYA5互換、作者原本の文5.8.0.240、tkytkを含みます。
 
 ## Ourin・栞・MAKOTO・SAORIの役割
 
@@ -18,7 +18,7 @@ SAORIは主にSHIORIから必要時に呼ぶ補助機能です。Ourin本体か�
 2. 「プラグインを導入…」で、生成した `kawari.plugin` などのファイルを選びます。
 3. 対象ゴーストを再起動します。
 
-複数のエンジンやemoのvariantを使い分ける場合は、導入済みエンジンの「ゴーストに使用…」で対象フォルダを選びます。割当はOurin側の設定へ保存し、「自動選択に戻す…」で解除できます。元の辞書・descriptorには書き込みません。
+原本の「文 5.8（原本）」を使う場合は、導入済みエンジンの「ゴーストに使用…」で対象フォルダを選び、ゴーストを再起動します。割当はOurin側の設定へ保存し、「自動選択に戻す…」で解除できます。複数のエンジンやemoのvariantも同じ方法で切り替えます。
 
 追加先はOurinの基準フォルダ内の `shiori-engines/<id>.plugin/`。通常は `~/Documents/Ourin/shiori-engines/` です。テストでは `OURIN_TEST_BASE_DIR`、エンジン探索だけの指定には `OURIN_SHIORI_ENGINE_PLUGINS` を使えます。導入処理は既存IDを上書きしません。インポート時にはbundle情報・engine.json・相対パス・パッケージ外へのsymlinkを検証し、コピー後にも確認します。旧形式のフォルダとZIPの導入にも対応します。
 
@@ -28,8 +28,10 @@ SAORIは主にSHIORIから必要時に呼ぶ補助機能です。Ourin本体か�
 
 | パッケージ | 内容 |
 |---|---|
-| YAYA Tc607-2 | 2026-10-30に公式最新版stableを確認。固定公式source＋5依存、Universal2/macOS13以降、multi-instance POSIX ABI |
-| AYA5互換（YAYA Tc607-2） | 同じ公式YAYAを使い`aya.txt` / `aya5.txt`を探索。Universal2/macOS13以降。原本AYA5やAYA1〜4の実装ではない |
+| YAYA Tc608-6 | 公式版と固定の5依存から生成。Universal 2、macOS 13以降、複数インスタンス対応のPOSIX ABI。 [公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6) |
+| AYA5互換（YAYA Tc608-6） | 同じ公式YAYAを使い `aya.txt` と `aya5.txt` を探索。Universal 2、macOS 13以降。 |
+| 文 5.8（原本） | 作者配布5.8.0.240のPOSIXソースから生成。1ゴースト1子プロセス、CP932対応、Universal 2、macOS 13以降。 [ビルドと試験](../engines/aya5-original/README.md) |
+| tkytk | Lua 5.2.3と旧版の `reqparse`・文字コード変換をSHIOLINK子プロセスに同梱。 [ビルドと試験](../engines/tkytk/README.md) |
 | なし栞 1.0.4-alpha系（macOS移植） | 許諾された公式mainの実interpreterをSHIOLINK子processで実行。Universal2/macOS13以降、`ghost.json`と保存に対応。上流version応答1.0.0は保持 |
 | 華和梨（KAWARI） | 固定上流・正規uka_regexp、Universal2、標準C long ABI |
 | Aosora | 固定上流・同梱jsoncpp、Universal2、instance ID付きPOSIX ABI。終了時の保存欠落を境界で修正 |
