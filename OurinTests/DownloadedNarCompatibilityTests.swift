@@ -5,6 +5,17 @@ import Testing
 
 struct DownloadedNarCompatibilityTests {
     private static let fixtureDirectory = ProcessInfo.processInfo.environment["OURIN_DOWNLOADED_NAR_DIR"]
+    private static let upstreamArchives = ["OURIN_PASTA_NAR", "OURIN_MINATO_ZIP"].compactMap { key in
+        ProcessInfo.processInfo.environment[key].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    @Test(.enabled(if: !upstreamArchives.isEmpty, "Provide the author NAR or ZIP as a local fixture"),
+          arguments: upstreamArchives)
+    func upstreamGhostArchiveInstallsWithItsOriginalModuleName(path: String) throws {
+        let archive = URL(fileURLWithPath: path)
+        try verifyGhostInstall(archive, digest: Self.digest(archive),
+                               expectedModule: archive.pathExtension.lowercased() == "zip" ? "minato.dll" : "pasta.dll")
+    }
 
     @Test(.enabled(if: fixtureDirectory?.isEmpty == false,
                    "Set TEST_RUNNER_OURIN_DOWNLOADED_NAR_DIR to the local ghost NAR fixture directory"))
@@ -27,7 +38,7 @@ struct DownloadedNarCompatibilityTests {
         print("NAR install verification: \(verified.count) unique archives from \(archives.count) files")
     }
 
-    private func verifyGhostInstall(_ archive: URL, digest: SHA256.Digest) throws {
+    private func verifyGhostInstall(_ archive: URL, digest: SHA256.Digest, expectedModule: String? = nil) throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("Ourin-DownloadedNar-\(UUID())", isDirectory: true)
         let originalBase = OurinPaths.testBaseOverride
@@ -51,6 +62,7 @@ struct DownloadedNarCompatibilityTests {
         #expect(result.manifest.name == manifest.name)
         let master = ghost.appendingPathComponent("ghost/master", isDirectory: true)
         let configuration = try #require(GhostConfiguration.load(from: master))
+        if let expectedModule { #expect(configuration.shiori == expectedModule) }
         if ShioriRuntimeFactory.kind(for: configuration.shiori) == .yaya {
             let settings = try Data(contentsOf: master.appendingPathComponent("yaya.txt"))
             let text = try #require(TextEncodingDetector.decode(settings))

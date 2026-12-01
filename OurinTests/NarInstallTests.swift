@@ -40,6 +40,30 @@ private final class UpdateDownloadURLProtocol: URLProtocol {
 
 @Suite(.serialized)
 struct NarInstallTests {
+    @Test func aSingleWrapperWorksForInspectionAndAttachedFiles() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("OurinNarWrapped-\(UUID())", isDirectory: true)
+        let prior = OurinPaths.testBaseOverride
+        OurinPaths.testBaseOverride = base
+        defer {
+            OurinPaths.testBaseOverride = prior
+            try? fm.removeItem(at: base)
+        }
+        let archive = try makeComplexNar(
+            installTxt: "type,ghost\ndirectory,wrapped\nballoon.directory,author-balloon",
+            attachedDirs: [("ghost/master", "descript.txt", "name,Wrapped"),
+                           ("author-balloon", "descript.txt", "name,Author Balloon")],
+            wrapper: "Author Release"
+        )
+        defer { try? fm.removeItem(at: archive.deletingLastPathComponent()) }
+        let installer = NarInstaller()
+        #expect(try installer.inspectManifest(fromNar: archive).directory == "wrapped")
+        let result = try installer.installWithResult(fromNar: archive)
+        #expect(fm.fileExists(atPath: result.target.appendingPathComponent("ghost/master/descript.txt").path))
+        #expect(fm.fileExists(atPath: base.appendingPathComponent("balloon/author-balloon/descript.txt").path))
+        #expect(!fm.fileExists(atPath: result.target.appendingPathComponent("Author Release").path))
+    }
+
     @Test
     func parseInstallTxt() throws {
         let raw = "type,ghost\ndirectory,foo"
@@ -537,16 +561,18 @@ struct NarInstallTests {
     private func makeComplexNar(
         installTxt: String,
         encoding: String.Encoding = .utf8,
-        attachedDirs: [(archiveDir: String, fileName: String, content: String)] = []
+        attachedDirs: [(archiveDir: String, fileName: String, content: String)] = [],
+        wrapper: String? = nil
     ) throws -> URL {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: base, withIntermediateDirectories: true)
-        let installURL = base.appendingPathComponent("install.txt")
+        let source = wrapper.map { base.appendingPathComponent($0, isDirectory: true) } ?? base
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        let installURL = source.appendingPathComponent("install.txt")
         try installTxt.data(using: encoding)!.write(to: installURL)
         var entries: [String] = ["install.txt"]
         for ad in attachedDirs {
-            let dirURL = base.appendingPathComponent(ad.archiveDir, isDirectory: true)
+            let dirURL = source.appendingPathComponent(ad.archiveDir, isDirectory: true)
             try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
             let fileURL = dirURL.appendingPathComponent(ad.fileName)
             try ad.content.data(using: encoding)!.write(to: fileURL)
@@ -557,7 +583,7 @@ struct NarInstallTests {
         proc.currentDirectoryURL = base
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
         // ディレクトリを再帰的に含めるため -r を指定。
-        proc.arguments = ["-rq", nar.path] + entries
+        proc.arguments = ["-rq", nar.path] + (wrapper.map { [$0] } ?? entries)
         try proc.run()
         proc.waitUntilExit()
         guard proc.terminationStatus == 0 else { throw NSError(domain: "zip", code: Int(proc.terminationStatus), userInfo: nil) }

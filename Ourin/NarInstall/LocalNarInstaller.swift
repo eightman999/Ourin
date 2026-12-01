@@ -126,22 +126,49 @@ final class NarInstaller {
     /// インストール前に install.txt だけを検査する。
     /// accept による対象ゴーストの振り分けを、ファイルを設置せずに判定するために使う。
     func inspectManifest(fromNar narURL: URL) throws -> InstallManifest {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OurinNarInspect_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+        return try extractPackage(narURL, to: tmpRoot).manifest
+    }
+
+    private func extractPackage(_ narURL: URL, to temporaryRoot: URL) throws -> (source: URL, manifest: InstallManifest) {
         let allowedExtensions = ["nar", "zip"]
         guard allowedExtensions.contains(narURL.pathExtension.lowercased()) else { throw Error.notZip }
         let data = try Data(contentsOf: narURL, options: .mappedIfSafe)
         guard data.starts(with: [0x50, 0x4b]) else { throw Error.notZip }
+        let extracted = temporaryRoot.appendingPathComponent("extract", isDirectory: true)
+        log.info("extracting to tmp: \(extracted.path,)")
+        try ZipUtil.extractZip(narURL, to: extracted)
 
-        let tmpRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("OurinNarInspect_\(UUID().uuidString)", isDirectory: true)
-        let tmpExtract = tmpRoot.appendingPathComponent("extract", isDirectory: true)
-        try FileManager.default.createDirectory(at: tmpExtract, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpRoot) }
-        try ZipUtil.extractZip(narURL, to: tmpExtract)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
+        func entries(in directory: URL) throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+        }
+        func manifestFile(in contents: [URL]) throws -> URL? {
+            let matches = contents.filter { $0.lastPathComponent.caseInsensitiveCompare("install.txt") == .orderedSame }
+            guard matches.count == 1, let manifest = matches.first else { return nil }
+            let values = try manifest.resourceValues(forKeys: keys)
+            return values.isRegularFile == true && values.isSymbolicLink != true ? manifest : nil
+        }
 
-        let installTxt = tmpExtract.appendingPathComponent("install.txt")
-        guard FileManager.default.fileExists(atPath: installTxt.path) else { throw Error.installTxtNotFound }
+        let contents = try entries(in: extracted)
+        let installTxt: URL
+        if let flat = try manifestFile(in: contents) {
+            installTxt = flat
+        } else {
+            // Some authors ZIP the enclosing directory instead of its contents.
+            let material = contents.filter {
+                !ZipUtil.shouldIgnore(directoryName: $0.lastPathComponent) && !ZipUtil.shouldIgnore(fileName: $0.lastPathComponent)
+            }
+            guard material.count == 1, let wrapper = material.first else { throw Error.installTxtNotFound }
+            let values = try wrapper.resourceValues(forKeys: keys)
+            guard values.isDirectory == true, values.isSymbolicLink != true,
+                  let wrapped = try manifestFile(in: entries(in: wrapper)) else { throw Error.installTxtNotFound }
+            installTxt = wrapped
+        }
         do {
-            return try InstallTxtParser.parse(data: Data(contentsOf: installTxt))
+            return (installTxt.deletingLastPathComponent(), try InstallTxtParser.parse(data: Data(contentsOf: installTxt)))
         } catch let error as Error {
             throw error
         } catch {
@@ -152,28 +179,10 @@ final class NarInstaller {
     /// NAR をインストールし、メイン対象と付属コンポーネントの実設置結果を返す。
     /// `install(fromNar:)` は既存 API 互換のため設置先 URL のみ返すラッパーとして残す。
     func installWithResult(fromNar narURL: URL) throws -> NarInstallResult {
-        // 1) 形式検証（拡張子 + 軽いヘッダチェック）
-        let allowedExtensions = ["nar", "zip"]
-        guard allowedExtensions.contains(narURL.pathExtension.lowercased()) else { throw Error.notZip }
-        let data = try Data(contentsOf: narURL, options: .mappedIfSafe)
-        guard data.starts(with: [0x50, 0x4b]) else { throw Error.notZip } // 'PK'
-
-        // 2) 一時展開
-        let tmpRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let tmpRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("OurinNarInstall_\(UUID().uuidString)", isDirectory: true)
-        let tmpExtract = tmpRoot.appendingPathComponent("extract", isDirectory: true)
-        try FileManager.default.createDirectory(at: tmpExtract, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpRoot) }
-
-        log.info("extracting to tmp: \(tmpExtract.path,)")
-        try ZipUtil.extractZip(narURL, to: tmpExtract)
-
-        // 3) install.txt を読む
-        let installTxt = tmpExtract.appendingPathComponent("install.txt")
-        guard FileManager.default.fileExists(atPath: installTxt.path) else { throw Error.installTxtNotFound }
-        let itData = try Data(contentsOf: installTxt)
-        // charset 宣言があればそのエンコーディングで優先デコードする（parse(data:) 内で処理）。
-        let manifest = try InstallTxtParser.parse(data: itData)
+        let (source, manifest) = try extractPackage(narURL, to: tmpRoot)
 
         // 4) 設置先解決
         //    shell / supplement は accept（親ゴースト）配下へネストするため、
@@ -203,15 +212,15 @@ final class NarInstaller {
         // 7) 安全コピー（Zip Slip 対策）
         let parent = target.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        try ZipUtil.secureCopyTree(from: tmpExtract, to: target)
-        try applyDeleteInstructions(from: tmpExtract, to: target)
+        try ZipUtil.secureCopyTree(from: source, to: target)
+        try applyDeleteInstructions(from: source, to: target)
 
         // 8) type=ghost に同梱されたバルーンを balloon/<name> へも展開
         if manifest.type.lowercased() == "ghost",
            let balloonDir = manifest.balloonDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
            !balloonDir.isEmpty {
             try installBundledBalloon(
-                fromExtract: tmpExtract,
+                fromExtract: source,
                 balloonDirectory: balloonDir,
                 balloonSourceDirectory: manifest.balloonSourceDirectory
             )
@@ -220,7 +229,7 @@ final class NarInstaller {
         // 9) type=ghost / type=shell に同梱された付属コンポーネント（*.directory 系）を汎用展開
         //    UKADOC install.txt: balloon/headline/plugin/calendar.skin/calendar.plugin を同時インストール可能。
         //    step 8 で処理済みの type=ghost + balloon（単一）は重複回避のためスキップ。
-        try installAttachedComponents(fromExtract: tmpExtract, manifest: manifest)
+        try installAttachedComponents(fromExtract: source, manifest: manifest)
 
         if manifest.type.lowercased() == "headline" {
             UserDefaults.standard.set(manifest.directory, forKey: "OurinLastInstalledHeadlineName")
