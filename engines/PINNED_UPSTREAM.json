@@ -1,4 +1,19 @@
 {
+  "yaya": {
+    "repository": "https://github.com/YAYA-shiori/yaya-shiori",
+    "tag": "Tc608-6",
+    "revision": "ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5",
+    "manifest": "engines/yaya/UPSTREAM.json",
+    "license": "BSD-3-Clause OR original AYA5 ghost-use license",
+    "darwin_artifact": "libyaya.dylib",
+    "ourin_shiori_abi": "yaya"
+  },
+  "aya5compat": {
+    "upstream": "yaya",
+    "variant": "aya",
+    "darwin_artifact": "libaya5compat.dylib",
+    "ourin_shiori_abi": "yaya"
+  },
   "kagari_shiori": {
     "repository": "https://github.com/Tatakinov/kagari_shiori",
     "revision": "ba87ccbd850c787aeeea7d31bed293d64bc09f01",

@@ -19,6 +19,27 @@ ROOT = HERE.parents[1]
 LIMIT = 64 * 1024 * 1024
 
 
+def cached_archive(name: str, pin: dict, cache: Path) -> Path:
+    sha256 = pin["sha256"]
+    archive = cache / (name + "-" + sha256 + ".tar.gz")
+    if archive.is_file():
+        return archive
+    legacy = cache / (name + ".tar.gz")
+    if legacy.is_file() and legacy.stat().st_size <= LIMIT:
+        if hashlib.sha256(legacy.read_bytes()).hexdigest() == sha256:
+            return legacy
+
+    with urllib.request.urlopen(pin["url"], timeout=60) as response:
+        raw = response.read(LIMIT + 1)
+    if len(raw) > LIMIT or hashlib.sha256(raw).hexdigest() != sha256:
+        raise ValueError("download size or SHA256 mismatch: " + name)
+    with tempfile.TemporaryDirectory(prefix=".download-", dir=cache) as temporary:
+        downloaded = Path(temporary) / archive.name
+        downloaded.write_bytes(raw)
+        downloaded.replace(archive)
+    return archive
+
+
 def extract(pin: dict, archive: Path, target: Path) -> None:
     raw = archive.read_bytes()
     if len(raw) > LIMIT or hashlib.sha256(raw).hexdigest() != pin["sha256"]:
@@ -115,16 +136,10 @@ def main() -> None:
     for directory in [output, cache]:
         directory.mkdir(parents=True, exist_ok=True)
     pins = json.loads((HERE / "UPSTREAM.json").read_text())
-    archives = {}
-    for name, pin in [("upstream", pins["yaya"]), *pins["dependencies"].items()]:
-        archive = cache / (name + ".tar.gz")
-        if not archive.exists():
-            with urllib.request.urlopen(pin["url"], timeout=60) as response:
-                raw = response.read(LIMIT + 1)
-            if len(raw) > LIMIT or hashlib.sha256(raw).hexdigest() != pin["sha256"]:
-                raise ValueError("download size or SHA256 mismatch: " + name)
-            archive.write_bytes(raw)
-        archives[name] = archive
+    archives = {
+        name: cached_archive(name, pin, cache)
+        for name, pin in [("upstream", pins["yaya"]), *pins["dependencies"].items()]
+    }
     env = {**os.environ, "DEVELOPER_DIR": str(args.developer_dir)}
     architectures = ["arm64", "x86_64"] if args.arch == "universal2" else [args.arch]
     architecture_flags = " ".join("-arch " + arch for arch in architectures) + " -mmacosx-version-min=13.0"

@@ -9,7 +9,9 @@ struct YayaEngineTests {
     }
     private static func module(_ engine: String) -> URL {
         let name = engine == "yaya" ? "libyaya.dylib" : "libaya5compat.dylib"
-        return repository.appendingPathComponent("build/engines/\(engine)/\(name)")
+        let products = ProcessInfo.processInfo.environment["OURIN_YAYA_ENGINE_PRODUCTS"]
+            .map { URL(fileURLWithPath: $0) } ?? repository.appendingPathComponent("build/engines")
+        return products.appendingPathComponent("\(engine)/\(name)")
     }
     private static var built: Bool {
         ["yaya", "aya"].allSatisfy { FileManager.default.fileExists(atPath: module($0).path) }
@@ -41,7 +43,7 @@ struct YayaEngineTests {
             let loader = try #require(ShioriLoader(moduleURL: Self.module(engine),
                 xpcServiceName: isolated ? "jp.ourin.shiori" : nil, communication: communication, loadDirectory: dictionary))
             defer { loader.unload() }
-            #expect(try request(loader, engine: engine, id: "version").value == "Tc607-2")
+            #expect(try request(loader, engine: engine, id: "version").value == "Tc608-6")
             #expect(try request(loader, engine: engine, id: "name").value == "YAYA")
             #expect(try request(loader, engine: engine, id: "OnBoot").value?.contains("公式YAYA起動") == true)
             #expect(try request(loader, engine: engine, id: "OnEcho", ref: text).value == text)

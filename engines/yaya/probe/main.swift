@@ -8,6 +8,11 @@ func require(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fatalError(message) }
 }
 
+struct UpstreamPin: Decodable {
+    struct Yaya: Decodable { let tag: String }
+    let yaya: Yaya
+}
+
 func library(_ engine: String, products: URL) -> URL {
     products.appendingPathComponent(engine + "/" + (engine == "yaya" ? "libyaya.dylib" : "libaya5compat.dylib"))
 }
@@ -38,6 +43,8 @@ if arguments.count == 6, arguments[1] == "--child" {
 
 guard arguments.count == 3 else { fatalError("usage: probe repository products") }
 let repository = URL(fileURLWithPath: arguments[1]), products = URL(fileURLWithPath: arguments[2])
+let pinURL = repository.appendingPathComponent("engines/yaya/UPSTREAM.json")
+let pinnedVersion = try JSONDecoder().decode(UpstreamPin.self, from: Data(contentsOf: pinURL)).yaya.tag
 for engine in ["yaya", "aya"] {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("Ourin-公式YAYA-\(engine)-\(UUID().uuidString)")
     let first = root.appendingPathComponent("一番目"), second = root.appendingPathComponent("二番目")
@@ -51,7 +58,7 @@ for engine in ["yaya", "aya"] {
     let one = try NativeShioriModule(url: library(engine, products: products), loadDirectory: first)
     let two = try NativeShioriModule(url: library(engine, products: products), loadDirectory: second)
     defer { one.unload(); two.unload() }
-    require(request(one, engine: engine, id: "version").contains("Value: Tc607-2\r\n"), "official GETSETTING(0) differs")
+    require(request(one, engine: engine, id: "version").contains("Value: \(pinnedVersion)\r\n"), "official GETSETTING(0) differs")
     require(request(one, engine: engine, id: "name").contains("Value: YAYA\r\n"), "official interpreter name differs")
     require(request(one, engine: engine, id: "OnBoot").contains("公式YAYA起動"), "dictionary boot failed")
     let unicode = engine == "yaya" ? "日本語😀・表ソ・①髙" : "日本語・表ソ・半角ｶﾅ・①髙"

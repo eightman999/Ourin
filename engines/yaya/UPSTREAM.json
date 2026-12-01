@@ -1,15 +1,15 @@
 {
-  "checked_on": "2026-10-30",
+  "checked_on": "2026-12-02",
   "yaya": {
     "repository": "https://github.com/YAYA-shiori/yaya-shiori",
-    "tag": "Tc607-2",
-    "revision": "21b6c8317bd68561286c2109673f178f1d12173b",
-    "url": "https://codeload.github.com/YAYA-shiori/yaya-shiori/tar.gz/21b6c8317bd68561286c2109673f178f1d12173b",
-    "sha256": "fe7e576e370b6837cd84c9f0b2252147c3926062c4ab33abd7ef4e6f7c0745e4",
-    "published_at": "2026-10-19T08:13:51Z",
+    "tag": "Tc608-6",
+    "revision": "ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5",
+    "url": "https://codeload.github.com/YAYA-shiori/yaya-shiori/tar.gz/ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5",
+    "sha256": "0b51880153fec7ba710a528271ab13f2526a12b5dd5ebfc926569f3e893de84f",
+    "published_at": "2026-11-21T09:23:34Z",
     "draft": false,
     "prerelease": false,
-    "release_url": "https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc607-2",
+    "release_url": "https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6",
     "license": "BSD-3-Clause OR original AYA5 ghost-use license"
   },
   "dependencies": {
@@ -29,23 +29,23 @@
     },
     "sqlite": {
       "repository": "https://github.com/ponapalt/sqlite-amalgamation-new",
-      "revision": "73ca18f5db6ae8d056da2eb02018d984576d251f",
-      "url": "https://codeload.github.com/ponapalt/sqlite-amalgamation-new/tar.gz/73ca18f5db6ae8d056da2eb02018d984576d251f",
-      "sha256": "b5f67f21732dbeebb63956e7b43d97cee1cd898f5df9af6425512cccd6d57814",
+      "revision": "e2136f72067a87576548c99477083e234fd748a4",
+      "url": "https://codeload.github.com/ponapalt/sqlite-amalgamation-new/tar.gz/e2136f72067a87576548c99477083e234fd748a4",
+      "sha256": "8b6ee893315ea3a791de521a97bf033dfcbd0eac31aaa43bd6791b5720f538ab",
       "license": "Public domain (SQLite); BSD-3-Clause (mirror notices)"
     },
     "gumbo": {
       "repository": "https://github.com/ponapalt/gumbo-parser-mirror",
-      "revision": "c8846007c4d9a86046102c99fdbbd295f366f813",
-      "url": "https://codeload.github.com/ponapalt/gumbo-parser-mirror/tar.gz/c8846007c4d9a86046102c99fdbbd295f366f813",
-      "sha256": "e4262b8a4cb11b2069e3db1288640736bb17b81ec52b81de0183e6c4be9e4f77",
+      "revision": "841d489ac3c4a58c33444aeada373f8a2e2b3beb",
+      "url": "https://codeload.github.com/ponapalt/gumbo-parser-mirror/tar.gz/841d489ac3c4a58c33444aeada373f8a2e2b3beb",
+      "sha256": "18f4aff9826ab8f95e0943bb33ab13fc885debc60a73b7477f2fc51a06426e1f",
       "license": "Apache-2.0; MIT (UTF-8 decoder)"
     },
     "uka_regexp": {
       "repository": "https://github.com/ukatech/uka_regexp",
-      "revision": "4563e2ea5e2e76f7185d6721da2b34c531fc6b15",
-      "url": "https://codeload.github.com/ukatech/uka_regexp/tar.gz/4563e2ea5e2e76f7185d6721da2b34c531fc6b15",
-      "sha256": "7ff0f0fe4be749b16c27fa51e00208f7acc1c4569e70f99da45ed618d49d54c4",
+      "revision": "31a16fc68a08b993119d0d6df38955a43354c966",
+      "url": "https://codeload.github.com/ukatech/uka_regexp/tar.gz/31a16fc68a08b993119d0d6df38955a43354c966",
+      "sha256": "1c925792fba572bfdd6174ea62dcafd03101a126e2cd2328d30828262da002b8",
       "license": "Unlicense"
     }
   },
