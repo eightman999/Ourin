@@ -7,10 +7,15 @@ struct ShioriEnginePluginTests {
     private static let realEngineIDs = ["kawari", "aktk", "dktrtk", "krht", "dnproxy", "kanahebi", "rosalind",
                                         "miyojs", "aosora", "sana", "sanajk", "phiori", "emo-rs", "emo-rs-lua54",
                                         "yaya", "aya", "nashi"]
+    private static var realPluginDirectory: URL {
+        ProcessInfo.processInfo.environment["OURIN_ENGINE_PLUGIN_TEST_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("build/engine-plugins/packages")
+    }
+
     private static var realPluginsAvailable: Bool {
-        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         return realEngineIDs.allSatisfy {
-            FileManager.default.fileExists(atPath: repository.appendingPathComponent("build/engine-plugins/packages/\($0).plugin/Contents/Resources/engine.json").path)
+            FileManager.default.fileExists(atPath: realPluginDirectory.appendingPathComponent("\($0).plugin/Contents/Resources/engine.json").path)
         }
     }
 
@@ -190,7 +195,7 @@ struct ShioriEnginePluginTests {
     @Test(.enabled(if: realPluginsAvailable, "Generate optional real engine plugins with engines/package-plugins.py"),
           arguments: realEngineIDs)
     func installedRealEngineUsesProductionFactoryWithoutGhostConfiguration(id: String) throws {
-        let source = repository.appendingPathComponent("build/engine-plugins/packages/\(id).plugin")
+        let source = Self.realPluginDirectory.appendingPathComponent("\(id).plugin")
         try #require(FileManager.default.fileExists(atPath: source.appendingPathComponent("Contents/Resources/engine.json").path),
                      "Generate actual engine plugins with engines/package-plugins.py before this integration test")
         let root = try temporary()
@@ -218,6 +223,7 @@ struct ShioriEnginePluginTests {
             try FileManager.default.copyItem(at: child,
                 to: master.appendingPathComponent(id == "nashi" ? "ghost.json" : child.lastPathComponent))
         }
+        if id == "miyojs" { try stageMiyoLocalFilter(from: fixture, in: master) }
         if id == "dnproxy" {
             let sources = master.appendingPathComponent("src")
             try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
@@ -270,7 +276,7 @@ struct ShioriEnginePluginTests {
         let previous = OurinPaths.testBaseOverride
         OurinPaths.testBaseOverride = root
         defer { OurinPaths.testBaseOverride = previous }
-        try ShioriEnginePlugins.install(from: repository.appendingPathComponent("build/engine-plugins/packages/aya.plugin"))
+        try ShioriEnginePlugins.install(from: Self.realPluginDirectory.appendingPathComponent("aya.plugin"))
         let master = root.appendingPathComponent("ghost/master")
         let directory = master.appendingPathComponent("Engine")
         try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)

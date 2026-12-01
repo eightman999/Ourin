@@ -97,9 +97,7 @@ def main():
                 shutil.copyfile(HERE / 'fixtures/probe.js', directory / 'probe.js')
                 package = directory / 'node_modules/miyojs-filter-ourin-local-probe'
                 package.mkdir(parents=True)
-                (package / 'index.js').write_text(
-                    "if (!process.execArgv.includes('--no-addons')) throw new Error('Native addons enabled');\n"
-                    "exports.local_probe = {type:'data-value', filter: () => 'ghost-local filter'};\n")
+                shutil.copyfile(HERE / 'fixtures/local-filter.js', package / 'index.js')
                 (directory / 'SHIOLINK.INI').write_text('commandline=C:\\runtime\\node.exe ".\\node_modules\\miyojs\\bin\\miyo-shiolink.js" ".\\dictionaries"\n')
                 arguments = []
             elif name == 'sanajk':

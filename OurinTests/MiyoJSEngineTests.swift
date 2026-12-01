@@ -3,6 +3,13 @@ import Testing
 import Darwin
 @testable import Ourin
 
+func stageMiyoLocalFilter(from fixture: URL, in dictionary: URL) throws {
+    let package = dictionary.appendingPathComponent("node_modules/miyojs-filter-ourin-local-probe")
+    try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: fixture.appendingPathComponent("local-filter.js"),
+                                     to: package.appendingPathComponent("index.js"))
+}
+
 /// Executes real pinned MiyoJS, its legacy SHIOLINK implementation and bundled Node.
 struct MiyoJSEngineTests {
     private static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -22,6 +29,7 @@ struct MiyoJSEngineTests {
         for name in ["miyo.yaml", "probe.js"] {
             try FileManager.default.copyItem(at: fixtures.appendingPathComponent(name), to: master.appendingPathComponent(name))
         }
+        try stageMiyoLocalFilter(from: fixtures, in: master)
         try "[SHIOLINK]\nmodule=miyojs.dll\nexecutable=\(Self.executable.path)\narguments=[\".\"]\ncharmode=UTF-8\n"
             .write(to: master.appendingPathComponent("SHIOLINK.ourin.ini"), atomically: true, encoding: .utf8)
         let context = ShioriRuntimeLoadContext(ghostURL: root, ghostRoot: root.appendingPathComponent("ghost/master"),
@@ -34,6 +42,7 @@ struct MiyoJSEngineTests {
             #expect(runtime.request(method: "GET", id: "version", timeout: 3)?.value == "2.0.3")
             #expect(runtime.request(method: "GET", id: "OnBoot", timeout: 3)?.value == "桜鈴 🌸 \(expected)")
             #expect(runtime.request(method: "GET", id: "OnMouseDoubleClick", refs: ["表・ソ・日本語 🌸"], timeout: 3)?.value == "表・ソ・日本語 🌸")
+            #expect(runtime.request(method: "GET", id: "OnOurinLocalFilter", timeout: 3)?.value == "ghost-local filter")
             #expect(runtime.request(method: "NOTIFY", id: "OnTest", refs: ["通知"], timeout: 3)?.status == 204)
             #expect(runtime.request(method: "GET", id: "OnClose", timeout: 3)?.value == #"\h\s[0]MiyoJS終了。\e"#)
             let adapter = try #require(runtime as? ShiolinkAdapter)
