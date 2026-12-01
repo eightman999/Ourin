@@ -3,6 +3,7 @@ import Foundation
 public final class SaoriRegistry {
     public private(set) var searchPaths: [URL]
     private var cache: [URL: SaoriLoader] = [:]
+    private var ghostRoot: URL?
     private let fm: FileManager
 
     public init(searchPaths: [URL] = [], fileManager: FileManager = .default) {
@@ -12,6 +13,10 @@ public final class SaoriRegistry {
 
     public func setSearchPaths(_ paths: [URL]) {
         searchPaths = paths
+    }
+
+    func setGhostRoot(_ root: URL) {
+        ghostRoot = root
     }
 
     /// - Parameter prioritized: true ならゴースト固有のパスとして既定パスより先に探す。
@@ -86,10 +91,19 @@ public final class SaoriRegistry {
     }
 
     public func loadModule(named name: String) throws -> SaoriLoader {
-        if resolveModuleURL(named: name) == nil, let builtin = builtinLoader(named: name) {
-            return builtin
-        }
         guard let url = resolveModuleURL(named: name) else {
+            if let marker = debesoMarker(named: name), let ghostRoot {
+                let key = cacheKey(for: marker)
+                if let cached = cache[key] { return cached }
+                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ourin-debeso")
+                if fm.isExecutableFile(atPath: executable.path) {
+                    let worker = DebesoSaori(ghostRoot: ghostRoot, executable: executable)
+                    let loader = SaoriLoader(builtinModuleURL: marker, handler: worker.handle)
+                    cache[key] = loader
+                    return loader
+                }
+            }
+            if let builtin = builtinLoader(named: name) { return builtin }
             throw NSError(
                 domain: "SaoriRegistry",
                 code: 404,
@@ -103,6 +117,31 @@ public final class SaoriRegistry {
         let loader = try SaoriLoader(url: url)
         cache[key] = loader
         return loader
+    }
+
+    /// The bundled implementation is for the database beside the original
+    /// Windows library in this same ghost. The helper independently confines
+    /// all database and journal accesses to that location.
+    private func debesoMarker(named name: String) -> URL? {
+        guard let ghostRoot else { return nil }
+        let normalized = name.replacingOccurrences(of: "\\", with: "/")
+        let file = (normalized as NSString).lastPathComponent.lowercased()
+        guard file == "debeso" || file == "debeso.dll",
+              !normalized.split(separator: "/").contains("..") else { return nil }
+        let canonicalRoot = ghostRoot.resolvingSymlinksInPath().standardizedFileURL
+        let directory = canonicalRoot.appendingPathComponent("saori", isDirectory: true)
+        guard directory.resolvingSymlinksInPath().path == directory.path,
+              let marker = UkagakaModuleABI.resolveCaseInsensitive("debeso.dll", in: directory, fileManager: fm),
+              marker.resolvingSymlinksInPath().deletingLastPathComponent().path == directory.path,
+              UkagakaModuleABI.isWindowsPortableExecutable(at: marker) else { return nil }
+        if normalized.hasPrefix("/") {
+            let requested = URL(fileURLWithPath: normalized).standardizedFileURL
+            guard requested.deletingLastPathComponent().resolvingSymlinksInPath().path == directory.path else { return nil }
+        } else {
+            let components = normalized.lowercased().split(separator: "/").filter { $0 != "." }
+            guard components == [Substring(file)] || components == ["saori", Substring(file)] else { return nil }
+        }
+        return marker
     }
 
     /// macOS 版が無い汎用 SAORI（proxy_ex 等）を内蔵実装で用意する。
@@ -137,12 +176,12 @@ public final class SaoriRegistry {
 
     /// 既にロード済みのローダー（未ロードなら nil）。
     public func loadedModule(named name: String) -> SaoriLoader? {
-        guard let url = resolveModuleURL(named: name) else { return nil }
+        guard let url = resolveModuleURL(named: name) ?? debesoMarker(named: name) else { return nil }
         return cache[cacheKey(for: url)]
     }
 
     public func unloadModule(named name: String) {
-        guard let url = resolveModuleURL(named: name) else { return }
+        guard let url = resolveModuleURL(named: name) ?? debesoMarker(named: name) else { return }
         let key = cacheKey(for: url)
         guard let loader = cache.removeValue(forKey: key) else { return }
         loader.unload()

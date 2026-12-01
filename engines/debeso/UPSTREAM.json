@@ -1,0 +1,11 @@
+{
+  "project": "SQLite",
+  "repository": "https://github.com/sqlite/sqlite",
+  "tag": "version-2.8.17",
+  "fossil_revision": "50d7e50a96907eeb1705687f7e54ed993b7a47c2",
+  "url": "https://codeload.github.com/sqlite/sqlite/tar.gz/refs/tags/version-2.8.17",
+  "sha256": "1591849df4bc8a42fa938d80dcfc4284df6e729b20e1582decaebb40786a2df4",
+  "license": "Public domain",
+  "license_url": "https://sqlite.org/copyright.html",
+  "database_format": "SQLite 2.1"
+}

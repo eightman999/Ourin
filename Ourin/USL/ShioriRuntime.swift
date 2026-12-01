@@ -9,6 +9,7 @@ enum ShioriRuntimeKind: String, Codable, Equatable {
     case satori
     case native
     case shiolink
+    case rishu
 }
 
 /// descript.txtのshiori.*をワイヤ境界まで保持する通信設定。

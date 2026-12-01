@@ -54,6 +54,22 @@ std::optional<std::size_t> extendedSaoriValueIndex(std::string_view name) {
     return index;
 }
 
+std::string saoriCharsetLabel(const Value& value) {
+    if (value.getType() != Value::Type::Integer) return value.asString();
+    switch (value.asInt64()) {
+        case 0: return "Shift_JIS";
+        case 1: return "UTF-8";
+        case 2: return "EUC-JP";
+        case 3: return "BIG-5";
+        case 4: return "GB-2312";
+        case 5: return "EUC-KR";
+        case 6: return "ISO-2022-JP";
+        case 126: return "binary";
+        case 127: return "OSNative";
+        default: return "";
+    }
+}
+
 // yaya.txt の charset 表記ゆれを吸収する。戻り値: "UTF-8" / "CP932" / "AUTO"
 // (DictionaryManager.cpp の normalizeEncodingName と同等のロジック)
 std::string normalizeEncodingNameVM(std::string enc) {
@@ -493,7 +509,7 @@ static bool isOutputSuppressedNode(const std::shared_ptr<AST::Node>& node) {
     // status/handle value into the function's talk candidates.  The value is
     // still available when the call is nested or assigned to a variable.
     static const std::set<std::string> statementOnlyBuiltins = {
-        "APPEND_RUNTIME_DIC", "CHARSETLIB", "CHARSETLIBEX",
+        "APPEND_RUNTIME_DIC",
         "CLEARERRORLOG", "DICLOAD", "DICUNLOAD",
         "ERASEVAR", "EXECUTE", "EXECUTE_WAIT",
         "FCLOSE", "FCOPY", "FDEL", "FOPEN", "FRENAME",
@@ -619,38 +635,30 @@ Value VM::execute(const std::string& functionName, const std::vector<Value>& arg
         return Value();
     }
 
-    // 再帰深度チェック（無限ループ防止）
-    recursion_depth_++;
+    struct CallDepth {
+        int& depth;
+        explicit CallDepth(int& depth) : depth(depth) { ++depth; }
+        ~CallDepth() { --depth; }
+    } callDepth(recursion_depth_);
+    // Call sites move reference arguments into a pending frame before entering this function.
+    std::vector<ReferenceArgument> referenceArguments;
+    if (!pendingReferenceArguments_.empty()) {
+        referenceArguments = std::move(pendingReferenceArguments_.back());
+        pendingReferenceArguments_.pop_back();
+    }
     if (recursion_depth_ > MAX_RECURSION_DEPTH) {
         std::cerr << "[VM::execute] ERROR: Maximum recursion depth (" << MAX_RECURSION_DEPTH
                   << ") exceeded while calling: " << functionName << std::endl;
-        recursion_depth_--;
         return Value();
-    }
-
-    // 再帰深度が深い場合は警告（デバッグ用）
-    if (recursion_depth_ > 100 && recursion_depth_ % 100 == 0) {
-        std::cerr << "[VM::execute] WARNING: Recursion depth is " << recursion_depth_
-                  << " while calling: " << functionName << std::endl;
     }
 
     if (recursion_depth_ <= 2) {
         std::cerr << "[VM::execute] [depth=" << recursion_depth_ << "] Looking for function: " << functionName << std::endl;
     }
 
-    // Call site が解決した参照引数を、この呼び出しフレームへ移す。組み込み関数や
-    // 未定義関数では書き戻し先がないため、後段で自然に破棄される。
-    std::vector<ReferenceArgument> referenceArguments;
-    if (!pendingReferenceArguments_.empty()) {
-        referenceArguments = std::move(pendingReferenceArguments_.back());
-        pendingReferenceArguments_.pop_back();
-    }
-
     // Check if it's a built-in function
     if (builtins_.find(functionName) != builtins_.end()) {
-        Value result = callBuiltin(functionName, args);
-        recursion_depth_--;
-        return result;
+        return callBuiltin(functionName, args);
     }
 
     // Check if it's a user-defined function
@@ -658,11 +666,9 @@ Value VM::execute(const std::string& functionName, const std::vector<Value>& arg
     if (it == functions_.end() || it->second.empty()) {
         const auto index = extendedSaoriValueIndex(functionName);
         if (index && *index < saoriValueex_.size()) {
-            recursion_depth_--;
             return saoriValueex_[*index];
         }
         std::cerr << "[VM::execute] WARNING: Function not found: \"" << functionName << "\", returning void" << std::endl;
-        recursion_depth_--;
         return Value();
     }
 
@@ -673,7 +679,6 @@ Value VM::execute(const std::string& functionName, const std::vector<Value>& arg
     }
     if (active.empty()) {
         std::cerr << "[VM::execute] WARNING: Function disabled: \"" << functionName << "\", returning void" << std::endl;
-        recursion_depth_--;
         return Value();
     }
 
@@ -688,6 +693,10 @@ Value VM::execute(const std::string& functionName, const std::vector<Value>& arg
 
     // Push new local variable scope (YAYA: variables starting with '_' are function-local)
     localScopes_.emplace_back();
+    struct LocalScope {
+        decltype(localScopes_)& scopes;
+        ~LocalScope() { scopes.pop_back(); }
+    } localScope{localScopes_};
 
     // Set _argv / _argc for this function call (now goes to local scope)
     std::vector<Value> argArray;
@@ -747,9 +756,6 @@ Value VM::execute(const std::string& functionName, const std::vector<Value>& arg
         }
     }
 
-    // Pop local variable scope
-    localScopes_.pop_back();
-
     auto exec_end = std::chrono::steady_clock::now();
     auto exec_duration = std::chrono::duration_cast<std::chrono::milliseconds>(exec_end - exec_start).count();
     std::cerr << "[VM::execute] Function execution complete: " << functionName << " (took " << exec_duration << "ms)";
@@ -760,7 +766,6 @@ Value VM::execute(const std::string& functionName, const std::vector<Value>& arg
     }
     std::cerr << std::endl;
 
-    recursion_depth_--;
     return result;
 }
 
@@ -1033,6 +1038,13 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
             auto* feNode = dynamic_cast<AST::ForeachNode*>(node.get());
             Value result;
             Value arrayVal = executeNode(feNode->arrayExpr);
+            if (arrayVal.getType() == Value::Type::String) {
+                std::vector<Value> elements;
+                for (const auto& part : splitPseudoArray(arrayVal.asString(), arrayDelimiter_)) {
+                    elements.emplace_back(part);
+                }
+                arrayVal = Value(elements);
+            }
             if (arrayVal.getType() == Value::Type::Array) {
                 const auto& arr = arrayVal.asArray();
                 // Snapshot elements so mutation of the source array mid-loop is safe.
@@ -1706,6 +1718,23 @@ Value VM::callBuiltin(const std::string& name, const std::vector<Value>& args) {
         return it->second(args);
     }
     return Value();
+}
+
+std::string VM::saoriModuleKey(std::string name) const {
+    std::replace(name.begin(), name.end(), '\\', '/');
+    std::filesystem::path path(name);
+    if (!path.is_absolute() && !ghostRootPath_.empty()) path = std::filesystem::path(ghostRootPath_) / path;
+    name = path.lexically_normal().generic_string();
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".dll") == 0) name.resize(name.size() - 4);
+    return name;
+}
+
+std::string VM::saoriRequestCharset(const std::string& module, const std::string& fallback) const {
+    const auto setting = saoriModuleCharsets_.find(saoriModuleKey(module));
+    if (setting != saoriModuleCharsets_.end()) return setting->second;
+    return saoriCharset_.empty() ? fallback : saoriCharset_;
 }
 
 void VM::registerBuiltins() {
@@ -2687,7 +2716,13 @@ void VM::registerBuiltins() {
     // セキュリティ判定は元の文字列に対して先に行い、絶対パスは既存の FENUM 互換のため保持する。
     auto resolveGhostPath = [this](const std::string& path) -> std::string {
         namespace fs = std::filesystem;
-        const fs::path candidate(path);
+        std::string normalized = path;
+        std::replace(normalized.begin(), normalized.end(), '\\', '/');
+        if (!path.empty() && path.front() == '\\') {
+            const auto first = normalized.find_first_not_of('/');
+            normalized = first == std::string::npos ? "" : normalized.substr(first);
+        }
+        const fs::path candidate(normalized);
         if (candidate.is_absolute() || ghostRootPath_.empty()) return candidate.string();
         return (fs::path(ghostRootPath_) / candidate).lexically_normal().string();
     };
@@ -2867,33 +2902,28 @@ void VM::registerBuiltins() {
     };
     
     // FCOPY(src, dst) - Copy file
-    builtins_["FCOPY"] = [resolveGhostPath](const std::vector<Value>& args) -> Value {
+    builtins_["FCOPY"] = [this, isPathSafe, resolveGhostPath](const std::vector<Value>& args) -> Value {
         if (args.size() < 2) return Value(0);
-        std::string src = args[0].asString();
-        std::string dst = args[1].asString();
-        
-        // Security check
-        if (src.empty() || dst.empty() || src[0] == '/' || dst[0] == '/' ||
-            src.find("..") != std::string::npos || dst.find("..") != std::string::npos) {
-            return Value(0);
-        }
-        src = resolveGhostPath(src);
-        dst = resolveGhostPath(dst);
-        
-        try {
-            std::ifstream srcFile(src, std::ios_base::binary);
-            if (!srcFile.is_open()) return Value(0);
-            
-            std::ofstream dstFile(dst, std::ios_base::binary);
-            if (!dstFile.is_open()) return Value(0);
-            
-            dstFile << srcFile.rdbuf();
-            return Value(1);
-        } catch (...) {
-            return Value(0);
-        }
+        const std::string src = args[0].asString();
+        const std::string dst = args[1].asString();
+        if (!isPathSafe(src) || !isPathSafe(dst)) return Value(0);
+        namespace fs = std::filesystem;
+        std::error_code error;
+        const auto root = fs::canonical(ghostRootPath_.empty() ? "." : ghostRootPath_, error);
+        if (error) return Value(0);
+        const auto source = fs::canonical(resolveGhostPath(src), error);
+        if (error || !fs::is_regular_file(source, error)) return Value(0);
+        auto target = fs::path(resolveGhostPath(dst));
+        if (fs::is_directory(target, error)) target /= fs::path(resolveGhostPath(src)).filename();
+        target = fs::weakly_canonical(target, error);
+        const auto inside = [&root](const fs::path& path) {
+            const auto relative = path.lexically_relative(root);
+            return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+        };
+        if (error || !inside(source) || !inside(target)) return Value(0);
+        return Value(fs::copy_file(source, target, fs::copy_options::overwrite_existing, error) ? 1 : 0);
     };
-    
+
     // FMOVE(src, dst) - Move file
     builtins_["FMOVE"] = [resolveGhostPath](const std::vector<Value>& args) -> Value {
         if (args.size() < 2) return Value(0);
@@ -3926,26 +3956,26 @@ void VM::registerBuiltins() {
         return Value("YAYA_core - YAYA interpreter for Ourin\nBased on YAYA specification");
     };
     
-    // SPLITPATH(path) - Split file path into components
+    // SPLITPATH returns the Windows drive, parent (including separator), stem and extension.
     builtins_["SPLITPATH"] = [](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(std::vector<Value>());
-        std::string path = args[0].asString();
-        
-        std::vector<Value> result;
-        // Simple split by / or backslash
-        size_t pos = 0;
-        size_t found;
-        while ((found = path.find_first_of("/\\\\", pos)) != std::string::npos) {
-            if (found > pos) {
-                result.push_back(Value(path.substr(pos, found - pos)));
-            }
-            pos = found + 1;
+        std::string name = args[0].asString();
+        std::string drive;
+        if (name.size() >= 2 && name[1] == ':' && std::isalpha(static_cast<unsigned char>(name[0]))) {
+            drive = name.substr(0, 2);
+            name.erase(0, 2);
         }
-        if (pos < path.length()) {
-            result.push_back(Value(path.substr(pos)));
+        std::string parent;
+        if (const auto separator = name.find_last_of("/\\"); separator != std::string::npos) {
+            parent = name.substr(0, separator + 1);
+            name.erase(0, separator + 1);
         }
-        
-        return Value(result);
+        std::string extension;
+        if (const auto period = name.rfind('.'); period != std::string::npos) {
+            extension = name.substr(period);
+            name.erase(period);
+        }
+        return Value(std::vector<Value>{Value(drive), Value(parent), Value(name), Value(extension)});
     };
     
     // GETSTRBYTES(str) - Get string byte length
@@ -4118,13 +4148,11 @@ void VM::registerBuiltins() {
         if (args.size() < 2) return Value("");
         if (!callback_) return Value("");
 
-        std::string charset = !saoriCharset_.empty() ? saoriCharset_
-                            : ((args.size() >= 3) ? args[2].asString() : std::string("UTF-8"));
-
         nlohmann::json params;
-        params["module"] = args[0].asString();
+        const auto module = args[0].asString();
+        params["module"] = module;
         params["request"] = args[1].asString();
-        params["charset"] = charset;
+        params["charset"] = saoriRequestCharset(module, args.size() >= 3 ? args[2].asString() : "UTF-8");
 
         auto result = callback_->pluginOperation("saori_request", params);
         bool ok = result.value("ok", false);
@@ -4219,14 +4247,21 @@ void VM::registerBuiltins() {
 
     // CHARSETLIB(charset) - Set the default charset used for subsequent SAORI requests.
     builtins_["CHARSETLIB"] = [this](const std::vector<Value>& args) -> Value {
-        if (!args.empty()) saoriCharset_ = args[0].asString();
-        return Value(1);
+        if (args.empty()) return Value(saoriCharset_.empty() ? "UTF-8" : saoriCharset_);
+        const auto charset = saoriCharsetLabel(args.front());
+        if (!charset.empty()) saoriCharset_ = charset;
+        return Value();
     };
 
-    // CHARSETLIBEX(charset) - Extended charset selection (Phase 8).
+    // CHARSETLIBEX(module[, charset]) - Read or set one library's wire charset.
     builtins_["CHARSETLIBEX"] = [this](const std::vector<Value>& args) -> Value {
-        if (!args.empty()) saoriCharset_ = args[0].asString();
-        return Value(1);
+        if (args.empty() || args.front().getType() != Value::Type::String) return Value();
+        const auto module = args.front().asString();
+        if (module.empty()) return Value();
+        if (args.size() == 1) return Value(saoriRequestCharset(module));
+        const auto charset = saoriCharsetLabel(args[1]);
+        if (!charset.empty()) saoriModuleCharsets_[saoriModuleKey(module)] = charset;
+        return Value();
     };
 
     // valueex() - Array of extra SAORI return values from the last REQUESTLIB.
@@ -4255,12 +4290,13 @@ void VM::registerBuiltins() {
             ? args.front().asArray() : args;
         if (forwarded.empty()) return Value("");
         // Build a SAORI/1.0 request from the argument list.
-        std::string req = "EXECUTE SAORI/1.0\r\nCharset: UTF-8\r\n";
+        const auto module = forwarded.front().asString();
+        std::string req = "EXECUTE SAORI/1.0\r\nCharset: " + saoriRequestCharset(module) + "\r\n";
         for (size_t i = 1; i < forwarded.size(); ++i) {
             req += "Argument" + std::to_string(i - 1) + ": " + forwarded[i].asString() + "\r\n";
         }
         req += "\r\n";
-        std::vector<Value> libArgs = { forwarded.front(), Value(req) };
+        std::vector<Value> libArgs = { Value(module), Value(req) };
         return callBuiltin("TOAUTOEX", {builtins_["REQUESTLIB"](libArgs)});
     };
     builtins_["SAORI"] = builtins_["FUNCTIONEX"];

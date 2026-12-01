@@ -5,17 +5,29 @@ import Foundation
 public enum EncodingAdapter {
     /// Charset ラベルに対応する `String.Encoding` を返す（既定は UTF-8）。
     public static func encoding(for charset: String) -> String.Encoding {
-        let cs = charset.lowercased().trimmingCharacters(in: .whitespaces)
-        if ["shift_jis", "shiftjis", "windows-31j", "cp932", "ms932", "sjis", "x-sjis"].contains(cs) {
-            return .shiftJIS
+        knownEncoding(for: charset) ?? .utf8
+    }
+
+    static func knownEncoding(for charset: String) -> String.Encoding? {
+        let name = charset.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-")
+        let cfEncoding: CFStringEncodings
+        switch name {
+        case "utf-8", "utf8", "osnative": return .utf8
+        case "binary": return .isoLatin1
+        case "shift-jis", "shiftjis", "windows-31j", "cp932", "ms932", "sjis", "x-sjis": return .shiftJIS
+        case "euc-jp", "eucjp": return .japaneseEUC
+        case "iso-2022-jp", "jis": return .iso2022JP
+        case "big-5", "big5", "cp950", "windows-950": cfEncoding = .dosChineseTrad
+        case "gb-2312", "gb2312", "gbk", "cp936", "windows-936": cfEncoding = .dosChineseSimplif
+        case "euc-kr", "euckr", "cp949", "windows-949", "uhc": cfEncoding = .dosKorean
+        case "gb18030", "gb-18030":
+            let gb18030 = CFStringConvertIANACharSetNameToEncoding("GB18030" as CFString)
+            guard gb18030 != kCFStringEncodingInvalidId else { return nil }
+            return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(gb18030))
+        default: return nil
         }
-        if ["euc-jp", "eucjp"].contains(cs) {
-            return .japaneseEUC
-        }
-        if ["iso-2022-jp", "jis"].contains(cs) {
-            return .iso2022JP
-        }
-        return .utf8
+        return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(cfEncoding.rawValue)))
     }
 
     /// Charset ラベルを基に Data を文字列へデコードする。

@@ -223,7 +223,7 @@ std::string YayaCore::processCommand(const std::string &line) {
 
                 // Call YAYA framework's `load` function if it exists (sets SHIORI3FW.Path etc.)
                 if (dictManager.hasFunction("load")) {
-                    std::string ghostPath = ghostRoot;
+                    std::string ghostPath = req.value("load_directory", ghostRoot);
                     if (!ghostPath.empty() && ghostPath.back() != '/') {
                         ghostPath += '/';
                     }

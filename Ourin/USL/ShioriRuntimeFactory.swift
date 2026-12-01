@@ -24,6 +24,8 @@ struct ShioriRuntimeFactory {
             return .satori
         case "shiolink", "shiolink_core":
             return .shiolink
+        case "rishu_proxy":
+            return .rishu
         default:
             return .native
         }
@@ -38,13 +40,16 @@ struct ShioriRuntimeFactory {
             return SatoriAdapter()
         case .shiolink:
             return ShiolinkAdapter()
+        case .rishu:
+            return RishuProxyAdapter()
         case .native:
             return NativeShioriRuntime()
         }
     }
 
     private static func makeDefaultRuntime(context: ShioriRuntimeLoadContext) -> GhostShioriRuntime? {
-        if kind(for: context.moduleName) == .native, context.dictionaryBase != nil {
+        if kind(for: context.moduleName) == .native, context.dictionaryBase != nil,
+           BundledShioriEngine.recognize(moduleName: context.moduleName, ghostRoot: context.ghostRoot) == nil {
             return YayaAdapter()
         }
         return makeRuntime(for: context.moduleName)

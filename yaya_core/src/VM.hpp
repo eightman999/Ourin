@@ -130,6 +130,9 @@ private:
     // SAORI multi-value response storage (Phase 8): last REQUESTLIB extras.
     std::vector<Value> saoriValueex_;                     // valueex0, valueex1, ...
     std::string saoriCharset_;                            // CHARSETLIB default charset
+    std::map<std::string, std::string> saoriModuleCharsets_;
+    std::string saoriModuleKey(std::string name) const;
+    std::string saoriRequestCharset(const std::string& module, const std::string& fallback = "UTF-8") const;
 
     // Runtime global defines (Phase 10): name → replacement text.
     std::map<std::string, std::string> globalDefines_;
@@ -157,7 +160,8 @@ private:
 
     // 再帰深度制限（無限ループ防止）
     int recursion_depth_ = 0;
-    static constexpr int MAX_RECURSION_DEPTH = 1000;
+    // The native evaluator consumes stack for both expressions and calls.
+    static constexpr int MAX_RECURSION_DEPTH = 128;
 
     // 実行タイムアウト（無限ループ防止）
     std::chrono::steady_clock::time_point execution_start_time_;

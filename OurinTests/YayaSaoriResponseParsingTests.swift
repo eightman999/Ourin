@@ -2,6 +2,35 @@ import Foundation
 import Testing
 
 struct YayaSaoriResponseParsingTests {
+    @Test
+    func charsetlibexOverridesOnlyTheNamedLibrary() throws {
+        let core = try YayaCoreLineHarness(name: "ModuleCharsets", dictionary: #"""
+        Target {
+            CHARSETLIB(1)
+            CHARSETLIBEX('saori/Database.DLL', 4)
+            FUNCTIONEX('./SAORI/database', '作者')
+        }
+        Other {
+            FUNCTIONEX('saori/other', '桜')
+        }
+        SelectedCharset { CHARSETLIBEX('saori/database') }
+        DefaultCharset { CHARSETLIB() }
+        """#)
+        defer { core.close() }
+        #expect(try core.load()["ok"] as? Bool == true)
+        for (event, charset, argument) in [("Target", "GB-2312", "作者"), ("Other", "UTF-8", "桜")] {
+            let hostRequest = try core.request(id: event)
+            let operation = try #require(hostRequest["params"] as? [String: Any])
+            let params = try #require(operation["params"] as? [String: Any])
+            #expect(params["charset"] as? String == charset)
+            #expect(params["request"] as? String ==
+                "EXECUTE SAORI/1.0\r\nCharset: \(charset)\r\nArgument0: \(argument)\r\n\r\n")
+            _ = try core.reply("SAORI/1.0 200 OK\r\nResult: ok\r\n\r\n")
+        }
+        #expect(try core.request(id: "SelectedCharset")["value"] as? String == "GB-2312")
+        #expect(try core.request(id: "DefaultCharset")["value"] as? String == "UTF-8")
+    }
+
     @Test(arguments: ["310", "00310"])
     func functionexPreservesNumericResultTypesAndLaterValueHeaders(count: String) throws {
         let core = try YayaCoreLineHarness(name: "AllValues", dictionary: """
@@ -109,7 +138,7 @@ final class YayaCoreLineHarness {
     private let input = Pipe()
     private let output = Pipe()
     private let errors = Pipe()
-    private let ghostRoot: URL
+    let ghostRoot: URL
     private let stderrLock = NSLock()
     private var stderrData = Data()
 
@@ -154,13 +183,13 @@ final class YayaCoreLineHarness {
         ])
     }
 
-    func request(id: String) throws -> [String: Any] {
+    func request(id: String, refs: [String] = []) throws -> [String: Any] {
         try exchange("request", [
             "cmd": "request",
             "method": "GET",
             "id": id,
             "headers": ["Charset": "UTF-8"],
-            "ref": []
+            "ref": refs
         ])
     }
 

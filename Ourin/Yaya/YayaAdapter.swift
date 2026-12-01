@@ -4,6 +4,8 @@ import Foundation
 struct YayaRequest: Codable {
     let cmd: String
     let ghost_root: String?
+    /// Keep the caller's directory spelling in the dictionary's load callback.
+    let load_directory: String?
     let dic: [String]?
     /// Structured dic entries with per-file encoding: [["path":..,"encoding":..], ...].
     /// Takes precedence over `dic` when present (transition compatibility).
@@ -22,12 +24,13 @@ struct YayaRequest: Codable {
     init(cmd: String, ghost_root: String? = nil, dic: [String]? = nil, dic_entries: [[String: String]]? = nil,
          encoding: String? = nil, env: [String:String]? = nil, method: String? = nil,
          id: String? = nil, headers: [String:String]? = nil, ref: [String]? = nil,
-         messagePath: String? = nil, raw: String? = nil) {
+         messagePath: String? = nil, raw: String? = nil, loadDirectory: String? = nil) {
         self.cmd = cmd; self.ghost_root = ghost_root; self.dic = dic; self.dic_entries = dic_entries
         self.encoding = encoding; self.env = env; self.method = method; self.id = id
         self.headers = headers; self.ref = ref
         self.message_path = messagePath
         self.raw = raw
+        self.load_directory = loadDirectory
     }
 }
 
@@ -224,10 +227,20 @@ final class YayaAdapter: GhostShioriRuntime {
             NSLog("[YayaAdapter] load() rejected because yaya_core is not running")
             return false
         }
+        saoriManager.setGhostRoot(ghostRoot)
+        let physicalRoot = UkagakaModuleABI.physicalPath(for: ghostRoot) ?? ghostRoot.path
+        let profile = ghostRoot.appendingPathComponent("profile", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: profile.path) {
+            do {
+                try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
+            } catch {
+                Log.debug("[YayaAdapter] Could not create the ghost profile: \(error)")
+            }
+        }
         Log.debug("[YayaAdapter] load() called with ghostRoot: \(ghostRoot.path), dics: \(dicEntries.count) files")
 
         // First, try to load messagetxt file if available
-        let messagetxtDir = ghostRoot.appendingPathComponent("messagetxt")
+        let messagetxtDir = URL(fileURLWithPath: physicalRoot).appendingPathComponent("messagetxt")
         if FileManager.default.fileExists(atPath: messagetxtDir.path) {
             // Try to load language-specific message file (prefer japanese.txt for now)
             let messageFileNames = ["japanese.txt", "english.txt", "simplified-chinese.txt", "traditional-chinese.txt", "classical-chinese.txt"]
@@ -235,7 +248,8 @@ final class YayaAdapter: GhostShioriRuntime {
                 let messagePath = messagetxtDir.appendingPathComponent(fileName)
                 if FileManager.default.fileExists(atPath: messagePath.path) {
                     Log.debug("[YayaAdapter] Loading message file: \(fileName)")
-                    let messageRequest = YayaRequest(cmd: "load_messages", messagePath: messagePath.path)
+                    let messageRequest = YayaRequest(cmd: "load_messages",
+                        messagePath: UkagakaModuleABI.physicalPath(for: messagePath) ?? messagePath.path)
                     if let response = exchange(messageRequest, timeout: 10.0), response.ok {
                         Log.debug("[YayaAdapter] Successfully loaded message file: \(fileName)")
                     } else {
@@ -252,10 +266,10 @@ final class YayaAdapter: GhostShioriRuntime {
             if let enc = e.encoding { dict["encoding"] = enc }
             return dict
         }
-        let req = YayaRequest(cmd: "load", ghost_root: ghostRoot.path, dic: dicEntries.map { $0.path },
+        let req = YayaRequest(cmd: "load", ghost_root: physicalRoot, dic: dicEntries.map { $0.path },
                               dic_entries: structured, encoding: encoding,
                               env: ["LANG":"ja_JP.UTF-8"], method: nil, id: nil,
-                              headers: ["Charset":"UTF-8"], ref: nil)
+                              headers: ["Charset":"UTF-8"], ref: nil, loadDirectory: ghostRoot.path)
 
         // 辞書ロードはタイムアウト付きで実行する。
         // ヘルパー側のパース不具合（無限ループ等）でロードが返らなくても、

@@ -1,0 +1,15 @@
+This helper statically links SQLite 2.8.17. SQLite's authors dedicated the
+deliverable SQLite library code to the public domain.
+
+Project notice
+https://sqlite.org/copyright.html
+
+Archived upstream source
+https://github.com/sqlite/sqlite/tree/version-2.8.17
+
+Fossil revision
+50d7e50a96907eeb1705687f7e54ed993b7a47c2
+
+The debeso-compatible command handling is an independent Ourin implementation
+based on the interface documented by the calling Taromati2 dictionary. This
+package contains no debeso DLL, original debeso source, NAR, or ghost database.

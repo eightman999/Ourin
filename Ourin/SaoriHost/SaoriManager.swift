@@ -17,6 +17,10 @@ public final class SaoriManager {
         registry.discoverSaoriDirectory(under: base)
     }
 
+    func setGhostRoot(_ root: URL) {
+        registry.setGhostRoot(root)
+    }
+
     @discardableResult
     public func loadModule(named name: String) throws -> SaoriLoader {
         let loader = try registry.loadModule(named: name)
