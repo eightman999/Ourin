@@ -22,7 +22,11 @@ GhostManager ── GhostShioriRuntime ──┬─ YayaAdapter ── yaya_core
 
 SHIORIの要求・応答は`GhostShioriRuntime`に集約し、ベースウェアのイベント配送とSSTPブリッジは実装言語に依存しません。YAYAは既存の`yaya_core`を継続利用し、里々は`SatoriAdapter`経由で独立した`satori_core`へ接続します。SAORIはukatech/csaoriの境界（入力の文字コード、戻り値、モジュールのロード・アンロード）に合わせて`SaoriHost`へ整理します。
 
-仕様上の基準は[UKADOC SHIORI/3.0](https://ssp.shillest.net/ukadoc/manual/spec_shiori3.html)、[SSTP](https://ssp.shillest.net/)、[AYAYA](https://emily.shillest.net/ayaya/)です。
+仕様上の基準は [UKADOC SHIORI/3.0](https://ukatech.shillest.net/ukadoc-spec/spec_shiori3.html)、[SSTP](https://ukatech.shillest.net/ukadoc-spec/spec_sstp.html)、[AYAYA](https://emily.shillest.net/ayaya/) です。対応する栞と確認済みの範囲は [互換性照合](docs/COMPATIBILITY_CURRENT_ja-jp.md) を参照してください。
+
+## ローカル MCP
+
+`ourin-mcp` はローカルの stdio サーバです。桜スクリプトの表示テキスト確認、指定フォルダ内の NAR のマニフェスト確認、稼働中の Ourin の状態取得に使えます。セットアップは [MCP の説明](ukadoc-mcp/README.md) を参照してください。
 
 ---
 

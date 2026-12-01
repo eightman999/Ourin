@@ -5,7 +5,8 @@
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "ukadoc-mcp": "dist/index.js"
+    "ukadoc-mcp": "dist/index.js",
+    "ourin-mcp": "dist/ourin.js"
   },
   "scripts": {
     "build": "tsc",

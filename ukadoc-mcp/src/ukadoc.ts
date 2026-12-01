@@ -1,4 +1,4 @@
-const UKADOC_BASE_URL = 'https://ssp.shillest.net/ukadoc';
+const UKADOC_BASE_URL = 'https://ukatech.shillest.net/ukadoc-spec';
 
 export interface SearchResult {
   url: string;
@@ -15,69 +15,67 @@ export interface Category {
 const CATEGORIES: Category[] = [
   {
     name: 'Sakura Script',
-    path: '/manual/list_sakura_script.html',
+    path: '/list_sakura_script.html',
     description: 'Sakura Script function reference',
   },
   {
     name: 'Property System',
-    path: '/manual/list_propertysystem.html',
+    path: '/list_propertysystem.html',
     description: 'Property system documentation',
   },
   {
     name: 'SHIORI 3.0 Specification',
-    path: '/manual/spec_shiori3.html',
+    path: '/spec_shiori3.html',
     description: 'SHIORI 3.0M specification',
   },
   {
     name: 'SSTP Protocol',
-    path: '/manual/spec_sstp.html',
+    path: '/spec_sstp.html',
     description: 'SSTP 1.xM protocol specification',
   },
   {
     name: 'Plugin 2.0 Specification',
-    path: '/manual/spec_plugin.html',
+    path: '/spec_plugin.html',
     description: 'Plugin 2.0M specification',
   },
   {
     name: 'Ghost Development Guide',
-    path: '/manual/ghost_create.html',
+    path: '/manual_ghost.html',
     description: 'Ghost creation guide',
   },
 ];
 
 export async function searchUkadoc(query: string): Promise<SearchResult[]> {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const pages = await Promise.all(CATEGORIES.map(category => fetchPage(category.path)));
   const results: SearchResult[] = [];
 
-  for (const category of CATEGORIES) {
-    const content = await fetchPage(category.path);
-    const lines = content.split('\n');
+  for (const [index, category] of CATEGORIES.entries()) {
+    const lines = pages[index]
+      .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+      .replace(/<\/(?:dt|dd|li|p|h[1-6]|code)>/gi, '\n')
+      .split('\n');
 
     for (const line of lines) {
-      if (line.toLowerCase().includes(query.toLowerCase())) {
-        const matches = line.match(/>([^<]+)</g);
-        if (matches) {
-          for (const match of matches) {
-            const text = match.replace(/^>|</g, '').trim();
-            if (text.length > 10) {
-              results.push({
-                url: `${UKADOC_BASE_URL}${category.path}`,
-                title: category.name,
-                snippet: text.substring(0, 200),
-              });
-            }
-          }
-        }
-      }
+      const text = line.replace(/<[^>]*>/g, '').trim();
+      const match = text.toLowerCase().indexOf(needle);
+      if (match < 0) continue;
+      const start = Math.max(0, match - 60);
+      results.push({
+        url: UKADOC_BASE_URL + category.path,
+        title: category.name,
+        snippet: text.slice(start, start + 200),
+      });
+      if (results.length === 20) return results;
     }
   }
 
-  return results.slice(0, 20);
+  return results;
 }
 
 export async function getUkadocPage(path: string): Promise<string> {
-  const url = `${UKADOC_BASE_URL}${path}`;
-  const content = await fetchPage(path);
-  return content;
+  return fetchPage(path);
 }
 
 export async function listCategories(): Promise<Category[]> {
@@ -85,9 +83,14 @@ export async function listCategories(): Promise<Category[]> {
 }
 
 async function fetchPage(path: string): Promise<string> {
+  const legacyPage = path.match(/^\/manual\/([a-z0-9_]+\.html)$/i)?.[1];
+  if (legacyPage) path = legacyPage === 'ghost_create.html' ? '/manual_ghost.html' : '/' + legacyPage;
+  if (!/^\/[a-z0-9_./-]+$/i.test(path) || path.split('/').includes('..')) {
+    throw new Error('Provide a relative UKADOC path.');
+  }
   const url = `${UKADOC_BASE_URL}${path}`;
   try {
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
