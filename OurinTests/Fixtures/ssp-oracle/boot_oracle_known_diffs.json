@@ -1,0 +1,17 @@
+[
+ "OnFirstBoot#referenceCount",
+ "OnInitialize#referenceCount",
+ "OnNetworkStatusChange#referenceCount",
+ "OnNotifyBalloonInfo#referenceCount",
+ "OnNotifyShellInfo#referenceCount",
+ "OnScheduleTodayNotify#referenceCount",
+ "OnSpeechSynthesisStatus#referenceCount",
+ "OnTabletMode#spec",
+ "OnVoiceRecognitionStatus#referenceCount",
+ "OnWindowModeChange#spec",
+ "basewareversion#referenceCount",
+ "installedcalendarpluginname#spec",
+ "installedcalendarskinname#spec",
+ "ownerghostname#referenceCount",
+ "uniqueid#referenceCount"
+]

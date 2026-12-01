@@ -1,0 +1,9950 @@
+{
+ "reference": {
+  "product": "SSP/2.9.41 (20261201-11; Windows NT 10.0.19045)",
+  "ghost": "tools/ssp-oracle ghost 'OracleGhost' (sakura.name Oracle, kero.name OracleKero) with oracle_shiori.dll",
+  "transport": "TCP 127.0.0.1:9801"
+ },
+ "cases": [
+  {
+   "id": "version_send_1_0",
+   "category": "version",
+   "note": "",
+   "request": "SEND SSTP/1.0\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.0 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.0 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_send_1_1",
+   "category": "version",
+   "note": "",
+   "request": "SEND SSTP/1.1\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_send_1_2",
+   "category": "version",
+   "note": "",
+   "request": "SEND SSTP/1.2\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.2 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.2 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_send_1_3",
+   "category": "version",
+   "note": "",
+   "request": "SEND SSTP/1.3\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.3 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.3 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_send_1_4",
+   "category": "version",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_send_1_5",
+   "category": "version",
+   "note": "",
+   "request": "SEND SSTP/1.5\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.5 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.5 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_notify_1_0",
+   "category": "version",
+   "note": "",
+   "request": "NOTIFY SSTP/1.0\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.0 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.0 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_notify_1_1",
+   "category": "version",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_execute_1_0",
+   "category": "version",
+   "note": "",
+   "request": "EXECUTE SSTP/1.0\r\nSender: ourin-oracle\r\nCommand: GetName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.0 200 OK",
+    "headers": [],
+    "body": "Oracle,OracleKero\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.0 200 OK\r\n\r\nOracle,OracleKero\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "version_execute_1_2",
+   "category": "version",
+   "note": "",
+   "request": "EXECUTE SSTP/1.2\r\nSender: ourin-oracle\r\nCommand: GetName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.2 200 OK",
+    "headers": [],
+    "body": "Oracle,OracleKero\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.2 200 OK\r\n\r\nOracle,OracleKero\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "version_execute_1_3",
+   "category": "version",
+   "note": "",
+   "request": "EXECUTE SSTP/1.3\r\nSender: ourin-oracle\r\nCommand: GetName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.3 200 OK",
+    "headers": [],
+    "body": "Oracle,OracleKero\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.3 200 OK\r\n\r\nOracle,OracleKero\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "version_communicate_1_1",
+   "category": "version",
+   "note": "",
+   "request": "COMMUNICATE SSTP/1.1\r\nSender: ourin-oracle\r\nSentence: hello\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp,communicate"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "ourin-oracle"
+      ],
+      [
+       "Reference1",
+       "hello"
+      ],
+      [
+       "Age",
+       "0"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_communicate_1_2",
+   "category": "version",
+   "note": "",
+   "request": "COMMUNICATE SSTP/1.2\r\nSender: ourin-oracle\r\nSentence: hello\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.2 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.2 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp,communicate"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "ourin-oracle"
+      ],
+      [
+       "Reference1",
+       "hello"
+      ],
+      [
+       "Age",
+       "0"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "version_give_1_1",
+   "category": "version",
+   "note": "",
+   "request": "GIVE SSTP/1.1\r\nSender: ourin-oracle\r\nDocument: hello\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "user"
+      ],
+      [
+       "Reference1",
+       "hello"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "method_unknown",
+   "category": "malformed",
+   "note": "",
+   "request": "FOO SSTP/1.4\r\nSender: ourin-oracle\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 501 Not Implemented",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 501 Not Implemented\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "method_lowercase_send",
+   "category": "malformed",
+   "note": "",
+   "request": "send SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "malformed_no_version",
+   "category": "malformed",
+   "note": "",
+   "request": "SEND\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 400 Bad Request",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 400 Bad Request\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "malformed_lowercase_protocol",
+   "category": "malformed",
+   "note": "",
+   "request": "SEND sstp/1.4\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "malformed_header_without_colon",
+   "category": "malformed",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nBrokenHeader\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "malformed_header_no_space",
+   "category": "malformed",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender:ourin-oracle\r\nScript:\\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "malformed_header_lowercase_names",
+   "category": "malformed",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nsender: ourin-oracle\r\nscript: \\0\\e\r\ncharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sender_missing_send",
+   "category": "sender",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 400 Bad Request",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 400 Bad Request\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "sender_missing_notify",
+   "category": "sender",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 400 Bad Request",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 400 Bad Request\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "sender_useragent_only_send",
+   "category": "sender",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nUser-Agent: oracle-agent/1.0\r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "oracle-agent/1.0"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sender_useragent_only_notify",
+   "category": "sender",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nUser-Agent: oracle-agent/1.0\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sender_missing_execute",
+   "category": "sender",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nCommand: GetName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "Oracle,OracleKero\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nOracle,OracleKero\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "sender_empty_value",
+   "category": "sender",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: \r\nScript: \\0\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 400 Bad Request",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 400 Bad Request\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "sender_forwarded_to_shiori",
+   "category": "sender",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: Oracle Sender Name\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "Oracle Sender Name"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_script_only",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0\\s[0]hello\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\s[0]hello\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\s[0]hello\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\s[0]hello\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_event_value",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nReference0: r0\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\s[0]oracle\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\s[0]oracle\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\s[0]oracle\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "Reference0",
+       "r0"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\s[0]oracle\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       "r0"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_event_204_without_script",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_event_204_with_script_fallback",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nScript: \\0fallback\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0fallback\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0fallback\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0fallback\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_event_value_with_script",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nScript: \\0fallback\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\s[0]oracle\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\s[0]oracle\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\s[0]oracle\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\s[0]oracle\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_references_0_to_7",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nReference0: v0\r\nReference1: v1\r\nReference2: v2\r\nReference3: v3\r\nReference4: v4\r\nReference5: v5\r\nReference6: v6\r\nReference7: v7\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "Reference0",
+       "v0"
+      ],
+      [
+       "Reference1",
+       "v1"
+      ],
+      [
+       "Reference2",
+       "v2"
+      ],
+      [
+       "Reference3",
+       "v3"
+      ],
+      [
+       "Reference4",
+       "v4"
+      ],
+      [
+       "Reference5",
+       "v5"
+      ],
+      [
+       "Reference6",
+       "v6"
+      ],
+      [
+       "Reference7",
+       "v7"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_references_gap",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nReference0: a\r\nReference2: c\r\nReference5: f\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "Reference0",
+       "a"
+      ],
+      [
+       "Reference2",
+       "c"
+      ],
+      [
+       "Reference5",
+       "f"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_references_high_index",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nReference0: a\r\nReference20: u\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "Reference0",
+       "a"
+      ],
+      [
+       "Reference20",
+       "u"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_references_out_of_order",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nReference1: b\r\nReference0: a\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "Reference0",
+       "a"
+      ],
+      [
+       "Reference1",
+       "b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_reference_with_byte1",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nReference0: a\u0001b\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "Reference0",
+       "a\u0001b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_japanese_reference",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nReference0: 日本語テキスト\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "Reference0",
+       "日本語テキスト"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "notify_event_basic",
+   "category": "notify",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReference0: a\r\nReference1: b\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ],
+      [
+       "Reference0",
+       "a"
+      ],
+      [
+       "Reference1",
+       "b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "notify_event_value_ignored",
+   "category": "notify",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\s[0]oracle\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\s[0]oracle\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\s[0]oracle\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\s[0]oracle\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleNotify"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "notify_event_valuenotify",
+   "category": "notify",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValueNotify: \\![set,trayicon,,]\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "notify_without_event",
+   "category": "notify",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "notify_with_script",
+   "category": "notify",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nScript: \\0notified\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0notified\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\nCharset: UTF-8\r\nScript: \\0notified\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0notified\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_option_notify",
+   "category": "notify",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nOption: notify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\s[0]oracle\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "NOTIFY SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "send_without_event_or_script",
+   "category": "send",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "shiori_status_204_send",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 204 No Content\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_204_notify",
+   "category": "shiori-status",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 204 No Content\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_311_send",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 311 Not Enough\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_311_notify",
+   "category": "shiori-status",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 311 Not Enough\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_312_send",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 312 Advice\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_312_notify",
+   "category": "shiori-status",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 312 Advice\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_400_send",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 400 Bad Request\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 400 Bad Request",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 400 Bad Request\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_400_notify",
+   "category": "shiori-status",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 400 Bad Request\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 400 Bad Request",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 400 Bad Request\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_418_send",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 418 I'm a teapot\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_418_notify",
+   "category": "shiori-status",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 418 I'm a teapot\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_500_send",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 500 Internal Server Error\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_500_notify",
+   "category": "shiori-status",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 500 Internal Server Error\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_999_send",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 999 Unknown\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_999_notify",
+   "category": "shiori-status",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleNotify": "SHIORI/3.0 999 Unknown\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_200_without_value",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_status_200_empty_value",
+   "category": "shiori-status",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_response_references",
+   "category": "shiori-headers",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\e\r\nReference0: back0\r\nReference1: back1\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_response_passthru",
+   "category": "shiori-headers",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\e\r\nX-SSTP-PassThru-Answer: 42\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ],
+     [
+      "X-SSTP-PassThru-Answer",
+      "42"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\nX-SSTP-PassThru-Answer: 42\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_response_custom_header",
+   "category": "shiori-headers",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\e\r\nX-Custom: kept?\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_response_marker_errorlevel",
+   "category": "shiori-headers",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\e\r\nMarker: mk\r\nErrorLevel: warning\r\nErrorDescription: desc\r\nBalloonOffset: 1,2\r\nAge: 3\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_response_data_header",
+   "category": "shiori-headers",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\e\r\nData: payload\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_response_x_sstp_return",
+   "category": "shiori-headers",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nX-SSTP-PassThru-Echo: from-request\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\e\r\nX-SSTP-Return-Echo: returned\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ],
+     [
+      "X-SSTP-Return-Echo",
+      "returned"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\nX-SSTP-Return-Echo: returned\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "X-SSTP-PassThru-Echo",
+       "from-request"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shiori_response_script_header",
+   "category": "shiori-headers",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nScript: \\0via-script\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "request_passthru_forwarded",
+   "category": "passthru",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nX-SSTP-PassThru-Foo: bar\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "X-SSTP-PassThru-Foo",
+       "bar"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "request_passthru_lowercase",
+   "category": "passthru",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nx-sstp-passthru-foo: bar\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ],
+      [
+       "x-sstp-passthru-foo",
+       "bar"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "request_custom_header_not_forwarded",
+   "category": "passthru",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nX-Custom-Request: v\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "security_default",
+   "category": "security",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "security_level_local",
+   "category": "security",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nSecurityLevel: local\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "charset_shift_jis",
+   "category": "charset",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReference0: 日本語\r\nCharset: Shift_JIS\r\n\r\n",
+   "requestEncoding": "cp932",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ],
+      [
+       "Reference0",
+       "日本語"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "charset_missing",
+   "category": "charset",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReference0: abc\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ],
+      [
+       "Reference0",
+       "abc"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "charset_euc_jp",
+   "category": "charset",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReference0: 日本語\r\nCharset: EUC-JP\r\n\r\n",
+   "requestEncoding": "euc_jp",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ],
+      [
+       "Reference0",
+       "日本語"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "charset_unknown",
+   "category": "charset",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReference0: abc\r\nCharset: X-Unknown-Charset\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ],
+      [
+       "Reference0",
+       "abc"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "charset_utf8_lowercase",
+   "category": "charset",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReference0: あ\r\nCharset: utf-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ],
+      [
+       "Reference0",
+       "あ"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "option_nodescript",
+   "category": "option",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleSend\r\nOption: nodescript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleSend": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\s[0]oracle\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\s[0]oracle\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\s[0]oracle\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleSend"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\s[0]oracle\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleSend"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "option_notranslate",
+   "category": "option",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0x\\e\r\nOption: notranslate\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x\\e\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "option_translate_default",
+   "category": "option",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0x\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0x\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "option_nobreak",
+   "category": "option",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0x\\e\r\nOption: nobreak\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0x\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "option_multiple",
+   "category": "option",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0x\\e\r\nOption: nodescript,notranslate\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x\\e\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "ifghost_match",
+   "category": "ifghost",
+   "note": "",
+   "request": "SEND SSTP/1.1\r\nSender: ourin-oracle\r\nIfGhost: Oracle,OracleKero\r\nScript: \\0matched\\e\r\nIfGhost: Other\r\nScript: \\0other\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0matched\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\nCharset: UTF-8\r\nScript: \\0matched\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0matched\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ifghost_sakura_only",
+   "category": "ifghost",
+   "note": "",
+   "request": "SEND SSTP/1.1\r\nSender: ourin-oracle\r\nIfGhost: Oracle\r\nScript: \\0sakura-only\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0sakura-only\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\nCharset: UTF-8\r\nScript: \\0sakura-only\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0sakura-only\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ifghost_no_match_with_default",
+   "category": "ifghost",
+   "note": "",
+   "request": "SEND SSTP/1.1\r\nSender: ourin-oracle\r\nScript: \\0default\\e\r\nIfGhost: Nobody\r\nScript: \\0nobody\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0default\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\nCharset: UTF-8\r\nScript: \\0default\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0default\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ifghost_no_match_only",
+   "category": "ifghost",
+   "note": "",
+   "request": "SEND SSTP/1.1\r\nSender: ourin-oracle\r\nIfGhost: Nobody\r\nScript: \\0nobody\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 404 Not Found",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 404 Not Found\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "receiver_ghostname_match",
+   "category": "receiver",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReceiverGhostName: OracleGhost\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "receiver_ghostname_sakura_match",
+   "category": "receiver",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReceiverGhostName: Oracle\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleNotify"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "receiver_ghostname_no_match",
+   "category": "receiver",
+   "note": "",
+   "request": "NOTIFY SSTP/1.1\r\nSender: ourin-oracle\r\nEvent: OnOracleNotify\r\nReceiverGhostName: Nobody\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 404 Not Found",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 404 Not Found\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetName",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "Oracle,OracleKero\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nOracle,OracleKero\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetNames",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetNames\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "Oracle\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nOracle\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetVersion",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetVersion\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "SSP/2.9.41 (20261201-11; Windows NT 10.0.19045)\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nSSP/2.9.41 (20261201-11; Windows NT 10.0.19045)\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetShortVersion",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetShortVersion\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "2.9.41.3000\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\n2.9.41.3000\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetGhostNameList",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetGhostNameList\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "OracleGhost\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nOracleGhost\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetShellNameList",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetShellNameList\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "Phase4.5[新]\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nPhase4.5[新]\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetBalloonNameList",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetBalloonNameList\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "Balloon for Emily/P4\r\nSSPデフォルト+\r\nSSPデフォルト+(頭上)\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nBalloon for Emily/P4\r\nSSPデフォルト+\r\nSSPデフォルト+(頭上)\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetHeadlineNameList",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetHeadlineNameList\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "GAME Watch\r\nGoogle ニュース 日本語版\r\nITMedia News\r\nPC Watch\r\nスラド\r\nねとらぼ\r\n回収・無償修理等のお知らせ\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nGAME Watch\r\nGoogle ニュース 日本語版\r\nITMedia News\r\nPC Watch\r\nスラド\r\nねとらぼ\r\n回収・無償修理等のお知らせ\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetPluginNameList",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetPluginNameList\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "SwissArmyKnife\r\n共有変数プラグイン\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nSwissArmyKnife\r\n共有変数プラグイン\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetShellName",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetShellName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "Phase4.5[新]\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nPhase4.5[新]\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetBalloonName",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetBalloonName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "SSPデフォルト+\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nSSPデフォルト+\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_GetFMO",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetFMO\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "ssp_fmo_header_00000260_000200ca.path\u0001C:\\SSP\\\r\nssp_fmo_header_00000260_000200ca.hwnd\u0001131274\r\nssp_fmo_header_00000260_000200ca.name\u0001Oracle\r\nssp_fmo_header_00000260_000200ca.keroname\u0001OracleKero\r\nssp_fmo_header_00000260_000200ca.sakura.surface\u00010\r\nssp_fmo_header_00000260_000200ca.kero.surface\u000110\r\nssp_fmo_header_00000260_000200ca.kerohwnd\u0001196688\r\nssp_fmo_header_00000260_000200ca.hwndlist\u0001131274,196688\r\nssp_fmo_header_00000260_000200ca.ghostpath\u0001C:\\SSP\\ghost\\oracle\\\r\nssp_fmo_header_00000260_000200ca.fullname\u0001OracleGhost\r\nssp_fmo_header_00000260_000200ca.modulestate\u0001shiori:running\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nssp_fmo_header_00000260_000200ca.path\u0001C:\\SSP\\\r\nssp_fmo_header_00000260_000200ca.hwnd\u0001131274\r\nssp_fmo_header_00000260_000200ca.name\u0001Oracle\r\nssp_fmo_header_00000260_000200ca.keroname\u0001OracleKero\r\nssp_fmo_header_00000260_000200ca.sakura.surface\u00010\r\nssp_fmo_header_00000260_000200ca.kero.surface\u000110\r\nssp_fmo_header_00000260_000200ca.kerohwnd\u0001196688\r\nssp_fmo_header_00000260_000200ca.hwndlist\u0001131274,196688\r\nssp_fmo_header_00000260_000200ca.ghostpath\u0001C:\\SSP\\ghost\\oracle\\\r\nssp_fmo_header_00000260_000200ca.fullname\u0001OracleGhost\r\nssp_fmo_header_00000260_000200ca.modulestate\u0001shiori:running\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_Quiet",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: Quiet\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_Restore",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: Restore\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_NoSuchCommand",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: NoSuchCommand\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 501 Not Implemented",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 501 Not Implemented\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_lowercase_getname",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: getname\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "Oracle,OracleKero\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nOracle,OracleKero\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_uppercase_getversion",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GETVERSION\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "SSP/2.9.41 (20261201-11; Windows NT 10.0.19045)\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nSSP/2.9.41 (20261201-11; Windows NT 10.0.19045)\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_missing_command",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 400 Bad Request",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 400 Bad Request\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_getproperty_bracket",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetProperty[currentghost.name]\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "OracleGhost\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nOracleGhost\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_getproperty_reference",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetProperty\r\nReference0: currentghost.name\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "OracleGhost\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\nOracleGhost\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_getproperty_unknown",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetProperty[no.such.property]\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_setcookie",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: SetCookie\r\nReference0: oraclekey\r\nReference1: oraclevalue\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_getcookie",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetCookie\r\nReference0: oraclekey\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "oraclevalue\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\noraclevalue\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_getcookie_missing",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.1\r\nSender: ourin-oracle\r\nCommand: GetCookie\r\nReference0: nokey\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "execute_getname_1_0",
+   "category": "execute",
+   "note": "",
+   "request": "EXECUTE SSTP/1.0\r\nSender: ourin-oracle\r\nCommand: GetName\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.0 200 OK",
+    "headers": [],
+    "body": "Oracle,OracleKero\r\n\r\n\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.0 200 OK\r\n\r\nOracle,OracleKero\r\n\r\n\u0000",
+   "shioriRequests": []
+  },
+  {
+   "id": "communicate_sentence",
+   "category": "communicate",
+   "note": "",
+   "request": "COMMUNICATE SSTP/1.1\r\nSender: ourin-oracle\r\nSentence: hello oracle\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp,communicate"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "ourin-oracle"
+      ],
+      [
+       "Reference1",
+       "hello oracle"
+      ],
+      [
+       "Age",
+       "0"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "communicate_with_references",
+   "category": "communicate",
+   "note": "",
+   "request": "COMMUNICATE SSTP/1.2\r\nSender: ourin-oracle\r\nSentence: hello\r\nReference0: r0\r\nReference1: r1\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.2 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.2 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp,communicate"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "ourin-oracle"
+      ],
+      [
+       "Reference1",
+       "hello"
+      ],
+      [
+       "Reference2",
+       "r0"
+      ],
+      [
+       "Reference3",
+       "r1"
+      ],
+      [
+       "Age",
+       "0"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "communicate_value",
+   "category": "communicate",
+   "note": "",
+   "request": "COMMUNICATE SSTP/1.1\r\nSender: ourin-oracle\r\nSentence: hello\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnCommunicate": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0reply\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 200 OK",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 200 OK\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp,communicate"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "ourin-oracle"
+      ],
+      [
+       "Reference1",
+       "hello"
+      ],
+      [
+       "Age",
+       "0"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp,communicate"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0reply\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnCommunicate"
+      ],
+      [
+       "Reference3",
+       "ourin-oracle\u0001hello"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "communicate_age_surface",
+   "category": "communicate",
+   "note": "",
+   "request": "COMMUNICATE SSTP/1.2\r\nSender: ourin-oracle\r\nSentence: hello\r\nAge: 2\r\nSurface: 0,10\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.2 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.2 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp,communicate"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "ourin-oracle"
+      ],
+      [
+       "Reference1",
+       "hello"
+      ],
+      [
+       "Age",
+       "2"
+      ],
+      [
+       "Surface",
+       "0,10"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "give_document",
+   "category": "give",
+   "note": "",
+   "request": "GIVE SSTP/1.1\r\nSender: ourin-oracle\r\nDocument: some text\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnCommunicate"
+      ],
+      [
+       "Reference0",
+       "user"
+      ],
+      [
+       "Reference1",
+       "some text"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "give_songname",
+   "category": "give",
+   "note": "",
+   "request": "GIVE SSTP/1.1\r\nSender: ourin-oracle\r\nSongName: some song\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.1 204 No Content",
+    "headers": [],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.1 204 No Content\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnMusicPlay"
+      ],
+      [
+       "Reference0",
+       "some song"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "entry_single",
+   "category": "entry",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\0\\e\r\nEntry: oracle,entryvalue\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sstp_direct_script_raise_ignored",
+   "category": "send",
+   "note": "SSP は SSTP で直接送られたスクリプトの \\![raise] を実行しない",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nScript: \\![raise,OnOracleRaise,a,b]\\e\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {},
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,a,b]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,a,b]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "internal"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,a,b]\\e"
+      ],
+      [
+       "Reference1",
+       "sstp-send"
+      ],
+      [
+       "Reference2",
+       ""
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_basic",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleRaise,a,b,c]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,a,b,c]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,a,b,c]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,a,b,c]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleRaise"
+      ],
+      [
+       "Reference0",
+       "a"
+      ],
+      [
+       "Reference1",
+       "b"
+      ],
+      [
+       "Reference2",
+       "c"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_many_references",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleRaise,r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleRaise"
+      ],
+      [
+       "Reference0",
+       "r0"
+      ],
+      [
+       "Reference1",
+       "r1"
+      ],
+      [
+       "Reference2",
+       "r2"
+      ],
+      [
+       "Reference3",
+       "r3"
+      ],
+      [
+       "Reference4",
+       "r4"
+      ],
+      [
+       "Reference5",
+       "r5"
+      ],
+      [
+       "Reference6",
+       "r6"
+      ],
+      [
+       "Reference7",
+       "r7"
+      ],
+      [
+       "Reference8",
+       "r8"
+      ],
+      [
+       "Reference9",
+       "r9"
+      ],
+      [
+       "Reference10",
+       "r10"
+      ],
+      [
+       "Reference11",
+       "r11"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_quoted_comma",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleRaise,\"a,b\",c]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,\"a,b\",c]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,\"a,b\",c]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,\"a,b\",c]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleRaise"
+      ],
+      [
+       "Reference0",
+       "a,b"
+      ],
+      [
+       "Reference1",
+       "c"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_escaped_bracket",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleRaise,a\\]b,c]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,a\\]b,c]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,a\\]b,c]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,a\\]b,c]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleRaise"
+      ],
+      [
+       "Reference0",
+       "a]b"
+      ],
+      [
+       "Reference1",
+       "c"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_doubled_quote",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleRaise,\"say \"\"hi\"\"\",x]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,\"say \"\"hi\"\"\",x]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,\"say \"\"hi\"\"\",x]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,\"say \"\"hi\"\"\",x]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleRaise"
+      ],
+      [
+       "Reference0",
+       "say \"hi\""
+      ],
+      [
+       "Reference1",
+       "x"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "notify_tag",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![notify,OnOracleNotifyTag,a,b]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![notify,OnOracleNotifyTag,a,b]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![notify,OnOracleNotifyTag,a,b]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![notify,OnOracleNotifyTag,a,b]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "NOTIFY SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleNotifyTag"
+      ],
+      [
+       "Reference0",
+       "a"
+      ],
+      [
+       "Reference1",
+       "b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "embed_tag",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![embed,OnOracleEmbed,a]\\e\r\n\r\n",
+    "OnOracleEmbed": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: embedded\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![embed,OnOracleEmbed,a]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![embed,OnOracleEmbed,a]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![embed,OnOracleEmbed,a]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,embed"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleEmbed"
+      ],
+      [
+       "Reference0",
+       "a"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,embed"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "embedded"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleEmbed"
+      ],
+      [
+       "Reference3",
+       "a"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_env_escaped_percent",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleEnv,\\%selfname,100\\%]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleEnv,\\%selfname,100\\%]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleEnv,\\%selfname,100\\%]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleEnv,\\%selfname,100\\%]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleEnv"
+      ],
+      [
+       "Reference0",
+       "\\%selfname"
+      ],
+      [
+       "Reference1",
+       "100\\%"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_env_unknown",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleEnv,%nosuchvariable,%]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleEnv,%nosuchvariable,%]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleEnv,%nosuchvariable,%]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleEnv,%nosuchvariable,%]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleEnv"
+      ],
+      [
+       "Reference0",
+       "%nosuchvariable"
+      ],
+      [
+       "Reference1",
+       "%"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "get_property_tag",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.kero.name]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.kero.name]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.kero.name]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.kero.name]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,property"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleProp"
+      ],
+      [
+       "Reference0",
+       "OracleGhost"
+      ],
+      [
+       "Reference1",
+       "Oracle"
+      ],
+      [
+       "Reference2",
+       "OracleKero"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "get_property_unknown_key",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![get,property,OnOracleProp,no.such.key]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![get,property,OnOracleProp,no.such.key]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![get,property,OnOracleProp,no.such.key]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![get,property,OnOracleProp,no.such.key]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,property"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleProp"
+      ],
+      [
+       "Reference0",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "timerraise_zero",
+   "category": "script-to-shiori",
+   "note": "0 は解除の意味",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![timerraise,0,0,OnOracleTimer,a]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![timerraise,0,0,OnOracleTimer,a]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![timerraise,0,0,OnOracleTimer,a]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![timerraise,0,0,OnOracleTimer,a]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raiseother_self",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raiseother,OracleGhost,OnOracleRaiseOther,a]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raiseother,OracleGhost,OnOracleRaiseOther,a]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raiseother,OracleGhost,OnOracleRaiseOther,a]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raiseother,OracleGhost,OnOracleRaiseOther,a]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_unicode",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleRaise,日本語,😀]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,日本語,😀]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,日本語,😀]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,日本語,😀]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleRaise"
+      ],
+      [
+       "Reference0",
+       "日本語"
+      ],
+      [
+       "Reference1",
+       "😀"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "raise_backslash_reference",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![raise,OnOracleRaise,C:\\\\path\\\\file,a\\b]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![raise,OnOracleRaise,C:\\\\path\\\\file,a\\b]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![raise,OnOracleRaise,C:\\\\path\\\\file,a\\b]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![raise,OnOracleRaise,C:\\\\path\\\\file,a\\b]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,raise"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleRaise"
+      ],
+      [
+       "Reference0",
+       "C:\\\\path\\\\file"
+      ],
+      [
+       "Reference1",
+       "a\\b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "property_system",
+   "category": "script-to-shiori",
+   "note": "値は環境で変わるため、空かどうかだけを比べる",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![get,property,OnOracleProp,system.year,system.month,system.day,system.hour,system.minute,system.second,system.millisecond,system.dayofweek,system.cursor.pos,system.os.type,system.os.name,system.os.version,system.os.build,system.cpu.num,system.cpu.vendor,system.cpu.name,system.memory.load,system.memory.phyt,system.memory.phya]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![get,property,OnOracleProp,system.year,system.month,system.day,system.hour,system.minute,system.second,system.millisecond,system.dayofweek,system.cursor.pos,system.os.type,system.os.name,system.os.version,system.os.build,system.cpu.num,system.cpu.vendor,system.cpu.name,system.memory.load,system.memory.phyt,system.memory.phya]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![get,property,OnOracleProp,system.year,system.month,system.day,system.hour,system.minute,system.second,system.millisecond,system.dayofweek,system.cursor.pos,system.os.type,system.os.name,system.os.version,system.os.build,system.cpu.num,system.cpu.vendor,system.cpu.name,system.memory.load,system.memory.phyt,system.memory.phya]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![get,property,OnOracleProp,system.year,system.month,system.day,system.hour,system.minute,system.second,system.millisecond,system.dayofweek,system.cursor.pos,system.os.type,system.os.name,system.os.version,system.os.build,system.cpu.num,system.cpu.vendor,system.cpu.name,system.memory.load,system.memory.phyt,system.memory.phya]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,property"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleProp"
+      ],
+      [
+       "Reference0",
+       "(value)"
+      ],
+      [
+       "Reference1",
+       "(value)"
+      ],
+      [
+       "Reference2",
+       "(value)"
+      ],
+      [
+       "Reference3",
+       "(value)"
+      ],
+      [
+       "Reference4",
+       "(value)"
+      ],
+      [
+       "Reference5",
+       "(value)"
+      ],
+      [
+       "Reference6",
+       "(value)"
+      ],
+      [
+       "Reference7",
+       "(value)"
+      ],
+      [
+       "Reference8",
+       "(value)"
+      ],
+      [
+       "Reference9",
+       "(value)"
+      ],
+      [
+       "Reference10",
+       "(value)"
+      ],
+      [
+       "Reference11",
+       "(value)"
+      ],
+      [
+       "Reference12",
+       "(value)"
+      ],
+      [
+       "Reference13",
+       "(value)"
+      ],
+      [
+       "Reference14",
+       "(value)"
+      ],
+      [
+       "Reference15",
+       "(value)"
+      ],
+      [
+       "Reference16",
+       "(value)"
+      ],
+      [
+       "Reference17",
+       "(value)"
+      ],
+      [
+       "Reference18",
+       "(value)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "property_baseware",
+   "category": "script-to-shiori",
+   "note": "値は環境で変わるため、空かどうかだけを比べる",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![get,property,OnOracleProp,baseware.version,baseware.name,ghostlist.count,activeghostlist.count,balloonlist.count,headlinelist.count,pluginlist.count,history.ghost.count,history.balloon.count]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![get,property,OnOracleProp,baseware.version,baseware.name,ghostlist.count,activeghostlist.count,balloonlist.count,headlinelist.count,pluginlist.count,history.ghost.count,history.balloon.count]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![get,property,OnOracleProp,baseware.version,baseware.name,ghostlist.count,activeghostlist.count,balloonlist.count,headlinelist.count,pluginlist.count,history.ghost.count,history.balloon.count]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![get,property,OnOracleProp,baseware.version,baseware.name,ghostlist.count,activeghostlist.count,balloonlist.count,headlinelist.count,pluginlist.count,history.ghost.count,history.balloon.count]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,property"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleProp"
+      ],
+      [
+       "Reference0",
+       "(value)"
+      ],
+      [
+       "Reference1",
+       "(value)"
+      ],
+      [
+       "Reference2",
+       "(value)"
+      ],
+      [
+       "Reference3",
+       "(value)"
+      ],
+      [
+       "Reference4",
+       "(value)"
+      ],
+      [
+       "Reference5",
+       "(value)"
+      ],
+      [
+       "Reference6",
+       "(value)"
+      ],
+      [
+       "Reference7",
+       "(value)"
+      ],
+      [
+       "Reference8",
+       "(value)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "property_currentghost",
+   "category": "script-to-shiori",
+   "note": "値は環境で変わるため、空かどうかだけを比べる",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.keroname,currentghost.craftmanw,currentghost.craftman,currentghost.path,currentghost.icon,currentghost.homeurl,currentghost.username,currentghost.status,currentghost.scope.count,currentghost.shelllist.count,currentghost.shelllist.current.name,currentghost.shelllist.current.path,currentghost.balloon.name,currentghost.balloon.path,currentghost.seriko.defaultsurface]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.keroname,currentghost.craftmanw,currentghost.craftman,currentghost.path,currentghost.icon,currentghost.homeurl,currentghost.username,currentghost.status,currentghost.scope.count,currentghost.shelllist.count,currentghost.shelllist.current.name,currentghost.shelllist.current.path,currentghost.balloon.name,currentghost.balloon.path,currentghost.seriko.defaultsurface]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.keroname,currentghost.craftmanw,currentghost.craftman,currentghost.path,currentghost.icon,currentghost.homeurl,currentghost.username,currentghost.status,currentghost.scope.count,currentghost.shelllist.count,currentghost.shelllist.current.name,currentghost.shelllist.current.path,currentghost.balloon.name,currentghost.balloon.path,currentghost.seriko.defaultsurface]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![get,property,OnOracleProp,currentghost.name,currentghost.sakuraname,currentghost.keroname,currentghost.craftmanw,currentghost.craftman,currentghost.path,currentghost.icon,currentghost.homeurl,currentghost.username,currentghost.status,currentghost.scope.count,currentghost.shelllist.count,currentghost.shelllist.current.name,currentghost.shelllist.current.path,currentghost.balloon.name,currentghost.balloon.path,currentghost.seriko.defaultsurface]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,property"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleProp"
+      ],
+      [
+       "Reference0",
+       "(value)"
+      ],
+      [
+       "Reference1",
+       "(value)"
+      ],
+      [
+       "Reference2",
+       "(value)"
+      ],
+      [
+       "Reference3",
+       "(value)"
+      ],
+      [
+       "Reference4",
+       "(value)"
+      ],
+      [
+       "Reference5",
+       "(value)"
+      ],
+      [
+       "Reference6",
+       ""
+      ],
+      [
+       "Reference7",
+       ""
+      ],
+      [
+       "Reference8",
+       ""
+      ],
+      [
+       "Reference9",
+       "(value)"
+      ],
+      [
+       "Reference10",
+       "(value)"
+      ],
+      [
+       "Reference11",
+       "(value)"
+      ],
+      [
+       "Reference12",
+       "(value)"
+      ],
+      [
+       "Reference13",
+       "(value)"
+      ],
+      [
+       "Reference14",
+       "(value)"
+      ],
+      [
+       "Reference15",
+       "(value)"
+      ],
+      [
+       "Reference16",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "property_scope",
+   "category": "script-to-shiori",
+   "note": "値は環境で変わるため、空かどうかだけを比べる",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![get,property,OnOracleProp,currentghost.scope(0).surface.num,currentghost.scope(0).x,currentghost.scope(0).y,currentghost.scope(0).rect,currentghost.scope(0).name,currentghost.scope(1).name,currentghost.scope(1).surface.num,currentghost.scope(0).seriko.defaultsurface,currentghost.mousecursor.text,currentghost.balloon.scope(0).validwidth]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![get,property,OnOracleProp,currentghost.scope(0).surface.num,currentghost.scope(0).x,currentghost.scope(0).y,currentghost.scope(0).rect,currentghost.scope(0).name,currentghost.scope(1).name,currentghost.scope(1).surface.num,currentghost.scope(0).seriko.defaultsurface,currentghost.mousecursor.text,currentghost.balloon.scope(0).validwidth]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![get,property,OnOracleProp,currentghost.scope(0).surface.num,currentghost.scope(0).x,currentghost.scope(0).y,currentghost.scope(0).rect,currentghost.scope(0).name,currentghost.scope(1).name,currentghost.scope(1).surface.num,currentghost.scope(0).seriko.defaultsurface,currentghost.mousecursor.text,currentghost.balloon.scope(0).validwidth]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![get,property,OnOracleProp,currentghost.scope(0).surface.num,currentghost.scope(0).x,currentghost.scope(0).y,currentghost.scope(0).rect,currentghost.scope(0).name,currentghost.scope(1).name,currentghost.scope(1).surface.num,currentghost.scope(0).seriko.defaultsurface,currentghost.mousecursor.text,currentghost.balloon.scope(0).validwidth]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,property"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleProp"
+      ],
+      [
+       "Reference0",
+       "(value)"
+      ],
+      [
+       "Reference1",
+       "(value)"
+      ],
+      [
+       "Reference2",
+       "(value)"
+      ],
+      [
+       "Reference3",
+       "(value)"
+      ],
+      [
+       "Reference4",
+       "(value)"
+      ],
+      [
+       "Reference5",
+       "(value)"
+      ],
+      [
+       "Reference6",
+       "(value)"
+      ],
+      [
+       "Reference7",
+       "(value)"
+      ],
+      [
+       "Reference8",
+       "(value)"
+      ],
+      [
+       "Reference9",
+       "(value)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "property_lists",
+   "category": "script-to-shiori",
+   "note": "値は環境で変わるため、空かどうかだけを比べる",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\![get,property,OnOracleProp,ghostlist(OracleGhost).name,ghostlist(OracleGhost).sakuraname,ghostlist(OracleGhost).path,ghostlist.index(0).name,activeghostlist.index(0).name,balloonlist.index(0).name,currentghost.shelllist.index(0).name,currentghost.shelllist(master).path]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\![get,property,OnOracleProp,ghostlist(OracleGhost).name,ghostlist(OracleGhost).sakuraname,ghostlist(OracleGhost).path,ghostlist.index(0).name,activeghostlist.index(0).name,balloonlist.index(0).name,currentghost.shelllist.index(0).name,currentghost.shelllist(master).path]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\![get,property,OnOracleProp,ghostlist(OracleGhost).name,ghostlist(OracleGhost).sakuraname,ghostlist(OracleGhost).path,ghostlist.index(0).name,activeghostlist.index(0).name,balloonlist.index(0).name,currentghost.shelllist.index(0).name,currentghost.shelllist(master).path]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\![get,property,OnOracleProp,ghostlist(OracleGhost).name,ghostlist(OracleGhost).sakuraname,ghostlist(OracleGhost).path,ghostlist.index(0).name,activeghostlist.index(0).name,balloonlist.index(0).name,currentghost.shelllist.index(0).name,currentghost.shelllist(master).path]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "internal,property"
+      ],
+      [
+       "Status",
+       "talking"
+      ],
+      [
+       "ID",
+       "OnOracleProp"
+      ],
+      [
+       "Reference0",
+       "(value)"
+      ],
+      [
+       "Reference1",
+       "(value)"
+      ],
+      [
+       "Reference2",
+       "(value)"
+      ],
+      [
+       "Reference3",
+       "(value)"
+      ],
+      [
+       "Reference4",
+       "(value)"
+      ],
+      [
+       "Reference5",
+       "(value)"
+      ],
+      [
+       "Reference6",
+       "(value)"
+      ],
+      [
+       "Reference7",
+       "(value)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "env_text_escaped",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0x[\\%selfname][100\\%][\\\\%selfname]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x[\\%selfname][100\\%][\\\\%selfname]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x[\\%selfname][100\\%][\\\\%selfname]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0x[\\%selfname][100\\%][\\\\Oracle]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "env_text_time_shapes",
+   "category": "script-to-shiori",
+   "note": "値は時刻で変わる。数字を 9 に置き換えて形だけを比べる",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0x[%year][%month][%day][%hour][%minute][%second]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x[%year][%month][%day][%hour][%minute][%second]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x[%year][%month][%day][%hour][%minute][%second]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\9x[%year][99][9][9][99][99]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "env_text_property",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0x[%property[currentghost.name]][%property[no.such.key]][%property[baseware.name]]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x[%property[currentghost.name]][%property[no.such.key]][%property[baseware.name]]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x[%property[currentghost.name]][%property[no.such.key]][%property[baseware.name]]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0x[OracleGhost][][SSP]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "env_text_screen",
+   "category": "script-to-shiori",
+   "note": "数字を 9 に置き換えて形だけを比べる",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0x[%screenwidth][%screenheight]\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0x[%screenwidth][%screenheight]\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0x[%screenwidth][%screenheight]\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\9x[9999][9999]\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "env_text_adjacent",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0%selfname%keroname%selfnameさん\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0%selfname%keroname%selfnameさん\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0%selfname%keroname%selfnameさん\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0OracleOracleKeroOracleさん\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "env_text_inside_quote_tag",
+   "category": "script-to-shiori",
+   "note": "",
+   "request": "SEND SSTP/1.4\r\nSender: ourin-oracle\r\nEvent: OnOracleScript\r\nCharset: UTF-8\r\n\r\n",
+   "requestEncoding": "utf-8",
+   "shioriResponses": {
+    "OnOracleScript": "SHIORI/3.0 200 OK\r\nCharset: UTF-8\r\nSender: oracle\r\nValue: \\0\\_q%selfname\\_q\\e\r\n\r\n"
+   },
+   "sstpResponse": {
+    "startLine": "SSTP/1.4 200 OK",
+    "headers": [
+     [
+      "Charset",
+      "UTF-8"
+     ],
+     [
+      "Script",
+      "\\0\\_q%selfname\\_q\\e"
+     ]
+    ],
+    "body": "\u0000"
+   },
+   "sstpResponseRaw": "SSTP/1.4 200 OK\r\nCharset: UTF-8\r\nScript: \\0\\_q%selfname\\_q\\e\r\n\r\n\u0000",
+   "shioriRequests": [
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "ourin-oracle"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnOracleScript"
+      ]
+     ]
+    },
+    {
+     "startLine": "GET SHIORI/3.0",
+     "headers": [
+      [
+       "Charset",
+       "UTF-8"
+      ],
+      [
+       "SecurityLevel",
+       "local"
+      ],
+      [
+       "SecurityOrigin",
+       "null"
+      ],
+      [
+       "Sender",
+       "SSP"
+      ],
+      [
+       "SenderType",
+       "external,sstp"
+      ],
+      [
+       "Status",
+       "talking,balloon(0=0)"
+      ],
+      [
+       "ID",
+       "OnTranslate"
+      ],
+      [
+       "Reference0",
+       "\\0\\_qOracle\\_q\\e"
+      ],
+      [
+       "Reference1",
+       ""
+      ],
+      [
+       "Reference2",
+       "OnOracleScript"
+      ],
+      [
+       "Reference3",
+       ""
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}
