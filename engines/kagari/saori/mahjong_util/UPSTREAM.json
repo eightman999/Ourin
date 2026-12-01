@@ -1,0 +1,19 @@
+{
+  "name": "MahjongUtil",
+  "author": "Don",
+  "repository": "https://github.com/nikolat/MahjongUtil",
+  "version": "v1.0.0",
+  "commit": "d65aa33359c3691f34e23d723956e83abb510737",
+  "archive": "https://codeload.github.com/nikolat/MahjongUtil/tar.gz/d65aa33359c3691f34e23d723956e83abb510737",
+  "archive_sha256": "56e3950406a6071eb6160cb33edc427824c0d0d81b39bb0d253f21db9551120a",
+  "license_file": "LICENSE.MahjongUtil.txt",
+  "source_sha256": {
+    "license.txt": "8067f09702a97e71d1dc05fd02c5b528f3b59c6cacf6ce09ab54fe95e93cfdb2",
+    "readme.txt": "32997ed8d175b044e478f55a4d4ba5d48bc20cd44776e57c20ab43bf8c971d01",
+    "MahjongUtil/MahjongUtil.cpp": "1fde0578324aacba673515d4d5f159ae7d0cc6095c12220b717e666d5abd692d",
+    "MahjongUtil/mj_common.cpp": "48dccb6f1b63e66733b4b107d62020a7dfed420662ccc6a775725b87bcc952f3",
+    "MahjongUtil/mj_common.h": "3defd9c1b090882a8499084cd71c0a8094d90ec9a919a1dc544f8d26e076d2dd",
+    "MahjongUtil/mj_shanten.cpp": "0568a0d2e7dfc097ffa41372b21f82ad9f7385b21d429f989b28f3b59fa26d57",
+    "MahjongUtil/mj_shanten.h": "ae32833764cfbaae02bd7b3d238cb581ada6821842ff2af4f07d3e6303019151"
+  }
+}

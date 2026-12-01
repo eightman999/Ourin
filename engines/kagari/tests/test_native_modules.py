@@ -67,6 +67,10 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                     folder = root / 'saori' / name
                     folder.mkdir()
                     (folder / (name + '.dll')).write_bytes(b'MZ')
+                mahjong = root / 'saori/MahjongUtil'
+                mahjong.mkdir()
+                (mahjong / 'MahjongUtilCustom.dll').write_bytes(b'MZ')
+                (mahjong / 'MahjongUtil.dll').write_bytes(b'MZ')
                 (root / 'saori/budoux/model.json').write_text(
                     json.dumps({'UW3': {['甲', '乙'][index]: 10}}), encoding='utf-8')
                 model = {'甲': (1, 0), '乙': ((0, 1) if index == 0 else (-1, 0)), '丙': (1, 1)}
@@ -217,6 +221,17 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 local coord, reported, score = othello('move', 9):match('Result: (%d,%d)\r\nValue0: (%d,%d)\r\nValue1: (-?%d+)')
                 assert(coord == reported and tonumber(score) and othello('board') == board)
                 assert(othello('teban'):find('Result: White', 1, true))
+
+                local mahjong = native('saori\\MahjongUtil\\MahjongUtilCustom.dll')
+                assert(mahjong:load('saori\\MahjongUtil\\'))
+                local function shanten(tehai)
+                    return mahjong:request('EXECUTE SAORI/1.0\r\nCharset: Shift_JIS\r\nArgument0: shanten_normal\r\n'
+                                           ..'Argument1: '..tehai..'\r\n\r\n')
+                end
+                assert(shanten('1m9m1p9p1s9s1z2z3z4z5z6z7z7z') == 'SAORI/1.0 200 OK\r\nCharset: UTF-8\r\n'
+                    ..'Result: 7\r\nValue0: 7z7z,1m,9m,1p,9p,1s,9s,1z,2z,3z,4z,5z,6z\r\n\r\n')
+                assert(shanten('1m8z') == 'SAORI/1.0 400 Bad Request\r\n\r\n')
+                assert(not native('saori\\MahjongUtil\\MahjongUtil.dll'):load('.'))
             ''')
             run(states[0], r'''
                 -- Legacy ghost wrappers omit internal_allocator; that must not
@@ -294,7 +309,7 @@ return 'SHIORI/3.0 200 OK\\r\\nValue: '..text..'\\r\\n\\r\\n' end}'''
                                  'relative_io', 'native_modules', 'lanes_legacy_settings_and_worker',
                                  'native_saori_abi', 'per_ghost_builtin_saori', 'builtin_saori_charset',
                                  'native_saori_precedence', 'cocoa_saori', 'connect6_saori', 'texas_holdem_saori', 'word2vec_saori',
-                                 'missing_saori', 'load_failure_cwd']}))
+                                 'mahjong_util_saori', 'missing_saori', 'load_failure_cwd']}))
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()

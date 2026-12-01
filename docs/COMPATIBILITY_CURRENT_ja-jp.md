@@ -8,7 +8,7 @@
 |---|---|---|
 | `\pN`・`\sN`・`\bN`・`\wN` | 括弧なしのASCII数字を1桁だけ消費する。`\w10` は50ms待って `0` を表示する。括弧付きの複数桁とOurin拡張の `\w[n]` は維持する。 | `SakuraScriptEngineTests.numericShorthandsPreserveFollowingText`・`GhostUtilityCommandTests.shortWaitPreservesFollowingDigitAndBracketedWaitConsidersBothDigits`。[UKADOCの待機タグ](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#w) |
 | `alignmenttodesktop,osuwari` | SSP 2.9.33で導入されたウィンドウ追尾。Ourinの整列処理は画面端、自由配置、既定への復帰を扱う。追尾対象とオプションの処理は未実装。 | [Ourinの分岐](../Ourin/Ghost/GhostManager.swift) · [UKADOCのウィンドウ追尾](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-set-alignmenttodesktop.note) |
-| `--spectrum-skipbusy`、`OnSoundSpectrum` | スペクトラム通知と、再生中の通知を間引く指定は未実装。 | [音声オプション解析](../Ourin/Ghost/VideoPlayerWindow.swift) · [UKADOCのイベント仕様](https://ukatech.shillest.net/ukadoc-spec/list_shiori_event.html#OnSoundSpectrum) |
+| `--spectrum-skipbusy`、`OnSoundSpectrum` | 音声とローカル動画の再生位置・スペクトラムを所有ゴーストにGETで送る。再生音量を測定へ反映し、指定時は再生中と再生待ちの周期通知を間引く。開始と停止のゼロ通知は届き、先頭が `\C` の応答は再生待ちに加える。EQによる波形の加工、取得できないストリームの波形は未対応。 | `SoundSpectrumEngineTests`、`SoundPlayerTests`、生成したWAV・MP4からの波形取得。 [UKADOCのイベント仕様](https://ukatech.shillest.net/ukadoc-spec/list_shiori_event.html#OnSoundSpectrum) · [SSP 2.9.33](https://changelog.de10.moe/entry/2026/11/08/210619) |
 | `textareabox` | 複数行入力と開閉、SHIORI通知を実装済み。バルーン背景に入力欄を配置する描画、`validrect`とフォント等の再現は未実装。 | `ScriptBoxPropertyTests` · [UKADOCの入力欄仕様](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-open-textareabox-ID) |
 | 名前付き `\![anim,offset]` | `animation*.name` を参照し、再生終了後のレイヤーにも絶対オフセットを適用する。移動先も `shared-index` を指定する場合は、サーフェス切り替え後の描画にオフセットを引き継ぐ。 | `SerikoParserTests`、`SerikoExecutorTests`、Mancalaの実画面操作。 [UKADOCのシェル仕様](https://ukatech.shillest.net/ukadoc-spec/descript/shell-surfaces/) |
 | `\f` の文字装飾 | 色、フォント、装飾は指定以降の文字に適用する。文字の削除後も残った文字の装飾を保持する。文字範囲単位の影と縁取りはmacOS 15以降。 | `FontCommandExecutionTests`、Z3によるUTF-16位置の検証、卓上誘技のカードの実画面。 [UKADOCの文字色](https://github.com/ukatech/ukadoc-spec/blob/main/list/sakura-script/font/f-color.md) |
@@ -28,7 +28,7 @@
 |---|---|---|
 | 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | Emily4は `OURIN_EMILY4_DIR` が必要。上流の保存形式全般、任意SAORIは別途確認。 |
 | 内蔵 里々 Mc172-3 | `ShioriRuntimeTests`、`HiroSatoriEngineTests` | 実配布Hiroの試験は `OURIN_HIRO_NAR` が必要。任意の里々辞書・SAORIは別途確認。 |
-| 内蔵 KAGARI（固定上流、Lua 5.4.4） | `KagariEngineTests`、`engines/kagari/tests/test_native_modules.py` | 同名のmacOS版がなければ、実NARのBudouX、Word2Vec、OSDetect、Connect6、Cocoa、TexasHoldemUtilを組み込みで実行する。追加SAORIは個別対応。 |
+| 内蔵 KAGARI（固定上流、Lua 5.4.4） | `KagariEngineTests`、`engines/kagari/tests/test_native_modules.py` | 同名のmacOS版がなければ、実NARのBudouX、Word2Vec、OSDetect、Connect6、Cocoa、TexasHoldemUtil、MahjongUtilCustomの `shanten_normal` を組み込みで実行する。追加SAORIは個別対応。 |
 | 灯、ese-shiori、偽栞、忍、翡翠、結奈、美坂 | `AdditionalShioriEngineTests`、`MisakaEngineTests` | 固定MITソースからarm64/x86_64を生成し、arm64の通常FactoryとXPCで保存・再ロードを検証。旧Windows実装の全構文・保存形式、同時起動の制約は追加検証が必要。 [移植の固定ソース](https://github.com/opera7133/utatane-modules/tree/d0cc4cfa3d06aade166363d3864b56e750852328) |
 | 里珠 | `RishuProxyTests` | 元の `rishu_remote.pl` を作業コピーから実行。ゴースト内と割当済みループバック接続をOSで隔離。実行先とビルド時のシステムPerl ABIに互換性が必要。 [ランチャーと検証手順](../engines/rishu/README.md) |
 | tkytk | `engines/tkytk/test_host.py`、共通統合テスト | Lua 5.2.3に旧配布物の `reqparse` と文字コード変換を組み込み、arm64とRosetta 2のx86_64で検証。作者の2013年サンプルは `load` が値を返さずロードに失敗する。 [作者ソース](https://github.com/kinokon/tkytk/tree/898c887020d472ca09bfbfc0ec1d4328a9721bbf) |
@@ -49,12 +49,13 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 ## このMacのダウンロード済みNAR
 
 - `Downloads` の4ファイルは、SHA-256で重複を除くと3種類。通常の `NarInstaller` で全3種類を一時領域に設置し、元ファイルのSHA-256が変わらないことを確認した。実ファイルの検証入口は `DownloadedNarCompatibilityTests`。
-- 同じソースからビルドしたYAYA・里々のヘルパーをOSで隔離して、3種類の `load`、`OnFirstBoot`、`OnBoot`、`OnClose` を検証した。YAYAの辞書は6/6件と26/26件を読み込み、3種類とも各イベントが200と非空の桜スクリプトを返した。Windows専用SAORIの呼び出し、桜スクリプトの画面再生は未確認。
+- 同じソースからビルドしたYAYA・里々のヘルパーをOSで隔離して、3種類の `load`、`OnFirstBoot`、`OnBoot`、`OnClose` を検証した。YAYAは梵鐘の6辞書と、サブフォルダを含むAdaptationの35辞書を読み込んだ。実応答を使った12ケースをOurinの実ウィンドウで再生し、初回と通常起動、ダブルクリックメニュー、対応する終了・説明画面を確認した。
+- 篠澤さんのメニューはWindows区切りを含むパスからインラインPNG4枚を読み込み、各画像の描画画素を確認した。14項目を保持し、実バルーンの縦スクロールで末尾「ありがとう」まで表示した。相方のバルーンに指定された6つの空行も確認した。各作品のWindows専用SAORIや全選択肢の実行結果は未確認。
 - 実データで見つかったYAYAの差は、入れ子の辞書読み込み順、`#` コメント、`switch` の内側ブロックにあるループと `break` 直前の出力。`switch` では `--` で区切った各出力領域から同じ位置の候補を選び、内側のブロックを1候補として扱う。構成とVMの両方に回帰テストを追加した。[YAYAの制御構文](https://yaya-shiori.github.io/yaya-docs/grammar/#07-flow-control-switch-%E6%A7%8B%E6%96%87)
 
 ## 公開マトリクスの実配布ゴースト
 
-公開マトリクスと関連資料に載る実配布物16作品を、macOS arm64で元の配布物から作った一時コピーを使って検証した。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠にはテストが割り当てる単一のローカルポートを許可した。表示試験では実応答を使った48ケースで、描画と選択肢のラベルをOurinの実ウィンドウで確認した。オセロのメニューと初手の合法手表示は、連続する2応答を一緒に再生した。選択肢の送信先と参照は試験用に置き換え、盤面の `bind` は通知なしで再生した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
+公開マトリクスと関連資料に載る実配布物16作品を、macOS arm64で元の配布物から作った一時コピーを使って検証した。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠にはテストが割り当てる単一のローカルポートを許可した。表示試験では実応答を使った52ケースで、描画と選択肢のラベルをOurinの実ウィンドウで確認した。オセロのメニューと初手の合法手表示は、連続する2応答を一緒に再生した。選択肢の送信先と参照は試験用に置き換え、盤面の `bind` は通知なしで再生した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
 
 | ゴースト | 栞の確認結果 | Ourinの表示と残件 |
 |---|---|---|
@@ -68,7 +69,7 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 | なゆきテンプレート 2.17 | 通常Factoryと同梱の里珠ランチャーで、初回・通常起動、ダブルクリック、終了、保存、別プロセスでの再ロードを確認。終了要求後に残るPerlプロセスは期限付きで回収した。 | 起動・メニューのキャラクター窓とバルーンを別のアプリ表示試験で確認。 [作者配布の保存版](https://web.archive.org/web/20060728102655id_/http://temp.nayuki.sherry.jp/Nayuki_217.nar) |
 | Taromati2 | 隔離した内蔵YAYAとアプリ同梱のSQLite 2ヘルパーで77辞書を読み、初回・通常起動、詩の取得と各78名の作者一覧、終了を確認。終了時に保存したデータはアクティブDBの削除後に再起動で復元した。公式AYA5互換エンジンの辞書ロードでは異常終了する。 | 実アプリ試験が返した初回起動・詩のキャラクター窓とバルーンを表示。自動会話は隔離した同じ系統のVMから取得した応答を表示。 [作者配布](https://github.com/Taromati2/package-factory/releases/tag/42335781701) |
 | knowledgeable_kernel v2.0.0 | KAGARIで起動・ダブルクリック・終了と別プロセス再起動を確認。初回ログイン完了で `os_detect` を呼び、Darwinで応答を確認。 | 起動時の両キャラクター非表示と台詞、3桁ゼロ埋めサーフェス、ログイン完了のキャラクターとバルーンを表示。 [作者配布](https://github.com/Tatakinov/knowledgeable_kernel/releases/tag/v2.0.0) |
-| 盤上の隅っこで 1.0.0 | Connect6のプレイヤー着手、CPUの応手、11手目で終局。オセロは既定の深さ9で初手のCPU応手を確認し、深さ3で55手・強制パス7回を経て黒2対白57で終局。盤面と合法手は独立した規則計算と照合した。 | 起動、Connect6とオセロの盤面・終局を実ウィンドウで表示。オセロのC4は着手前に当たり判定があり、着手後は消えて黒石が描画された。元DLLの応手・評価値との一致、五目並べ、コリドール、バックギャモン、麻雀と外部思考エンジンは未確認。 [作者配布](https://github.com/Tatakinov/banjou_no_sumikko_de/releases/tag/1.0.0) · [Cocoaの実装範囲](../engines/kagari/saori/cocoa/README.md) |
+| 盤上の隅っこで 1.0.0 | Connect6は11手目で終局。オセロは既定深さ9で初手のCPU応手を確認し、深さ3で55手・強制パス7回を経て黒2対白57で終局。麻雀は作者の辞書に配牌とツモを送り、6萬を切ってリーチした後、次のツモで和了を返した。最初の打牌判断はCPU約56 ms。 | 起動、Connect6とオセロの盤面・終局、麻雀の開始・リーチ・ツモ・終了を実ウィンドウで表示。オセロのC4は着手前に当たり判定があり、着手後は消えて黒石が描画された。元Cocoaの応手・評価値とCustom版麻雀DLLとの完全一致、4人卓の実通信、五目並べ、コリドール、バックギャモン、外部思考エンジンは未確認。 [作者配布](https://github.com/Tatakinov/banjou_no_sumikko_de/releases/tag/1.0.0) · [Cocoaの実装範囲](../engines/kagari/saori/cocoa/README.md) · [麻雀の実装範囲](../engines/kagari/saori/mahjong_util/README.md) |
 | よみびとみならい v1.1.0 | 実NAR同梱の4万4,872語を読み、オフラインで3句を生成。保存済みブックマークの説明文をBudouXで折り返す経路も確認。 | 起動・メニュー・終了、折り返した説明文と生成した句を表示。Windows版Word2Vecとの数値の全件照合と追加のAI解説は未確認。 [作者配布](https://github.com/Tatakinov/yomibito_minarai/releases/tag/v1.1.0) |
 | 卓上誘技（desktop_tempter 1.0.0） | 「盤上の隅っこで」と隔離起動し、本番の桜スクリプト再生、`raiseother`、SSTP受信Dispatcherを通してショーダウンと配当を確認。229イベントのうちゴースト間配送は32件で、配当前後のチップ総数は4000。配送の接続には試験用リレーを使用し、実リスナーとの通信は未確認。 | 作者別配布の600×600の専用バルーンで、メニュー、ショーダウンと配当を表示。白文字と指定サイズに加え、カード4色と勝者の強調色を描画画素で確認。 [作者配布と専用バルーン](https://tatakinov.github.io/desktop_tempter/index.html) |
 | 山茱萸しゃしゃぶ | 保存版の作者NARで2回のロード、起動、Head・Bustのクリック、終了を確認。`OnInitialize` は作者の辞書が `nil` を `pairs` に渡し、500を返す。 | 起動と両クリックのキャラクターとバルーンを表示。 [作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) · [Common Crawl保存索引](https://index.commoncrawl.org/CC-MAIN-2018-51-index?url=kinoko.pw%2F%2A&output=json&filter=status%3A200) |
