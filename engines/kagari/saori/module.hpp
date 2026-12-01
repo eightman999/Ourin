@@ -23,6 +23,7 @@ public:
 std::unique_ptr<Module> openBudouX(const std::filesystem::path& directory);
 std::unique_ptr<Module> openConnect6(const std::filesystem::path& directory);
 std::unique_ptr<Module> openTexasHoldem(const std::filesystem::path& directory);
+std::unique_ptr<Module> openWord2Vec(const std::filesystem::path& directory);
 
 std::unique_ptr<Module> openBuiltin(const std::filesystem::path& root, const std::filesystem::path& dll);
 std::string requestBuiltin(Module& module, std::string_view wire);

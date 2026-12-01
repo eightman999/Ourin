@@ -6,6 +6,7 @@ Does not download ghosts, access the network, or change the clipboard.
 """
 import argparse
 import ctypes as C
+import gzip
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,15 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                     (folder / (name + '.dll')).write_bytes(b'MZ')
                 (root / 'saori/budoux/model.json').write_text(
                     json.dumps({'UW3': {['甲', '乙'][index]: 10}}), encoding='utf-8')
+                model = {'甲': (1, 0), '乙': ((0, 1) if index == 0 else (-1, 0)), '丙': (1, 1)}
+                words = ''.join(word + '\n' + '\n'.join(map(str, values)) + '\n' + '0\n' * 298
+                                for word, values in model.items())
+                compressed = gzip.compress(words.encode())
+                for name, content in [('word2vec', compressed), ('truncated', compressed[:-4])]:
+                    folder = root / 'saori' / name
+                    folder.mkdir()
+                    (folder / 'saori_word2vec.dll').write_bytes(b'MZ')
+                    (folder / 'data.gz').write_bytes(content)
                 if index == 1:
                     shutil.copy2(native_library, root / 'saori/os_detect/os_detect.dylib')
                 state = lua.luaL_newstate(); states.append(state)
@@ -134,6 +144,42 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                     assert(module:request(utf):find('503'))
                     assert(module:load('.'))
                     assert(module:request(utf) == response)
+                ''')
+                run(state, rf'''
+                    local native = require('saori_universal.native')
+                    local words = native('saori/word2vec/saori_word2vec.dll')
+                    local truncated = native('saori/truncated/saori_word2vec.dll')
+                    local sleep = require('socket.core').sleep
+                    local function request(saori, ...)
+                        local headers = {{'EXECUTE SAORI/1.0'}}
+                        for i, value in ipairs(table.pack(...)) do
+                            headers[#headers+1] = 'Argument'..(i-1)..': '..value
+                        end
+                        return saori:request(table.concat(headers, '\r\n')..'\r\n\r\n')
+                    end
+                    local function result(saori, ...)
+                        return request(saori, ...):match('Result: ([^\r\n]+)')
+                    end
+                    local function ready(saori)
+                        for _ = 1, 1000 do
+                            local status = result(saori, 'available')
+                            if status ~= 'loading' then return status end
+                            sleep(0.001)
+                        end
+                    end
+                    assert(words:load('.') and truncated:load('.'))
+                    assert(ready(words) == 'true' and ready(truncated) == 'false')
+                    assert(tonumber(result(words, 'similarity', '甲', '甲')) == 1)
+                    assert(tonumber(result(words, 'similarity', '甲', '乙')) == {-index})
+                    assert(tonumber(result(words, 'similarity', '乙', '甲')) == {-index})
+                    assert(tonumber(result(words, 'similarity', '甲', '未知')) == 0)
+                    assert(tonumber(result(words, 'similarity_ex', 1, '+丙', 2, '+甲', '+乙')) == {1-index})
+                    assert(tonumber(result(words, 'similarity_ex', 2, '+甲', '-甲', 1, '+甲')) == 0)
+                    assert(request(words, 'similarity_ex', 2, '+甲'):find('400 Bad Request', 1, true))
+                    assert(request(words, 'similarity_ex', 1, '甲', 1, '+乙'):find('400 Bad Request', 1, true))
+                    assert(request(truncated, 'similarity', '甲', '乙'):find('503 Service Unavailable', 1, true))
+                    assert(words:unload() and truncated:unload())
+                    assert(words:load('.') and ready(words) == 'true' and words:unload())
                 ''')
             run(states[0], r'''
                 local native = require('saori_universal.native')
@@ -223,7 +269,7 @@ return 'SHIORI/3.0 200 OK\\r\\nValue: '..text..'\\r\\n\\r\\n' end}'''
                       'checks': ['two_lua_roots', 'two_kagari_instances', 'host_cwd_unchanged', 'child_spawn_cwd',
                                  'relative_io', 'native_modules', 'lanes_legacy_settings_and_worker',
                                  'native_saori_abi', 'per_ghost_builtin_saori', 'builtin_saori_charset',
-                                 'native_saori_precedence', 'connect6_saori', 'texas_holdem_saori',
+                                 'native_saori_precedence', 'connect6_saori', 'texas_holdem_saori', 'word2vec_saori',
                                  'missing_saori', 'load_failure_cwd']}))
 
 if __name__ == '__main__':

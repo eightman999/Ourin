@@ -138,7 +138,7 @@ build_kagari_dylib() {
   "$CXX" "${flags[@]}" -c "$SRC/kagari.cpp" -o "$objdir/kagari.o"
   "$CXX" "${flags[@]}" -c "$SRC/kagari_unix.cpp" -o "$objdir/kagari_unix.o"
   "$CXX" "${flags[@]}" -shared -o "$outdylib" "$objdir/kagari.o" "$objdir/kagari_unix.o" "$objdir/modules/"*.o \
-    "$objdir/modules/libmio.a" "$objdir/modules/libtexas_holdem.a" -liconv -framework ApplicationServices \
+    "$objdir/modules/libmio.a" "$objdir/modules/libtexas_holdem.a" -liconv -lz -framework ApplicationServices \
     "$lua_dir/liblua.5.4.dylib" \
     -install_name '@rpath/libkagari.dylib' \
     -Wl,-rpath,'@loader_path' \

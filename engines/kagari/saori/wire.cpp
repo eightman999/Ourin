@@ -88,6 +88,7 @@ std::unique_ptr<Module> openBuiltin(const fs::path& root, const fs::path& dll) {
     else if (lower == "mio.dll") factory = openConnect6;
     else if (lower == "texasholdemutil.dll") factory = openTexasHoldem;
     else if (lower == "os_detect.dll") factory = openOSDetect;
+    else if (lower == "saori_word2vec.dll") factory = openWord2Vec;
     else return nullptr;
 
     std::error_code error;

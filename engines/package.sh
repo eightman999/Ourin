@@ -14,7 +14,7 @@ root = Path(sys.argv[1])
 h = hashlib.sha256()
 h.update(json.dumps(json.loads((root / 'PINNED_UPSTREAM.json').read_text())['kagari_shiori'], sort_keys=True).encode())
 for path in sorted((root / 'kagari').rglob('*')):
-    if path.is_file() and path.suffix in {'.sh', '.json', '.patch', '.cpp', '.c', '.h', '.py'}:
+    if path.is_file() and path.suffix in {'.sh', '.json', '.patch', '.cpp', '.c', '.h', '.hpp', '.py'}:
         h.update(str(path.relative_to(root)).encode())
         h.update(path.read_bytes())
 print(h.hexdigest())
