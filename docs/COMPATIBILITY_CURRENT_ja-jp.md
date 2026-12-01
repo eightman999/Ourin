@@ -31,18 +31,20 @@ Apple M2 Maxのarm64 Releaseで、翻訳済みの台本を受けてから、2体
 
 ## 現行ブランチで対応を記録している栞
 
-内蔵のYAYA・里々・KAGARIに加え、里珠のランチャーと独立移植7種を同梱する。`ShioriEnginePluginTests.installedRealEngineUsesProductionFactoryWithoutGhostConfiguration` では実行用の追加パッケージ19種を一時プロファイルへ導入し、通常のFactoryで辞書ロード、要求、終了、再ロードを確認した。原本文5.8はゴースト単位で割り当てる。[既存の対応マトリクス](SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.md) · [追加パッケージの範囲](SHIORI_ENGINE_PLUGINS_ja-jp.md)
+内蔵のYAYA・里々・KAGARIに加え、里珠のランチャーと独立移植7種を同梱する。`ShioriEnginePluginTests.installedRealEngineUsesProductionFactoryWithoutGhostConfiguration` では実行用の追加パッケージ21種を一時プロファイルへ導入し、通常のFactoryで辞書ロード、要求、終了、再ロードを確認した。原本文5.8はゴースト単位で割り当てる。[既存の対応マトリクス](SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.md) · [追加パッケージの範囲](SHIORI_ENGINE_PLUGINS_ja-jp.md)
 
 | 経路 | 既存の試験スイート | 未確認または制限 |
 |---|---|---|
 | 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | Emily4は `OURIN_EMILY4_DIR` が必要。上流の保存形式全般、任意SAORIは別途確認。 |
 | 内蔵 里々 Mc172-3 | `ShioriRuntimeTests`、`HiroSatoriEngineTests` | 実配布Hiroの試験は `OURIN_HIRO_NAR` が必要。任意の里々辞書・SAORIは別途確認。 |
-| 内蔵 KAGARI（固定上流、Lua 5.4.4） | `KagariEngineTests`、`engines/kagari/tests/test_native_modules.py` | 同名のmacOS版がなければ、実NARのBudouX、Word2Vec、OSDetect、Connect6、Cocoa、TexasHoldemUtil、MahjongUtilCustomの `shanten_normal` を組み込みで実行する。追加SAORIは個別対応。 |
+| 内蔵 KAGARI（固定上流、Lua 5.4.4） | `KagariEngineTests`、`engines/kagari/tests/test_native_modules.py` | 同名のmacOS版がなければ、実NARのBudouX、Word2Vec、OSDetect、Connect6、Cocoa、Sharo、Charlotte、TexasHoldemUtil、MahjongUtilCustomの `shanten_normal` を組み込みで実行する。追加SAORIは個別対応。 |
 | 灯、ese-shiori、偽栞、忍、翡翠、結奈、美坂 | `AdditionalShioriEngineTests`、`MisakaEngineTests` | 固定MITソースからarm64/x86_64を生成し、arm64の通常FactoryとXPCで保存・再ロードを検証。旧Windows実装の全構文・保存形式、同時起動の制約は追加検証が必要。 [移植の固定ソース](https://github.com/opera7133/utatane-modules/tree/d0cc4cfa3d06aade166363d3864b56e750852328) |
 | 里珠 | `RishuProxyTests` | 元の `rishu_remote.pl` を作業コピーから実行。ゴースト内と割当済みループバック接続をOSで隔離。実行先とビルド時のシステムPerl ABIに互換性が必要。 [ランチャーと検証手順](../engines/rishu/README.md) |
 | tkytk | `engines/tkytk/test_host.py`、共通統合テスト | Lua 5.2.3に旧配布物の `reqparse` と文字コード変換を組み込み、arm64とRosetta 2のx86_64で検証。作者の2013年サンプルは `load` が値を返さずロードに失敗する。 [作者ソース](https://github.com/kinokon/tkytk/tree/898c887020d472ca09bfbfc0ec1d4328a9721bbf) |
 | 公式YAYA Tc608-6、AYA5互換 | `YayaEngineTests`、共通統合テスト | 公式POSIX試験はarm64とRosetta 2で各144項目。`FREADJSONL` とJSONキー抽出を合成辞書で確認。 [公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6) |
 | 文5.8.0.240（作者原本） | `engines/aya5-original/test_original.py`、共通統合テスト | 1ゴースト1子プロセス。CP932の往復、2体同時起動時の状態分離、途中EOFからの保存を確認。AYA1〜4とWindows専用SAORIは別途確認。 [作者配布](http://umeici.onjn.jp/files/aya5_240.zip) |
+| Pasta v0.6.5 | `engines/pasta/test_shiolink.py`、共通統合テスト | 公式RustソースのSHIORI 3 ABIを使用。arm64とRosetta 2で通信、辞書とプロファイルの隔離、入れ子のモジュール配置を確認。SHIORI 4 ABIとSHIORI 2.xは対応していない。 [公式リリース](https://github.com/ekicyou/pasta/releases/tag/v0.6.5) |
+| Minato v0.5.0 | `engines/minato/build.py --check`、共通統合テスト | 公式プレリリースのパーサーとVMを静的リンク。arm64とRosetta 2で通信、保存、入れ子のモジュール配置、Seatbeltによる隔離を確認。Win32 SAORIのロードと直接SSTPの `get_property` は利用できない。 [公式リリース](https://github.com/mizuki-yura/minato/releases/tag/v0.5.0) |
 | 華和梨、Aosora、なし栞 | `KawariEngineTests`、`AosoraEngineTests`、`NashiEngineTests`、共通統合テスト | 各エンジンの全第三者ゴースト、外部モジュールと最低OSでの動作は別途確認。 |
 | aktk、dktrtk、krht | `AktkEngineTests`、`DktrtkEngineTests`、`KrhtEngineTests`、共通統合テスト | 配布スクリプトと追加言語依存の全組合せは未確認。 |
 | emo-rs、emo-rs-lua54 | `EmoRustEngineTests`、共通統合テスト | LuaJIT版は明示割当。配布NARのLua拡張は個別確認。 |
@@ -55,6 +57,8 @@ Ourin独自の `shiori.macos` 指定は、通常起動と再読み込みのど�
 
 NARの読み取り、展開、インストール、栞の選択、起動時の応答、表示と保存・再ロードはそれぞれ異なる検証点。アーカイブを開けても、Windows専用の栞・SAORIや素材の追加依存があれば、そのNARを動作確認済みとは記録できない。
 
+通常のインストーラーで公式Pasta NARとMinato ZIPを一時領域へ導入した。Minato ZIPのように単一の梱包フォルダ直下に `install.txt` がある場合は、そのフォルダをパッケージのルートとして扱う。栞の指定とアーカイブのSHA-256を確認した。
+
 ## このMacのダウンロード済みNAR
 
 - `Downloads` の4ファイルは、SHA-256で重複を除くと3種類。通常の `NarInstaller` で全3種類を一時領域に設置し、元ファイルのSHA-256が変わらないことを確認した。実ファイルの検証入口は `DownloadedNarCompatibilityTests`。
@@ -64,7 +68,7 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 
 ## 公開マトリクスの実配布ゴースト
 
-公開マトリクスと関連資料に載る実配布物16作品を、macOS arm64で元の配布物から作った一時コピーを使って検証した。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠にはテストが割り当てる単一のローカルポートを許可した。表示試験では実応答を使った52ケースで、描画と選択肢のラベルをOurinの実ウィンドウで確認した。オセロのメニューと初手の合法手表示は、連続する2応答を一緒に再生した。選択肢の送信先と参照は試験用に置き換え、盤面の `bind` は通知なしで再生した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
+公開マトリクスと関連資料に載る実配布物18作品を、macOS arm64で元の配布物から作った一時コピーを使って検証した。栞の試験は、作業領域外への読み書き・子プロセス作成・外部ネットワーク接続を拒否するOSの隔離内で行った。里珠にはテストが割り当てる単一のローカルポートを許可した。表示試験では実応答を使った76ケースで、描画と選択肢のラベルをOurinの実ウィンドウで確認した。盤面の表示には連続する応答も組み合わせた。選択肢の送信先と参照は試験用に置き換え、盤面の `bind` は通知なしで再生した。[公開マトリクス](https://furinlab.com/ourin/docs/library/shiori-runtime-compatibility-matrix/ja/)
 
 | ゴースト | 栞の確認結果 | Ourinの表示と残件 |
 |---|---|---|
@@ -78,12 +82,14 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 | なゆきテンプレート 2.17 | 通常Factoryと同梱の里珠ランチャーで、初回・通常起動、ダブルクリック、終了、保存、別プロセスでの再ロードを確認。終了要求後に残るPerlプロセスは期限付きで回収した。 | 起動・メニューのキャラクター窓とバルーンを別のアプリ表示試験で確認。 [作者配布の保存版](https://web.archive.org/web/20060728102655id_/http://temp.nayuki.sherry.jp/Nayuki_217.nar) |
 | Taromati2 | 隔離した内蔵YAYAとアプリ同梱のSQLite 2ヘルパーで77辞書を読み、初回・通常起動、詩の取得と各78名の作者一覧、終了を確認。終了時に保存したデータはアクティブDBの削除後に再起動で復元した。公式AYA5互換エンジンの辞書ロードでは異常終了する。 | 実アプリ試験が返した初回起動・詩のキャラクター窓とバルーンを表示。自動会話は隔離した同じ系統のVMから取得した応答を表示。 [作者配布](https://github.com/Taromati2/package-factory/releases/tag/42335781701) |
 | knowledgeable_kernel v2.0.0 | KAGARIで起動・ダブルクリック・終了と別プロセス再起動を確認。初回ログイン完了で `os_detect` を呼び、Darwinで応答を確認。 | 起動時の両キャラクター非表示と台詞、3桁ゼロ埋めサーフェス、ログイン完了のキャラクターとバルーンを表示。 [作者配布](https://github.com/Tatakinov/knowledgeable_kernel/releases/tag/v2.0.0) |
-| 盤上の隅っこで 1.0.0 | Connect6は11手目で終局。オセロは既定深さ9で初手のCPU応手を確認し、深さ3で55手・強制パス7回を経て黒2対白57で終局。麻雀は作者の辞書に配牌とツモを送り、6萬を切ってリーチした後、次のツモで和了を返した。最初の打牌判断はCPU約56 ms。 | 起動、Connect6とオセロの盤面・終局、麻雀の開始・リーチ・ツモ・終了を実ウィンドウで表示。オセロのC4は着手前に当たり判定があり、着手後は消えて黒石が描画された。元Cocoaの応手・評価値とCustom版麻雀DLLとの完全一致、4人卓の実通信、五目並べ、コリドール、バックギャモン、外部思考エンジンは未確認。 [作者配布](https://github.com/Tatakinov/banjou_no_sumikko_de/releases/tag/1.0.0) · [Cocoaの実装範囲](../engines/kagari/saori/cocoa/README.md) · [麻雀の実装範囲](../engines/kagari/saori/mahjong_util/README.md) |
+| 盤上の隅っこで 1.0.0 | Connect6は11手目で終局。オセロは既定深さ9で初手のCPU応手を確認し、深さ3で55手・強制パス7回を経て黒2対白57で終局。五目並べは黒が125手目で五連を作った。コリドールは駒を動かす手と壁を置く手を照合し、2人・3人・4人戦でそれぞれ14手・20手・30手で終局した。麻雀は6萬を切ってリーチした後、次のツモで和了を返した。最初の打牌判断はCPU約56 ms。 | 起動、ボードゲームの着手と終局、麻雀の開始・リーチ・ツモ・終了を実ウィンドウで表示。オセロと五目並べは選択可能なマスが着手後に無効になり、コリドールは駒と壁の着手前後を画像で照合。原版DLLとCPUの応手・評価値の完全一致、4人麻雀卓の実通信、バックギャモン、外部思考エンジンは未確認。 [作者配布](https://github.com/Tatakinov/banjou_no_sumikko_de/releases/tag/1.0.0) · [Cocoa](../engines/kagari/saori/cocoa/README.md) · [Sharo](../engines/kagari/saori/sharo/README.md) · [Charlotte](../engines/kagari/saori/charlotte/README.md) · [麻雀](../engines/kagari/saori/mahjong_util/README.md) |
 | よみびとみならい v1.1.0 | 実NAR同梱の4万4,872語を読み、オフラインで3句を生成。保存済みブックマークの説明文をBudouXで折り返す経路も確認。 | 起動・メニュー・終了、折り返した説明文と生成した句を表示。Windows版Word2Vecとの数値の全件照合と追加のAI解説は未確認。 [作者配布](https://github.com/Tatakinov/yomibito_minarai/releases/tag/v1.1.0) |
 | 卓上誘技（desktop_tempter 1.0.0） | 「盤上の隅っこで」と隔離起動し、本番の桜スクリプト再生、`raiseother`、SSTP受信Dispatcherを通してショーダウンと配当を確認。229イベントのうちゴースト間配送は32件で、配当前後のチップ総数は4000。配送の接続には試験用リレーを使用し、実リスナーとの通信は未確認。 | 作者別配布の600×600の専用バルーンで、メニュー、ショーダウンと配当を表示。白文字と指定サイズに加え、カード4色と勝者の強調色を描画画素で確認。 [作者配布と専用バルーン](https://tatakinov.github.io/desktop_tempter/index.html) |
 | 山茱萸しゃしゃぶ | 保存版の作者NARで2回のロード、起動、Head・Bustのクリック、終了を確認。`OnInitialize` は作者の辞書が `nil` を `pairs` に渡し、500を返す。 | 起動と両クリックのキャラクターとバルーンを表示。 [作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) · [Common Crawl保存索引](https://index.commoncrawl.org/CC-MAIN-2018-51-index?url=kinoko.pw%2F%2A&output=json&filter=status%3A200) |
 | 紺野ややめ | 公式YAYA Tc608-6で初回・通常起動、主メニュー、会話と頻度設定の選択、終了、保存と再ロードを確認。 | 起動、主メニューと設定、終了の応答を表示。 [整備班の配布](https://ms.shillest.net/yayame.xhtml) |
 | 紺野あやめ（文5.8版） | 作者原本のSHIOLINK子プロセスとdylibで、起動、頭のダブルクリック、トーク、終了時の保存を確認。 | 起動、ダブルクリック、終了の応答を表示。 [作者配布](http://umeici.onjn.jp/files/konnoayame_v5p8.nar) |
+| はろー、ぱすた！ | 公式NARの作業コピー2体で製品SHIOLINKを同時起動。起動、クリック、選択、終了、再ロードを含む88応答を確認。会話回数は再起動後も各体の値を引き継いだ。 | 初回・通常起動、頭のダブルクリック、胴体の2択メニュー、プリンの選択応答、終了を実ウィンドウで表示。 [作者配布](https://github.com/ekicyou/pasta/releases/tag/v0.6.5) |
+| 湊サンプルゴースト | 公式ZIPで起動、クリック、地域・都市選択、喋り間隔の変更、同梱リスト表示、終了と再起動。選んだ都市・間隔と起動回数を別プロセスで読み戻した。作者辞書は未定義キーを `notice` で返し、初回フラグは0のまま。 | 初回・通常起動、メニュー、地域選択、同梱リスト、終了などの応答を表示。 [作者配布](https://github.com/mizuki-yura/minato/releases/tag/v0.5.0) |
 | スチームにしき | 保存された作者ページで旧配布URLを確認。NAR本体は未取得。 | 実NARでの起動・表示は未確認。 [作者の旧配布一覧](https://web.archive.org/web/20140410174703/http://kinoko.pw/ukagaka/) |
 
 表示テストの入口は `OurinTests/RealGhostDisplayTests`。OSで隔離して得た栞応答のUTF-8ファイルを用意する。作業ディレクトリ内のJSONに `ghostRoot`、`scriptPath`、`outputDirectory`、`eventID` を指定し、`TEST_RUNNER_OURIN_REAL_GHOST_DISPLAY_CASE` と使い捨て領域を指す `TEST_RUNNER_OURIN_TEST_BASE_DIR` を付けてXcodeから実行する。1件または配列を指定できる。専用バルーンは `TEST_RUNNER_OURIN_REAL_GHOST_BALLOON_NAR` で一時プロファイルへ導入する。`expectedGlyphColors` にRGB色を指定すると描画画素を照合し、`boardMove.hit` に領域名と座標を指定すると着手前後の当たり判定を照合する。PNGと `display.json` には配布物の内容が含まれるため、検証機上に保存する。

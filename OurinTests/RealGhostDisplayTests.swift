@@ -135,7 +135,10 @@ final class RealGhostDisplayTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         try await Task.sleep(for: .milliseconds(100))
-        XCTAssertFalse(manager.isPlaying, "The replay should finish before capture.")
+        guard !manager.isPlaying else {
+            XCTFail("The replay should finish before capture.")
+            return
+        }
 
         var characters: [[String: Any]] = []
         var visibleCharacters = 0
@@ -274,7 +277,13 @@ final class RealGhostDisplayTests: XCTestCase {
         XCTAssertNil(character.dressupBindings[move.category]?[move.part])
         var evidence: [String: Any] = ["scope": move.scope, "category": move.category, "part": move.part]
         if let hit = move.hit {
-            let region = manager.collisionRegionName(at: CGPoint(x: hit.x, y: hit.y), scope: move.scope)
+            let point = CGPoint(x: hit.x, y: hit.y)
+            let deadline = ContinuousClock.now + .seconds(3)
+            var region = manager.collisionRegionName(at: point, scope: move.scope)
+            while region != hit.region, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+                region = manager.collisionRegionName(at: point, scope: move.scope)
+            }
             XCTAssertEqual(region, hit.region, "The initial board should accept this move.")
             evidence["initialHitRegion"] = region
         }
@@ -653,11 +662,15 @@ final class RealGhostDisplayTests: XCTestCase {
     private static func boardBindTag(_ args: [String]) -> String? {
         guard args.count == 4, args[0] == "bind" || args[0] == "bind-noevent",
               args[3] == "0" || args[3] == "1" else { return nil }
-        let connect6 = args[1].wholeMatch(of: #/(?:DUMMY_|HIGHLIGHT_)?CONNECT6(?:0[1-9]|1[0-5]){2}/#) != nil
+        let fifteenByFifteen = args[1].wholeMatch(of: #/(?:DUMMY_|HIGHLIGHT_)?(?:CONNECT6|GOMOKU)(?:0[1-9]|1[0-5]){2}/#) != nil
             && ["", "BLACK", "WHITE", "HIGHLIGHT", "DUMMY"].contains(args[2])
         let othello = args[1].wholeMatch(of: #/(?:DUMMY_)?OTHELLO[1-8]{2}/#) != nil
             && ["", "BLACK", "WHITE", "DUMMY"].contains(args[2])
-        guard connect6 || othello else { return nil }
+        let quoridorPawn = args[1].wholeMatch(of: #/(?:QUORIDOR(?:_HIGHLIGHT)?|DUMMY_QUORIDOR)[1-9]{2}/#) != nil
+            && ["", "P1", "P2", "P3", "P4", "DUMMY", "HIGHLIGHT"].contains(args[2])
+        let quoridorWall = args[1].wholeMatch(of: #/(?:DUMMY_)?QUORIDOR_BAR_[HV]_[1-8]{2}/#) != nil
+            && ["", "DUMMY", "BAR"].contains(args[2])
+        guard fifteenByFifteen || othello || quoridorPawn || quoridorWall else { return nil }
         return "\\![bind-noevent,\(args[1]),\(args[2]),\(args[3])]"
     }
 

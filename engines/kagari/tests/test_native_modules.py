@@ -63,7 +63,7 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                 (root / 'snippet.lua').write_text('return 42')
                 (root / 'saori/fixture').mkdir(parents=True)
                 shutil.copy2(native_library, root / 'saori/fixture/fixture.dylib')
-                for name in ('budoux', 'cocoa', 'os_detect', 'mio', 'TexasHoldemUtil'):
+                for name in ('budoux', 'charlotte', 'cocoa', 'os_detect', 'mio', 'sharo', 'TexasHoldemUtil'):
                     folder = root / 'saori' / name
                     folder.mkdir()
                     (folder / (name + '.dll')).write_bytes(b'MZ')
@@ -232,6 +232,30 @@ free(input); const char *text = "SAORI/1.0 200 OK\\r\\nResult: fixture\\r\\n\\r\
                     ..'Result: 7\r\nValue0: 7z7z,1m,9m,1p,9p,1s,9s,1z,2z,3z,4z,5z,6z\r\n\r\n')
                 assert(shanten('1m8z') == 'SAORI/1.0 400 Bad Request\r\n\r\n')
                 assert(not native('saori\\MahjongUtil\\MahjongUtil.dll'):load('.'))
+
+                local sharo = native('saori\\sharo\\sharo.dll')
+                assert(sharo:load('.'))
+                local function gomoku(command, arguments)
+                    return sharo:request('EXECUTE SAORI/1.0\r\nArgument0: '..command..'\r\n'..(arguments or '')..'\r\n')
+                end
+                assert(gomoku('init'):find('204 No Content', 1, true))
+                assert(gomoku('genHits'):find('Result: 225\r\nValue0: 0,0', 1, true))
+                assert(gomoku('put', 'Argument1: 7\r\nArgument2: 7\r\n'):find('Result: True\r\n', 1, true))
+                assert(gomoku('teban'):find('Result: White\r\n', 1, true))
+                local boardBefore = gomoku('board')
+                local move, echoed = gomoku('search', 'Argument1: 1000\r\n'):match('Result: (%d+,%d+)\r\nValue0: (%d+,%d+)')
+                assert(move and move == echoed and move ~= '7,7' and gomoku('board') == boardBefore)
+
+                local charlotte = native('saori\\charlotte\\charlotte.dll')
+                assert(charlotte:load('.'))
+                local function quoridor(command, arguments)
+                    return charlotte:request('EXECUTE SAORI/1.0\r\nArgument0: '..command..'\r\n'..(arguments or '')..'\r\n')
+                end
+                assert(quoridor('init', 'Argument1: 4\r\n'):find('204 No Content', 1, true))
+                assert(quoridor('isGameOver'):find('Result: False', 1, true))
+                assert(quoridor('genMoves'):find('Result: 3\r\nValue0: 3,8\r\nValue1: 5,8\r\nValue2: 4,7', 1, true))
+                assert(quoridor('move', 'Argument1: 4\r\nArgument2: 7\r\n'):find('Result: True', 1, true))
+                assert(quoridor('teban'):find('Result: Player2', 1, true))
             ''')
             run(states[0], r'''
                 -- Legacy ghost wrappers omit internal_allocator; that must not
@@ -309,7 +333,7 @@ return 'SHIORI/3.0 200 OK\\r\\nValue: '..text..'\\r\\n\\r\\n' end}'''
                                  'relative_io', 'native_modules', 'lanes_legacy_settings_and_worker',
                                  'native_saori_abi', 'per_ghost_builtin_saori', 'builtin_saori_charset',
                                  'native_saori_precedence', 'cocoa_saori', 'connect6_saori', 'texas_holdem_saori', 'word2vec_saori',
-                                 'mahjong_util_saori', 'missing_saori', 'load_failure_cwd']}))
+                                 'mahjong_util_saori', 'sharo_saori', 'charlotte_saori', 'missing_saori', 'load_failure_cwd']}))
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()

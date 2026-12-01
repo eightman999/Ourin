@@ -21,9 +21,11 @@ public:
 };
 
 std::unique_ptr<Module> openBudouX(const std::filesystem::path& directory);
+std::unique_ptr<Module> openCharlotte(const std::filesystem::path& directory);
 std::unique_ptr<Module> openCocoa(const std::filesystem::path& directory);
 std::unique_ptr<Module> openConnect6(const std::filesystem::path& directory);
 std::unique_ptr<Module> openMahjongUtil(const std::filesystem::path& directory);
+std::unique_ptr<Module> openSharo(const std::filesystem::path& directory);
 std::unique_ptr<Module> openTexasHoldem(const std::filesystem::path& directory);
 std::unique_ptr<Module> openWord2Vec(const std::filesystem::path& directory);
 
