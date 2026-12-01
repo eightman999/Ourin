@@ -1407,6 +1407,7 @@ extension GhostManager {
     /// 起動時の既定配置: 可視領域の右下から scope 0（さくら）を置き、scope 1 以降を
     /// 左へ重ならないように並べる。下端は Dock を除いた可視領域の下端（Dock の直上）。
     /// `previousLeftEdge` は 1 つ前のスコープの窓の左端。分かっていればその左隣へ置く。
+    /// 左側に収まらない場合は可視領域の左端へ寄せ、遅延生成した盤面なども操作できるようにする。
     static func defaultCharacterFrame(
         scope: Int,
         size: NSSize,
@@ -1421,7 +1422,8 @@ extension GhostManager {
             let baseX = visibleFrame.maxX - size.width - 20
             x = baseX - CGFloat(scope) * (size.width + margin)
         }
-        return NSRect(x: x, y: visibleFrame.minY, width: size.width, height: size.height)
+        let frame = NSRect(x: x, y: visibleFrame.minY, width: size.width, height: size.height)
+        return clampToVisibleScreens(frame, visibleFrames: [visibleFrame])
     }
 
     /// Position window at default location based on scope

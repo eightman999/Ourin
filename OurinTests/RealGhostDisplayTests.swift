@@ -11,6 +11,14 @@ final class RealGhostDisplayTests: XCTestCase {
         let eventID: String
         let hiddenScopes: [Int]?
         let balloonExpected: Bool?
+        let boardMove: BoardMove?
+    }
+
+    private struct BoardMove: Decodable {
+        let scriptPath: String
+        let scope: Int
+        let category: String
+        let part: String
     }
 
     private struct Replay {
@@ -93,8 +101,6 @@ final class RealGhostDisplayTests: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(manager.isPlaying, "The replay should finish before capture.")
-        let onScreen = Set((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? [])
-            .compactMap { $0[kCGWindowNumber as String] as? Int })
 
         var characters: [[String: Any]] = []
         var visibleCharacters = 0
@@ -107,7 +113,7 @@ final class RealGhostDisplayTests: XCTestCase {
             let sourceImage = try XCTUnwrap(vm.image, "Scope \(scope) should have a decoded shell surface.")
             XCTAssertGreaterThan(sourceImage.size.width, 0)
             XCTAssertGreaterThan(sourceImage.size.height, 0)
-            XCTAssertTrue(onScreen.contains(window.windowNumber), "Character \(scope) should be on screen.")
+            try await verifyOnScreen(window, label: "Character \(scope)")
             var image = try capture(window)
             var hasPixels = try hasVisiblePixels(try XCTUnwrap(image.cgImage))
             if !hasPixels {
@@ -134,7 +140,7 @@ final class RealGhostDisplayTests: XCTestCase {
             let vm = try XCTUnwrap(manager.balloonViewModels[scope])
             let text = vm.text
             XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            XCTAssertTrue(onScreen.contains(window.windowNumber), "Balloon \(scope) should be on screen.")
+            try await verifyOnScreen(window, label: "Balloon \(scope)")
             let image = try capture(window, at: output.appendingPathComponent("balloon-\(scope).png"))
             // Keep the same window and layout visible while making its glyphs transparent.
             let fontColor = vm.fontColor
@@ -157,13 +163,16 @@ final class RealGhostDisplayTests: XCTestCase {
             balloons.append(["scope": scope, "text": text, "width": image.pixelsWide, "height": image.pixelsHigh])
         }
 
-        let summary: [String: Any] = [
+        var summary: [String: Any] = [
             "ghost": descriptor.name, "shell": manager.activeShellName, "sourceEvent": displayCase.eventID,
             "excludedTokens": replay.excludedTokens, "rewrittenChoices": replay.rewrittenChoices,
             "configuredBalloon": configuredBalloon,
             "hiddenScopes": hiddenScopes.sorted(), "balloonExpected": expectsBalloon,
             "characters": characters, "balloons": balloons,
         ]
+        if let move = displayCase.boardMove {
+            summary["boardMove"] = try await verifyBoardMove(move, manager: manager, output: output)
+        }
         let report = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
         try report.write(to: output.appendingPathComponent("display.json"), options: .atomic)
         if hiddenScopes == [0, 1] {
@@ -172,6 +181,48 @@ final class RealGhostDisplayTests: XCTestCase {
             XCTAssertGreaterThan(visibleCharacters, 0, "No character window rendered visible pixels.")
         }
         XCTAssertEqual(!balloons.isEmpty, expectsBalloon)
+    }
+
+    @MainActor
+    private func verifyOnScreen(_ window: NSWindow, label: String) async throws {
+        guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) else {
+            XCTFail("\(label) has no screen intersection at \(window.frame).")
+            return
+        }
+        // WindowServer may publish a newly composited surface after AppKit orders its window front.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+            if windows.contains(where: { $0[kCGWindowNumber as String] as? Int == window.windowNumber }) { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTFail("\(label) was absent from WindowServer's on-screen list at \(window.frame).")
+    }
+
+    @MainActor
+    private func verifyBoardMove(_ move: BoardMove, manager: GhostManager, output: URL) async throws -> [String: Any] {
+        let moveScript = try String(contentsOf: scratchURL(move.scriptPath), encoding: .utf8)
+        let replay = try Self.safeReplay(of: moveScript, expectsBalloon: false)
+        let window = try XCTUnwrap(manager.characterWindows[move.scope])
+        let character = try XCTUnwrap(manager.characterViewModels[move.scope])
+        XCTAssertTrue(window.isVisible)
+        XCTAssertNil(character.dressupBindings[move.category]?[move.part])
+        let before = try capture(window, at: output.appendingPathComponent("board-before.png"))
+        manager.runTranslatedScript(replay.script)
+
+        let deadline = ContinuousClock.now + .seconds(12)
+        while ContinuousClock.now < deadline {
+            if !manager.isPlaying, character.dressupBindings[move.category]?[move.part] != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(manager.isPlaying)
+        XCTAssertNotNil(character.dressupBindings[move.category]?[move.part])
+        let after = try capture(window, at: output.appendingPathComponent("board-after.png"))
+        XCTAssertEqual(before.pixelsWide, after.pixelsWide)
+        XCTAssertEqual(before.pixelsHigh, after.pixelsHigh)
+        let changed = try pixelData(before) != pixelData(after)
+        XCTAssertTrue(changed, "The piece should change the rendered board pixels.")
+        return ["scope": move.scope, "category": move.category, "part": move.part, "changedPixels": changed]
     }
 
     private func scratchURL(_ path: String) throws -> URL {
@@ -284,11 +335,23 @@ final class RealGhostDisplayTests: XCTestCase {
             if let percent = Int(spacing), (0...1_000).contains(percent) { return "\\n[\(percent)]" }
             return nil
         case .command("c", let args) where args.isEmpty: return #"\c[]"#
+        case .command("_l", let args) where args.count == 2 && args.allSatisfy({
+            $0.isEmpty || $0.wholeMatch(of: #/-?[0-9]{1,4}(?:\.[0-9]{1,3})?(?:em|px)?/#) != nil
+        }): return "\\_l[\(args[0]),\(args[1])]"
+        case .command("!", let args): return boardBindTag(args)
         case .command("q", let args) where args.count >= 2: return choiceTag(title: args[0])
         case .choiceLegacy(let title, _, _): return choiceTag(title: title)
         case .end: return #"\e"#
         default: return nil
         }
+    }
+
+    private static func boardBindTag(_ args: [String]) -> String? {
+        guard args.count == 4, args[0] == "bind" || args[0] == "bind-noevent",
+              args[1].wholeMatch(of: #/(?:DUMMY_|HIGHLIGHT_)?CONNECT6(?:0[1-9]|1[0-5]){2}/#) != nil,
+              ["", "BLACK", "WHITE", "HIGHLIGHT", "DUMMY"].contains(args[2]),
+              args[3] == "0" || args[3] == "1" else { return nil }
+        return "\\![bind-noevent,\(args[1]),\(args[2]),\(args[3])]"
     }
 
     func testReplayKeepsVisibleContentAndDropsSideEffects() throws {
@@ -308,5 +371,14 @@ final class RealGhostDisplayTests: XCTestCase {
                                 .newlineVariation("100"),
                                 .command(name: "q", args: ["閉じる", Self.replayChoiceID])])
         XCTAssertEqual(replay.rewrittenChoices, 2)
+    }
+
+    func testBoardReplayKeepsBindingsWithoutGhostEvents() throws {
+        let script = #"\p[8]\s[20000]\![bind,CONNECT60606,WHITE,1]\![bind,OTHER,PIECE,1]\![raise,OnExternal]\e"#
+        let replay = try Self.safeReplay(of: script, expectsBalloon: false)
+        let tokens = SakuraScriptEngine().parse(script: replay.script, expandEnvironment: false)
+        XCTAssertEqual(tokens, [Self.replayTiming, .scope(8), .surface(20000),
+                                .command(name: "!", args: ["bind-noevent", "CONNECT60606", "WHITE", "1"]), .end])
+        XCTAssertEqual(replay.excludedTokens, 2)
     }
 }

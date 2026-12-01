@@ -68,4 +68,20 @@ struct GhostWindowClampTests {
         #expect(kero.maxX == sakura.minX - 10)
         #expect(kero.minY == builtIn.minY)
     }
+
+    @Test(arguments: [2, 8, 16, 64], [180, 410, 1800])
+    func defaultLayoutKeepsLateScopesVisible(scope: Int, width: Int) {
+        let screen = NSRect(x: -1728, y: builtIn.minY, width: builtIn.width, height: builtIn.height)
+        let size = NSSize(width: width, height: 540)
+        for previousEdge in [nil, screen.minX + 100, screen.maxX - 300] {
+            let frame = GhostManager.defaultCharacterFrame(scope: scope, size: size,
+                                                           visibleFrame: screen, previousLeftEdge: previousEdge)
+            #expect(frame.size == size)
+            #expect(frame.minY == screen.minY)
+            #expect(frame.intersection(screen).width == min(size.width, screen.width))
+            if width == 410 && scope == 8 && previousEdge == nil {
+                #expect(frame.minX == screen.minX)
+            }
+        }
+    }
 }
