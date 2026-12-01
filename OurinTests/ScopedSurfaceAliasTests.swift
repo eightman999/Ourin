@@ -53,6 +53,29 @@ struct ScopedSurfaceAliasTests {
         for _ in 0..<20 { #expect([11,12].contains(manager.resolveNamedSurfaceAlias("mixed", scope: 0) ?? -1)) }
     }
 
+    @Test func queuedActionsObserveTheAppliedSurface() async throws {
+        let root = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = GhostManager(ghostURL: root)
+        defer { manager.shutdown() }
+        for start in [22, 99, -1] {
+            var observed: [Int?] = []
+            for surface in [start, 1000, 22, -1] {
+                manager.playbackQueue.append(.surface(surface))
+                manager.playbackQueue.append(.deferredCommand {
+                    observed.append(manager.characterViewModels[0]?.currentSurfaceID)
+                })
+            }
+            manager.processNextUnit()
+            let deadline = ContinuousClock.now + .seconds(3)
+            while observed.count < 4 {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(observed == [start, start, 22, -1])
+        }
+    }
+
     @Test func changingShellInvalidatesAliasesBeforeFirstImage() throws {
         let root = try makeFixture()
         defer { try? FileManager.default.removeItem(at: root) }

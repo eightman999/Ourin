@@ -20,6 +20,15 @@
 
 構文とコマンド分岐の広い検査は `SakuraScriptDocumentationCoverageTests`、イベントの番号とReferenceは `EventReferenceTableTests`、実際の要求・応答は `ShioriRuntimeTests`、`ShioriWireCodecCompatTests`、`ShioriLoaderTests` が入口。全仕様項目の逐次再生、Windows SSPとの描画・タイミングの突き合わせは未確認。
 
+サーフェス切替は画像とアニメーション定義を反映してから次のタグへ進む。即時表示の指定では本文をまとめて追加し、明示されたウェイトを実行する。[UKADOCのサーフェス切替と待機](https://ukatech.shillest.net/ukadoc-spec/list/sakura-script/)
+
+Apple M2 Maxのarm64 Releaseで、翻訳済みの台本を受けてから、2体のサーフェス切替と日本語35文字の再生を終え、2つのAppKitバルーンを画像化するまでを測定した。修正前は `18f48c6`。同じPNG・台本で各1回予熱した。
+
+| 台本 | 回数 | 修正前の中央値 | 修正後の中央値 |
+|---|---:|---:|---:|
+| 既定の文字送りと `\w6\_w[250]` | 3 | 4,264.6 ms | 4,203.5 ms |
+| 文字送り0、明示ウェイトなし | 7 | 221.4 ms | 68.5 ms |
+
 ## 現行ブランチで対応を記録している栞
 
 内蔵のYAYA・里々・KAGARIに加え、里珠のランチャーと独立移植7種を同梱する。`ShioriEnginePluginTests.installedRealEngineUsesProductionFactoryWithoutGhostConfiguration` では実行用の追加パッケージ19種を一時プロファイルへ導入し、通常のFactoryで辞書ロード、要求、終了、再ロードを確認した。原本文5.8はゴースト単位で割り当てる。[既存の対応マトリクス](SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.md) · [追加パッケージの範囲](SHIORI_ENGINE_PLUGINS_ja-jp.md)

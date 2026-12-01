@@ -1,5 +1,5 @@
 ; z3 scripts/prove_invariants.smt2
-; Each query asks for a counterexample. Expected output: three unsat results.
+; Each query asks for a counterexample. Expected output: four unsat results.
 (set-logic QF_LIA)
 
 ; GhostManager+Window.swift, clampToVisibleScreens: both axes use the same
@@ -58,6 +58,7 @@
 (define-fun remap ((offset Int)) Int
     (ite (<= offset deletionStart) offset
         (ite (>= offset deletionEnd) (- offset removedLength) deletionStart)))
+(push)
 (assert (and (<= 0 deletionStart) (< deletionStart deletionEnd) (<= deletionEnd oldLength)
              (<= 0 firstBoundary secondBoundary oldLength)
              (<= 0 survivor) (< survivor oldLength)
@@ -65,4 +66,17 @@
 (assert (not (and
     (<= 0 (remap firstBoundary) (remap secondBoundary) (- oldLength removedLength))
     (= (<= firstBoundary survivor) (<= (remap firstBoundary) (remap survivor))))))
+(check-sat)
+(pop)
+
+; GhostManager.swift, discardPlayback and processNextUnit(generation:).
+; An old callback cannot consume a new script's queue before a full UInt64 wrap.
+(define-fun generationModulus () Int 18446744073709551616)
+(declare-const callbackGeneration Int)
+(declare-const playbackReplacements Int)
+(define-fun currentGeneration () Int
+    (mod (+ callbackGeneration playbackReplacements) generationModulus))
+(assert (and (<= 0 callbackGeneration) (< callbackGeneration generationModulus)
+             (<= 0 playbackReplacements) (< playbackReplacements generationModulus)))
+(assert (not (= (= callbackGeneration currentGeneration) (= playbackReplacements 0))))
 (check-sat)

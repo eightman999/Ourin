@@ -110,9 +110,9 @@ extension GhostManager {
         // show/hide per visible balloon state and resize window to fit content.
         // 本文が空でも balloonmarker / balloonnum / onlinemode は表示対象になるため、
         // text publisher だけを監視すると強制オンラインマーカーがウィンドウへ出ない。
-        // objectWillChange はこれら全ての @Published 状態をまとめて捕捉する。
+        // 連続入力中にも、フレームごとに最新の @Published 状態を反映する。
         balloonTextCancellables[scope] = vm.objectWillChange
-            .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
+            .throttle(for: .milliseconds(16), scheduler: RunLoop.main, latest: true)
             .sink { [weak self, weak win, weak hc] _ in
                 guard let self = self, let win = win, let hc = hc else { return }
                 let hasBalloonNumber = vm.balloonNumberVisible

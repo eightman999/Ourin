@@ -8,6 +8,31 @@ import Testing
 @Suite(.serialized, .eventBridgeIsolated)
 struct SakuraPlaybackTimingTests {
     @MainActor
+    @Test func instantLetterSpeedKeepsAuthoredWaitsAndNewlines() async throws {
+        let root = try TestGhostFixture.makeRoot("ourin-instant-letters")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = GhostManager(ghostURL: root)
+        defer { manager.shutdown() }
+        let balloon = manager.getBalloonVM(for: 0)
+        for text in ["かな", "e\u{301}☔", "👩🏽‍💻🇯🇵"] {
+            let started = ContinuousClock.now
+            manager.runTranslatedScript(#"\0\![set,balloonwait,0]"# + text + #"\n[half]続き\_w[50]末尾\e"#)
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            #expect(balloon.text == text + "\n続き")
+            #expect(manager.isPlaying)
+            let deadline = started + .seconds(3)
+            while manager.isPlaying {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(started.duration(to: .now) >= .milliseconds(50))
+            #expect(balloon.text == text + "\n続き末尾")
+        }
+    }
+
+    @MainActor
     @Test func timedAndImmediateScriptsFinishWithTheExpectedText() async throws {
         let root = try TestGhostFixture.makeRoot("ourin-playback-timing")
         defer { try? FileManager.default.removeItem(at: root) }

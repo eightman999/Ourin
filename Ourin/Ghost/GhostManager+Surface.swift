@@ -105,7 +105,7 @@ extension GhostManager {
         }
     }
 
-    func updateSurface(id rawID: Int, resolveAlias: Bool = true) {
+    func updateSurface(id rawID: Int, resolveAlias: Bool = true, completion: (() -> Void)? = nil) {
         let id = resolveAlias ? resolveNumericSurfaceAlias(rawID, scope: currentScope) : rawID
         let scope = currentScope
         let oldSurfaceID = characterViewModels[scope]?.currentSurfaceID ?? 0
@@ -129,6 +129,7 @@ extension GhostManager {
             // \s[-1] は「このスコープを非表示」にする指定。画像が見つからない
             // 通常のロード失敗とは異なり、直前の画像を残してはいけない。
             DispatchQueue.main.async { [weak self] in
+                defer { completion?() }
                 guard let self,
                       self.isCurrentSurfaceRequest(requestGeneration, for: scope) else { return }
 
@@ -156,6 +157,7 @@ extension GhostManager {
         DispatchQueue.global(qos: .userInitiated).async {
             let image = self.loadImage(surfaceId: id, scope: scope)
             DispatchQueue.main.async {
+                defer { completion?() }
                 guard self.isCurrentSurfaceRequest(requestGeneration, for: scope) else {
                     Log.debug("[GhostManager] Ignoring stale surface request \(id) for scope \(scope)")
                     return

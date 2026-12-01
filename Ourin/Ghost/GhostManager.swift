@@ -5221,9 +5221,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             switch unit {
             case .textToken(let text):
                 guard !text.isEmpty else { continue }
-                if quickMode {
-                    // クイックセクションでも、後続のウェイトや制御タグは通常どおり
-                    // キュー上で実行する。本文トークンだけを即時追加する。
+                if quickMode || typingInterval == 0 {
+                    // 即時表示の指定は文字送りだけを省き、専用のウェイトや制御タグは順番に実行する。
                     appendText(text)
                     continue
                 }
@@ -5283,15 +5282,15 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 continue
             case .surface(let id):
                 Log.debug("[GhostManager] Updating surface to id: \(id)")
-                // Don't clear balloon - keep displaying until next script
-                updateSurface(id: id)
-                // Add a small delay after surface change to respect script timing
-                scheduleNext(after: 0.05)
+                updateSurface(id: id) { [weak self] in
+                    self?.processNextUnit(generation: generation)
+                }
                 return
             case .surfaceNamed(let name):
                 if let id = resolveNamedSurfaceAlias(name, scope: currentScope) {
-                    updateSurface(id: id, resolveAlias: false)
-                    scheduleNext(after: 0.05)
+                    updateSurface(id: id, resolveAlias: false) { [weak self] in
+                        self?.processNextUnit(generation: generation)
+                    }
                     return
                 }
                 NSLog("[GhostManager] Unknown surface alias \(name) for scope \(currentScope)")
@@ -5424,10 +5423,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             case .newline:
                 // Display newline with delay
                 appendNewline(advance: 1.0)
+                if typingInterval == 0 { continue }
                 scheduleNext(after: typingInterval)
                 return
             case .newlineVariation(let type):
                 appendNewline(advance: BalloonViewModel.newlineAdvance(for: type))
+                if typingInterval == 0 { continue }
                 scheduleNext(after: typingInterval)
                 return
             case .deferredCommand(let command):
