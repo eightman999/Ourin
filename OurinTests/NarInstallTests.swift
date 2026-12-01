@@ -79,6 +79,31 @@ struct NarInstallTests {
     }
 
     @Test
+    func secureCopyAcceptsAnAliasedRootAndRejectsEscapingDestinationLinks() throws {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("OurinNar-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let destination = root.appendingPathComponent("installed")
+        let alias = root.appendingPathComponent("alias")
+        let outside = root.appendingPathComponent("outside")
+        for dir in [source.appendingPathComponent("nested"), destination, outside] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let payload = Data("nar".utf8)
+        try payload.write(to: source.appendingPathComponent("nested/install.txt"))
+        try fm.createSymbolicLink(at: alias, withDestinationURL: destination)
+        try ZipUtil.secureCopyTree(from: source, to: alias)
+        #expect(try Data(contentsOf: destination.appendingPathComponent("nested/install.txt")) == payload)
+
+        let nested = destination.appendingPathComponent("nested")
+        try fm.removeItem(at: nested)
+        try fm.createSymbolicLink(at: nested, withDestinationURL: outside)
+        #expect(throws: NarInstaller.Error.self) { try ZipUtil.secureCopyTree(from: source, to: alias) }
+        #expect(!fm.fileExists(atPath: outside.appendingPathComponent("install.txt").path))
+    }
+
+    @Test
     func updateDescriptorParsesRelativeAndAbsoluteEntries() throws {
         let text = """
         ; comment

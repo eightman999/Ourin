@@ -147,7 +147,8 @@ enum ZipUtil {
         // 文字列置換による相対パス計算が壊れる（結果が <dst>/private/... へずれる）。
         // 基準側・列挙側の双方を resolvingSymlinksInPath で正規化してから比較する。
         let srcBase = src.resolvingSymlinksInPath().path
-        let dstBase = dst.resolvingSymlinksInPath().path
+        let resolvedDestination = dst.resolvingSymlinksInPath()
+        let dstBase = resolvedDestination.path
 
         for case let fileURL as URL in enumerator {
             let fileName = fileURL.lastPathComponent
@@ -169,8 +170,10 @@ enum ZipUtil {
             let vals = try fileURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
             if vals.isSymbolicLink == true { continue }
 
-            let target = dst.appendingPathComponent(relative, isDirectory: vals.isDirectory == true)
-            let resolved = target.resolvingSymlinksInPath()
+            // Foundation may keep a filesystem alias on a path whose leaf does not exist.
+            // Resolve the deepest existing ancestor before appending new components.
+            let target = resolvedDestination.appendingPathComponent(relative, isDirectory: vals.isDirectory == true)
+            let resolved = try resolveCopyDestination(target, within: resolvedDestination, using: fm)
             guard isWithinRoot(resolved.path, root: dstBase) else {
                 throw NarInstaller.Error.zipSlipDetected(target.path)
             }
@@ -182,6 +185,24 @@ enum ZipUtil {
                 try fm.copyItem(at: fileURL, to: resolved)
             }
         }
+    }
+
+    private static func resolveCopyDestination(_ target: URL, within root: URL, using fm: FileManager) throws -> URL {
+        var ancestor = target
+        var newComponents: [String] = []
+        while ancestor.path != root.path &&
+            (try? fm.attributesOfItem(atPath: ancestor.path)) == nil {
+            newComponents.append(ancestor.lastPathComponent)
+            ancestor.deleteLastPathComponent()
+        }
+        let resolved = ancestor.resolvingSymlinksInPath()
+        guard isWithinRoot(resolved.path, root: root.path) else {
+            throw NarInstaller.Error.zipSlipDetected(target.path)
+        }
+        if (try? fm.attributesOfItem(atPath: resolved.path)[.type] as? FileAttributeType) == .typeSymbolicLink {
+            throw NarInstaller.Error.zipSlipDetected(target.path)
+        }
+        return newComponents.reversed().reduce(resolved) { $0.appendingPathComponent($1) }
     }
 
     private static func isWithinRoot(_ candidate: String, root: String) -> Bool {
