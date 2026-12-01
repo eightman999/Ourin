@@ -15,6 +15,9 @@ final class RealGhostDisplayTests: XCTestCase {
         let minimumBalloonTextHeight: Double?
         let expectedBalloonDirectory: String?
         let expectedGlyphColors: [String]?
+        let emptyBalloonScopes: [Int]?
+        let expectedInlineImages: [String]?
+        let expectedScrollableChoices: Int?
     }
 
     private struct BoardMove: Decodable {
@@ -96,7 +99,10 @@ final class RealGhostDisplayTests: XCTestCase {
         let script = try String(contentsOf: scratchURL(displayCase.scriptPath), encoding: .utf8)
         let expectsBalloon = displayCase.balloonExpected ?? true
         let hiddenScopes = Set(displayCase.hiddenScopes ?? [])
-        let replay = try Self.safeReplay(of: script, expectsBalloon: expectsBalloon)
+        let emptyBalloonScopes = Set(displayCase.emptyBalloonScopes ?? [])
+        let inlinePaths = displayCase.expectedInlineImages ?? []
+        let inlineSizes = try validateInlineImages(inlinePaths, ghost: ghost)
+        let replay = try Self.safeReplay(of: script, expectsBalloon: expectsBalloon, inlineImagePaths: Set(inlinePaths))
 
         let manager = GhostManager(ghostURL: ghost)
         defer { manager.shutdown() }
@@ -121,6 +127,7 @@ final class RealGhostDisplayTests: XCTestCase {
         while ContinuousClock.now < deadline {
             if !manager.isPlaying,
                hiddenScopes.allSatisfy({ manager.characterWindows[$0]?.isVisible != true }),
+               emptyBalloonScopes.allSatisfy({ manager.balloonWindows[$0]?.isVisible == true }),
                (manager.balloonWindows.values.contains(where: \.isVisible) == expectsBalloon),
                (manager.characterWindows.values.contains(where: \.isVisible) || hiddenScopes == [0, 1]) {
                 break
@@ -164,24 +171,36 @@ final class RealGhostDisplayTests: XCTestCase {
         }
 
         var balloons: [[String: Any]] = []
+        var blankScopes: Set<Int> = []
+        if let choices = displayCase.expectedScrollableChoices {
+            XCTAssertEqual(replay.rewrittenChoices, choices)
+            XCTAssertEqual(manager.pendingChoices.count, choices)
+        }
         for (scope, window) in manager.balloonWindows.sorted(by: { $0.key < $1.key }) where window.isVisible {
             let vm = try XCTUnwrap(manager.balloonViewModels[scope])
             let text = vm.text
-            XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            let expectsEmpty = emptyBalloonScopes.contains(scope)
+            let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            XCTAssertEqual(isEmpty, expectsEmpty, "Unexpected dialogue content in balloon \(scope).")
+            if isEmpty { blankScopes.insert(scope) }
+            if expectsEmpty { XCTAssertTrue(vm.balloonImages.isEmpty) }
             if displayCase.expectedBalloonDirectory != nil {
                 let config = try XCTUnwrap(manager.balloonConfig)
                 XCTAssertEqual(vm.fontColor, config.fontColor)
                 XCTAssertEqual(vm.fontSize, CGFloat(config.fontHeight))
             }
             try await verifyOnScreen(window, label: "Balloon \(scope)")
+            let scroll = scope == 0 && displayCase.expectedScrollableChoices != nil
+                ? try verifyScrollableMenu(window, output: output) : nil
             let image = try capture(window, at: output.appendingPathComponent("balloon-\(scope).png"))
             let blank = try await captureWithoutDialogue(window, model: vm)
             XCTAssertEqual(image.pixelsWide, blank.pixelsWide)
             XCTAssertEqual(image.pixelsHigh, blank.pixelsHigh)
-            XCTAssertNotEqual(try pixelData(image), try pixelData(blank),
-                              "Balloon \(scope) pixels should change when its glyphs are hidden.")
+            let matchesBlank = try pixelData(image) == pixelData(blank)
+            XCTAssertEqual(matchesBlank, expectsEmpty, "Unexpected difference from the blank capture in balloon \(scope).")
             var balloon: [String: Any] = ["scope": scope, "text": text, "width": image.pixelsWide,
-                                          "height": image.pixelsHigh]
+                                          "height": image.pixelsHigh, "empty": isEmpty]
+            if let scroll { balloon["scroll"] = scroll }
             if scope == 0, let expected = displayCase.minimumBalloonTextHeight {
                 let rows = try changedRowSpan(between: image, and: blank)
                 let height = CGFloat(rows) / CGFloat(image.pixelsHigh) * (window.contentView?.bounds.height ?? 0)
@@ -191,10 +210,21 @@ final class RealGhostDisplayTests: XCTestCase {
             if scope == 0, let colors = displayCase.expectedGlyphColors {
                 balloon["glyphColors"] = try verifyGlyphColors(colors, image: image, blank: blank)
             }
+            if scope == 0, !inlinePaths.isEmpty {
+                balloon["inlineImages"] = try await verifyInlineImages(inlinePaths, sizes: inlineSizes,
+                                                                       model: vm, window: window)
+            }
             balloons.append(balloon)
         }
+        XCTAssertEqual(blankScopes, emptyBalloonScopes, "Every declared blank balloon should be visible and empty.")
         if displayCase.expectedGlyphColors != nil {
             XCTAssertTrue(balloons.contains { $0["glyphColors"] != nil }, "Expected a rendered scope 0 balloon.")
+        }
+        if !inlinePaths.isEmpty {
+            XCTAssertTrue(balloons.contains { $0["inlineImages"] != nil }, "Expected inline images in the scope 0 balloon.")
+        }
+        if displayCase.expectedScrollableChoices != nil {
+            XCTAssertTrue(balloons.contains { $0["scroll"] != nil }, "Expected a scrollable scope 0 menu.")
         }
 
         var summary: [String: Any] = [
@@ -202,6 +232,7 @@ final class RealGhostDisplayTests: XCTestCase {
             "excludedTokens": replay.excludedTokens, "rewrittenChoices": replay.rewrittenChoices,
             "configuredBalloon": configuredBalloon,
             "hiddenScopes": hiddenScopes.sorted(), "balloonExpected": expectsBalloon,
+            "emptyBalloonScopes": emptyBalloonScopes.sorted(),
             "characters": characters, "balloons": balloons,
         ]
         if let move = displayCase.boardMove {
@@ -283,6 +314,116 @@ final class RealGhostDisplayTests: XCTestCase {
         return try XCTUnwrap(path.hasPrefix("/") && temporaryRoots.contains {
             resolved.hasPrefix($0 + "/")
         } ? URL(fileURLWithPath: resolved) : nil, "Display path must be under a scratch directory: \(path)")
+    }
+
+    private static let fixtureInlineImagePaths: Set<String> = ["ui/jewel.png", "ui/fan.png", "ui/heart.png", "ui/hiro.png"]
+
+    @MainActor
+    private func validateInlineImages(_ paths: [String], ghost: URL) throws -> [String: CGSize] {
+        let selected = Set(paths)
+        guard selected.count == paths.count, selected.isSubset(of: Self.fixtureInlineImagePaths) else {
+            throw NSError(domain: "RealGhostDisplayTests", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "Unexpected inline PNG in the display manifest."])
+        }
+        var sizes: [String: CGSize] = [:]
+        for path in paths {
+            let asset = ghost.appendingPathComponent("ghost/master").appendingPathComponent(path)
+            _ = try XCTUnwrap(UkagakaModuleABI.physicalPath(for: asset) == asset.path ? asset : nil,
+                              "Inline PNG must be physically inside ghost/master with no symlinks: \(path)")
+            let properties = try asset.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            _ = try XCTUnwrap(properties.isRegularFile == true && (8...32_768).contains(properties.fileSize ?? 0) ? asset : nil)
+            let bytes = try Data(contentsOf: asset)
+            let png16x16: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13,
+                                    73, 72, 68, 82, 0, 0, 0, 16, 0, 0, 0, 16]
+            _ = try XCTUnwrap(bytes.starts(with: png16x16) ? asset : nil, "Expected a 16×16 PNG at \(path).")
+            let decoded = try XCTUnwrap(NSBitmapImageRep(data: bytes))
+            XCTAssertEqual(decoded.pixelsWide, 16)
+            XCTAssertEqual(decoded.pixelsHigh, 16)
+            sizes[path] = CGSize(width: decoded.pixelsWide, height: decoded.pixelsHigh)
+        }
+        return sizes
+    }
+
+    @MainActor
+    private func menuScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for child in view.subviews {
+            if let scroll = menuScrollView(in: child) { return scroll }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func scrollMenu(_ scroll: NSScrollView, to y: CGFloat) {
+        scroll.contentView.scroll(to: CGPoint(x: scroll.contentView.bounds.minX, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    @MainActor
+    private func verifyScrollableMenu(_ window: NSWindow, output: URL) throws -> [String: Any] {
+        let view = try XCTUnwrap(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(menuScrollView(in: view), "The choices need a vertical scroll viewport.")
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertTrue(document.isFlipped)
+        let bottomY = max(0, document.frame.height - scroll.contentView.bounds.height)
+        XCTAssertGreaterThan(bottomY, 0)
+        let initialOffset = scroll.contentView.bounds.minY
+        scrollMenu(scroll, to: bottomY)
+        let bottom = try capture(window, at: output.appendingPathComponent("balloon-0-bottom.png"))
+        XCTAssertEqual(scroll.contentView.bounds.minY, bottomY, accuracy: 2)
+        scrollMenu(scroll, to: 0)
+        let top = try capture(window)
+        XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 2)
+        let changed = try pixelData(top) != pixelData(bottom)
+        XCTAssertTrue(changed, "The bottom of the menu should reveal different content.")
+        return ["initialOffset": initialOffset, "bottomOffset": bottomY, "changedPixels": changed]
+    }
+
+    @MainActor
+    private func verifyInlineImages(_ paths: [String], sizes: [String: CGSize], model: BalloonViewModel,
+                                    window: NSWindow) async throws -> [[String: Any]] {
+        let images = model.balloonImages
+        XCTAssertEqual(images.map { $0.filepath.replacingOccurrences(of: "\\", with: "/") }, paths)
+        guard images.count == paths.count else { return [] }
+        let sourceText = model.text as NSString
+        // Wait for the dialogue to be restored after the blank capture.
+        try await Task.sleep(for: .milliseconds(100))
+        if let view = window.contentView, let scroll = menuScrollView(in: view) {
+            scrollMenu(scroll, to: 0)
+        }
+        let original = try capture(window)
+        let originalPixels = try pixelData(original)
+        defer { model.balloonImages = images }
+        var evidence: [[String: Any]] = []
+        for (index, path) in paths.enumerated() {
+            let entry = images[index]
+            XCTAssertTrue(entry.isInline)
+            let offset = try XCTUnwrap(entry.inlineTextOffset)
+            let marker = try XCTUnwrap(offset >= 0 && offset < sourceText.length
+                ? sourceText.substring(with: NSRange(location: offset, length: 1)) : nil)
+            XCTAssertEqual(marker, BalloonViewModel.inlineImagePlaceholder)
+            let image = try XCTUnwrap(entry.image, "Runtime failed to load \(path).")
+            let cgImage = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            XCTAssertEqual(CGSize(width: cgImage.width, height: cgImage.height), sizes[path])
+            XCTAssertTrue(try hasVisiblePixels(cgImage))
+            var withoutImage = images
+            let transparent = NSImage(size: image.size, flipped: false) { _ in true }
+            withoutImage[index] = BalloonViewModel.BalloonImage(filepath: entry.filepath, x: entry.x, y: entry.y,
+                isInline: entry.isInline, isOpaque: entry.isOpaque, useSelfAlpha: entry.useSelfAlpha,
+                clipping: entry.clipping, isForeground: entry.isForeground, isFixed: entry.isFixed,
+                inlineTextOffset: offset, image: transparent)
+            model.balloonImages = withoutImage
+            try await Task.sleep(for: .milliseconds(100))
+            let without = try capture(window)
+            XCTAssertEqual(without.pixelsWide, original.pixelsWide)
+            XCTAssertEqual(without.pixelsHigh, original.pixelsHigh)
+            let rendered = try pixelData(without) != originalPixels
+            XCTAssertTrue(rendered, "Balloon pixels should show the inline image \(path).")
+            evidence.append(["path": path, "offset": offset, "width": cgImage.width, "height": cgImage.height,
+                             "rendered": rendered])
+        }
+        return evidence
     }
 
     @MainActor
@@ -389,23 +530,34 @@ final class RealGhostDisplayTests: XCTestCase {
     private static let replayTiming = SakuraScriptEngine.Token.command(name: "!", args: ["set", "timerinterval", "0"])
     private static let replayChoiceID = "OnOurinDisplayReplaySelection"
 
-    private static func safeReplay(of script: String, expectsBalloon: Bool = true) throws -> Replay {
+    private static func safeReplay(of script: String, expectsBalloon: Bool = true,
+                                   inlineImagePaths: Set<String> = []) throws -> Replay {
         let engine = SakuraScriptEngine()
         let tokens = engine.parse(script: script, expandEnvironment: false)
-        let visual = tokens.compactMap(visualTag)
+        let images = inlineImagePaths.intersection(fixtureInlineImagePaths)
+        func replayTag(_ token: SakuraScriptEngine.Token) -> String? {
+            inlineImageTag(token, paths: images) ?? visualTag(token)
+        }
+        let visual = tokens.compactMap(replayTag)
         let checked = #"\![set,timerinterval,0]"# + visual.joined()
         let reparsed = engine.parse(script: checked, expandEnvironment: false)
         let body = reparsed.dropFirst()
         let rewrittenChoices = body.filter(isReplayChoice).count
         let hasDialogue = rewrittenChoices > 0 || SakuraScriptEngine.containsText(in: Array(body))
         guard reparsed.first == replayTiming,
-              body.compactMap(visualTag).joined() == visual.joined(),
-              body.allSatisfy(isReplayToken),
+              body.compactMap(replayTag).joined() == visual.joined(),
+              body.allSatisfy({ isReplayToken($0) || inlineImageTag($0, paths: images) != nil }),
               !body.isEmpty, hasDialogue == expectsBalloon else {
             throw NSError(domain: "RealGhostDisplayTests", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "The isolated response did not match the expected visual script."])
         }
         return Replay(script: checked, excludedTokens: tokens.count - visual.count, rewrittenChoices: rewrittenChoices)
+    }
+
+    private static func inlineImageTag(_ token: SakuraScriptEngine.Token, paths: Set<String>) -> String? {
+        guard case .command("_b", let args) = token, args.count == 2, args[1] == "inline",
+              paths.contains(args[0].replacingOccurrences(of: "\\", with: "/")) else { return nil }
+        return "\\_b[\"\(args[0])\",inline]"
     }
 
     private static func isReplayToken(_ token: SakuraScriptEngine.Token) -> Bool {
@@ -536,6 +688,15 @@ final class RealGhostDisplayTests: XCTestCase {
                                 .newlineVariation("100"),
                                 .command(name: "q", args: ["閉じる", Self.replayChoiceID])])
         XCTAssertEqual(replay.rewrittenChoices, 2)
+    }
+
+    func testInlineImageReplayRequiresAnApprovedFixturePathAndInlineMode() throws {
+        let script = #"\_b["ui\jewel.png",inline]\_b[/tmp/ui/jewel.png,inline]\_b[https://example.invalid/jewel.png,inline]\_b[../ui/jewel.png,inline]\_b[ui/jewel.png,inline,opaque]\_b[ui/jewel.png,0,0]\_b[ui/money.png,inline]メニュー"#
+        let replay = try Self.safeReplay(of: script, inlineImagePaths: ["ui/jewel.png", "ui/money.png"])
+        let tokens = SakuraScriptEngine().parse(script: replay.script, expandEnvironment: false)
+        XCTAssertEqual(tokens, [Self.replayTiming, .command(name: "_b", args: [#"ui\jewel.png"#, "inline"]), .text("メニュー")])
+        XCTAssertEqual(replay.excludedTokens, 6)
+        XCTAssertFalse(try Self.safeReplay(of: script).script.contains(#"\_b["#))
     }
 
     func testBoardReplayKeepsBindingsWithoutGhostEvents() throws {

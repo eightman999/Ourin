@@ -165,20 +165,22 @@ struct BalloonTests {
     }
 
     @MainActor
-    @Test func inlineBalloonImageOccupiesOneTextCharacterAndClearsWithText() async throws {
+    @Test(arguments: ["inline.tiff", "ui/inline.tiff", #"ui\inline.tiff"#])
+    func inlineBalloonImageOccupiesOneTextCharacterAndClearsWithText(filePath: String) async throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("ourin-inline-balloon-\(UUID().uuidString)")
         let master = directory.appendingPathComponent("ghost/master", isDirectory: true)
-        try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let imageURL = master.appendingPathComponent("inline.tiff")
+        let imageURL = master.appendingPathComponent(filePath.replacingOccurrences(of: "\\", with: "/"))
+        try FileManager.default.createDirectory(at: imageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try solidImage(.blue).tiffRepresentation?.write(to: imageURL)
 
         let gm = GhostManager(ghostURL: directory)
+        defer { gm.shutdown() }
         let vm = gm.getBalloonVM(for: gm.currentScope)
         vm.text = "A"
-        gm.handleBalloonImage(args: ["inline.tiff", "inline"])
+        gm.handleBalloonImage(args: [filePath, "inline"])
         await drainMainQueue()
 
         #expect(vm.text == "A\u{FFFC}")
@@ -242,6 +244,78 @@ struct BalloonTests {
             if foundBlue { break }
         }
         #expect(foundBlue)
+    }
+
+    @MainActor
+    @Test func flowingMenuReachesLastChoiceWithManualAndAutomaticScrolling() async throws {
+        let model = BalloonViewModel()
+        model.autoscrollEnabled = false
+        let choices = (1...14).map { "Choice \($0)" }
+        model.text = choices.joined(separator: "\n")
+        let lastChoice = try #require(choices.last)
+        model.anchorVisitedFontColor = .magenta
+        model.anchors = [BalloonAnchorRange(
+            id: "", references: [], text: lastChoice, range: (model.text as NSString).range(of: lastChoice),
+            visited: true, choiceIndex: choices.count - 1
+        )]
+
+        let host = NSHostingView(rootView: BalloonView(viewModel: model))
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 150)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        defer { window.orderOut(nil) }
+
+        func findScrollView(in view: NSView) -> NSScrollView? {
+            (view as? NSScrollView) ?? view.subviews.lazy.compactMap { findScrollView(in: $0) }.first
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let scroll = try #require(findScrollView(in: host))
+        let document = try #require(scroll.documentView)
+        let clip = scroll.contentView
+        func bottom() -> CGFloat { document.frame.height - clip.bounds.height }
+        func scrollManually(to y: CGFloat) {
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+        }
+        func rendersLastChoice() throws -> Bool {
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            var pixel = [Int](repeating: 0, count: 4)
+            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+                for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
+                    bitmap.getPixel(&pixel, atX: x, y: y)
+                    if pixel[0] > 160 && pixel[2] > 160 && pixel[1] < 100 { return true }
+                }
+            }
+            return false
+        }
+
+        #expect(document.isFlipped)
+        #expect(bottom() > 0)
+        #expect(scroll.hasVerticalScroller)
+        #expect(!scroll.hasHorizontalScroller)
+        #expect(clip.bounds.minY == 0)
+        #expect(try !rendersLastChoice())
+        scrollManually(to: bottom())
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(abs(clip.bounds.minY - bottom()) < 1)
+        #expect(try rendersLastChoice())
+
+        scrollManually(to: 0)
+        model.text += "\nExtra line while auto-scroll is disabled"
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(clip.bounds.minY == 0)
+        model.autoscrollEnabled = true
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(abs(clip.bounds.minY - bottom()) < 1)
+        scrollManually(to: 0)
+        model.text += "\nExtra line while auto-scroll is enabled"
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(abs(clip.bounds.minY - bottom()) < 1)
     }
 
     @MainActor

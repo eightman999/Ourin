@@ -636,15 +636,7 @@ struct BalloonView: View {
         let hasShadow = viewModel.hasTextShadow
         return ZStack(alignment: .topLeading) {
             if runs.isEmpty {
-                let text = decoratedText(for: viewModel, surfaceImage: surfaceImage, surfaceSize: surfaceSize, hasShadow: hasShadow)
-                if viewModel.wordWrapEnabled {
-                    text.lineLimit(nil)
-                } else {
-                    text.lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(width: rect.width, alignment: .topLeading)
-                        .clipped()
-                }
+                flowingTextViewport(width: rect.width, surfaceImage: surfaceImage, surfaceSize: surfaceSize, hasShadow: hasShadow)
             } else {
                 ForEach(runs, id: \.range.location) { run in
                     decoratedText(for: viewModel, surfaceImage: surfaceImage, surfaceSize: surfaceSize,
@@ -657,6 +649,34 @@ struct BalloonView: View {
         .frame(width: rect.width, height: rect.height, alignment: .topLeading)
         .padding(.top, rect.minY + viewModel.balloonOffsetY)
         .padding(.leading, rect.minX + viewModel.balloonOffsetX)
+    }
+
+    private func flowingTextViewport(width: CGFloat, surfaceImage: NSImage?, surfaceSize: CGSize, hasShadow: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                let text = decoratedText(for: viewModel, surfaceImage: surfaceImage, surfaceSize: surfaceSize, hasShadow: hasShadow)
+                VStack(alignment: .leading, spacing: 0) {
+                    if viewModel.wordWrapEnabled {
+                        text.lineLimit(nil)
+                    } else {
+                        text.lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(width: width, alignment: .topLeading)
+                            .clipped()
+                    }
+                    Color.clear.frame(height: 1).accessibilityHidden(true).id("dialogue-end")
+                }
+            }
+            .onAppear {
+                if viewModel.autoscrollEnabled { proxy.scrollTo("dialogue-end", anchor: .bottom) }
+            }
+            .onChange(of: viewModel.text) { _ in
+                if viewModel.autoscrollEnabled { proxy.scrollTo("dialogue-end", anchor: .bottom) }
+            }
+            .onChange(of: viewModel.autoscrollEnabled) { enabled in
+                if enabled { proxy.scrollTo("dialogue-end", anchor: .bottom) }
+            }
+        }
     }
 }
 

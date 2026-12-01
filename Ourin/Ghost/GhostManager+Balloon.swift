@@ -880,9 +880,10 @@ extension GhostManager {
             guard let remoteURL = URL(string: filepath) else { return nil }
             imagePath = remoteURL
         } else {
-            // Relative path - prepend ghost path
-            let masterPath = ghostURL.appendingPathComponent("ghost/master").path
-            imagePath = URL(fileURLWithPath: masterPath).appendingPathComponent(filepath)
+            // Windows-authored scripts use backslashes in ghost-relative paths.
+            guard !filepath.hasPrefix("\\"), !filepath.contains(":\\") else { return nil }
+            let relative = filepath.replacingOccurrences(of: "\\", with: "/")
+            imagePath = ghostURL.appendingPathComponent("ghost/master").appendingPathComponent(relative)
         }
         
         guard let image = NSImage(contentsOf: imagePath) else {
