@@ -94,7 +94,7 @@ final class BalloonPropertyProvider: PropertyProvider {
         }
 
         // balloonlist(name/path).property
-        if let (identifier, prop) = parseNamedAccess(key: key) {
+        if let (identifier, prop) = PropertyAccess.named(key) {
             if let balloon = findBalloon(by: identifier) {
                 let idx = balloons.firstIndex { $0.name == balloon.name && $0.path == balloon.path }
                 return getBalloonProperty(balloon, prop: prop, index: idx)
@@ -102,7 +102,7 @@ final class BalloonPropertyProvider: PropertyProvider {
         }
 
         // balloonlist.index(n).property
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard balloons.indices.contains(index) else { return nil }
             return getBalloonProperty(balloons[index], prop: prop, index: index)
         }
@@ -113,17 +113,12 @@ final class BalloonPropertyProvider: PropertyProvider {
     // MARK: - currentghost.balloon
     private func currentBalloon(key: String) -> String? {
         // balloon.scope(n).property
-        if key.hasPrefix("scope(") {
-            if let (scopeId, prop) = parseScopeAccess(key: key) {
-                if prop == "scaling", let liveScopeScalingProvider {
-                    return liveScopeScalingProvider(scopeId)
-                }
-                guard let data = scopeData[scopeId] else { return nil }
-                return getScopeProperty(data, prop: prop)
-            }
+        guard let (scopeId, prop) = PropertyAccess.indexed(key, prefix: "scope") else { return nil }
+        if prop == "scaling", let liveScopeScalingProvider {
+            return liveScopeScalingProvider(scopeId)
         }
-
-        return nil
+        guard let data = scopeData[scopeId] else { return nil }
+        return getScopeProperty(data, prop: prop)
     }
 
     // MARK: - Helpers
@@ -180,46 +175,5 @@ final class BalloonPropertyProvider: PropertyProvider {
         return balloons.first { b in
             b.name == identifier || b.path == identifier
         }
-    }
-
-    /// Parse `(identifier).property` format
-    private func parseNamedAccess(key: String) -> (String, String)? {
-        guard key.hasPrefix("("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 1)
-        let identifier = String(key[start..<close])
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return (identifier, "") }
-        let prop = String(rest.dropFirst())
-        return (identifier, prop)
-    }
-
-    /// Parse `index(n).property` format
-    private func parseIndex(key: String) -> (Int, String)? {
-        guard key.hasPrefix("index("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 6)
-        let idxString = String(key[start..<close])
-        guard let idx = Int(idxString) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        let prop = String(rest.dropFirst())
-        return (idx, prop)
-    }
-
-    /// Parse `scope(n).property` format
-    private func parseScopeAccess(key: String) -> (Int, String)? {
-        guard key.hasPrefix("scope("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 6)
-        let idString = String(key[start..<close])
-        guard let scopeId = Int(idString) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        let prop = String(rest.dropFirst())
-        return (scopeId, prop)
     }
 }

@@ -11,11 +11,11 @@ final class CalendarSkinPropertyProvider: PropertyProvider {
         if key == "count" {
             return String(skins.count)
         }
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard skins.indices.contains(index) else { return nil }
             return value(for: skins[index], prop: prop, index: index)
         }
-        if let (identifier, prop) = parseNamedAccess(key: key),
+        if let (identifier, prop) = PropertyAccess.named(key),
            let skin = skins.first(where: { $0.name == identifier || $0.path.path == identifier || $0.path.lastPathComponent == identifier }) {
             let idx = skins.firstIndex { $0.path == skin.path }
             return value(for: skin, prop: prop, index: idx)
@@ -57,11 +57,11 @@ final class CalendarPluginPropertyProvider: PropertyProvider {
         if key == "count" {
             return String(plugins.count)
         }
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard plugins.indices.contains(index) else { return nil }
             return value(for: plugins[index], prop: prop, index: index)
         }
-        if let (identifier, prop) = parseNamedAccess(key: key),
+        if let (identifier, prop) = PropertyAccess.named(key),
            let plugin = plugins.first(where: { $0.name == identifier || $0.id == identifier || $0.filename == identifier || $0.path.path == identifier }) {
             let idx = plugins.firstIndex { $0.path == plugin.path }
             return value(for: plugin, prop: prop, index: idx)
@@ -81,27 +81,6 @@ final class CalendarPluginPropertyProvider: PropertyProvider {
         default: return nil
         }
     }
-}
-
-private func parseIndex(key: String) -> (Int, String)? {
-    guard key.hasPrefix("index("), let close = key.firstIndex(of: ")") else {
-        return nil
-    }
-    let start = key.index(key.startIndex, offsetBy: 6)
-    guard let idx = Int(key[start..<close]) else { return nil }
-    let rest = String(key[key.index(after: close)...])
-    guard rest.first == "." else { return nil }
-    return (idx, String(rest.dropFirst()))
-}
-
-private func parseNamedAccess(key: String) -> (String, String)? {
-    guard key.hasPrefix("("), let close = key.firstIndex(of: ")") else {
-        return nil
-    }
-    let identifier = String(key[key.index(after: key.startIndex)..<close])
-    let rest = String(key[key.index(after: close)...])
-    guard rest.first == "." else { return (identifier, "") }
-    return (identifier, String(rest.dropFirst()))
 }
 
 private extension String {

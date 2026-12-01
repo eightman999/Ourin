@@ -183,19 +183,16 @@ final class GhostPropertyProvider: PropertyProvider {
     func set(key: String, value: String) -> Bool {
         guard mode == .currentghost else { return false }
 
-        if let (scopeID, property) = parseScopeAccess(key: key),
+        if let (scopeID, property) = PropertyAccess.indexed(key, prefix: "scope"),
            let liveScopePropertySetter {
             return liveScopePropertySetter(scopeID, property, value)
         }
 
         // Handle currentghost.shelllist(name).menu
-        if key.hasPrefix("shelllist(") {
-            if let (shellName, prop) = parseNamedAccess(key: key, prefix: "shelllist") {
-                if prop == "menu", let idx = shells.firstIndex(where: { $0.name == shellName }) {
-                    shells[idx].menu = value
-                    return true
-                }
-            }
+        if let (shellName, prop) = PropertyAccess.named(key, prefix: "shelllist"),
+           prop == "menu", let idx = shells.firstIndex(where: { $0.name == shellName }) {
+            shells[idx].menu = value
+            return true
         }
 
         if key.hasPrefix("mousecursor.") {
@@ -258,7 +255,7 @@ final class GhostPropertyProvider: PropertyProvider {
         }
 
         // ghostlist(name/sakuraname/path).property
-        if let (identifier, prop) = parseNamedAccess(key: key, prefix: "") {
+        if let (identifier, prop) = PropertyAccess.named(key) {
             if let g = findGhost(by: identifier) {
                 let idx = ghosts.firstIndex { $0.name == g.name && $0.path == g.path }
                 return getGhostProperty(g, prop: prop, index: idx)
@@ -266,7 +263,7 @@ final class GhostPropertyProvider: PropertyProvider {
         }
 
         // ghostlist.index(n).property
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard ghosts.indices.contains(index) else { return nil }
             return getGhostProperty(ghosts[index], prop: prop, index: index)
         }
@@ -281,7 +278,7 @@ final class GhostPropertyProvider: PropertyProvider {
         }
 
         // activeghostlist(name/sakuraname/path).property
-        if let (identifier, prop) = parseNamedAccess(key: key, prefix: "") {
+        if let (identifier, prop) = PropertyAccess.named(key) {
             if let g = findActiveGhost(by: identifier) {
                 let idx = activeIndices.firstIndex { ghosts.indices.contains($0) && ghosts[$0].name == g.name && ghosts[$0].path == g.path }
                 return getGhostProperty(g, prop: prop, index: idx)
@@ -289,7 +286,7 @@ final class GhostPropertyProvider: PropertyProvider {
         }
 
         // activeghostlist.index(n).property
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard activeIndices.indices.contains(index) else { return nil }
             return getGhostProperty(ghosts[activeIndices[index]], prop: prop, index: index)
         }
@@ -374,21 +371,15 @@ final class GhostPropertyProvider: PropertyProvider {
         }
 
         // shelllist(name/path).property
-        if key.hasPrefix("shelllist(") {
-            if let (identifier, prop) = parseNamedAccess(key: key, prefix: "shelllist") {
-                if let shell = findShell(by: identifier) {
-                    return getShellProperty(shell, prop: prop)
-                }
-            }
+        if let (identifier, prop) = PropertyAccess.named(key, prefix: "shelllist"),
+           let shell = findShell(by: identifier) {
+            return getShellProperty(shell, prop: prop)
         }
 
         // shelllist.index(n).property
-        if key.hasPrefix("shelllist.index(") {
-            let subkey = String(key.dropFirst("shelllist.".count))
-            if let (index, prop) = parseIndex(key: subkey) {
-                guard shells.indices.contains(index) else { return nil }
-                return getShellProperty(shells[index], prop: prop)
-            }
+        if let (index, prop) = PropertyAccess.indexed(key, prefix: "shelllist.index") {
+            guard shells.indices.contains(index) else { return nil }
+            return getShellProperty(shells[index], prop: prop)
         }
 
         return nil
@@ -401,18 +392,12 @@ final class GhostPropertyProvider: PropertyProvider {
         }
 
         // scope(n).property
-        if key.hasPrefix("scope(") {
-            if let (scopeId, prop) = parseScopeAccess(key: key) {
-                if let liveScopePropertyProvider,
-                   let value = liveScopePropertyProvider(scopeId, prop) {
-                    return value
-                }
-                guard let data = scopeData[scopeId] else { return nil }
-                return getScopeProperty(data, prop: prop)
-            }
+        guard let (scopeId, prop) = PropertyAccess.indexed(key, prefix: "scope") else { return nil }
+        if let liveScopePropertyProvider, let value = liveScopePropertyProvider(scopeId, prop) {
+            return value
         }
-
-        return nil
+        guard let data = scopeData[scopeId] else { return nil }
+        return getScopeProperty(data, prop: prop)
     }
 
     // MARK: - Helpers
@@ -522,51 +507,14 @@ final class GhostPropertyProvider: PropertyProvider {
         }
     }
 
-    /// Parse `index(n).property` format
-    private func parseIndex(key: String) -> (Int, String)? {
-        guard key.hasPrefix("index("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 6)
-        let idxString = String(key[start..<close])
-        guard let idx = Int(idxString) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        let prop = String(rest.dropFirst())
-        return (idx, prop)
-    }
-
-    /// Parse `(identifier).property` or `prefix(identifier).property` format
-    private func parseNamedAccess(key: String, prefix: String) -> (String, String)? {
-        let searchKey = prefix.isEmpty ? key : String(key.dropFirst(prefix.count))
-        guard searchKey.hasPrefix("("), let close = searchKey.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = searchKey.index(searchKey.startIndex, offsetBy: 1)
-        let identifier = String(searchKey[start..<close])
-        let rest = String(searchKey[searchKey.index(after: close)...])
-        guard rest.first == "." else { return (identifier, "") }
-        let prop = String(rest.dropFirst())
-        return (identifier, prop)
-    }
-
-    /// Parse `scope(n).property` format
-    private func parseScopeAccess(key: String) -> (Int, String)? {
-        guard key.hasPrefix("scope("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 6)
-        let idString = String(key[start..<close])
-        guard let scopeId = Int(idString) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        let prop = String(rest.dropFirst())
-        return (scopeId, prop)
+    // The legacy tooltip accessor consumes the width of "textlist" for named entries.
+    private func tooltipEntry(_ key: String) -> (String, String)? {
+        PropertyAccess.named(String(key.dropFirst("textlist".count)))
     }
 
     private func getSerikoTooltip(key: String) -> String? {
         // seriko.tooltip.scope(ID).textlist(...)
-        guard let (scopeID, scopeTail) = parseScopePrefix(key: key, prefix: "seriko.tooltip.scope") else {
+        guard let (scopeID, scopeTail) = PropertyAccess.indexed(key, prefix: "seriko.tooltip.scope") else {
             return nil
         }
         let list = serikoTooltips[scopeID] ?? [:]
@@ -574,7 +522,7 @@ final class GhostPropertyProvider: PropertyProvider {
             return String(list.count)
         }
 
-        if let (name, prop) = parseNamedAccess(key: scopeTail, prefix: "textlist") {
+        if let (name, prop) = tooltipEntry(scopeTail) {
             switch prop {
             case "text":
                 return list[name]
@@ -585,22 +533,19 @@ final class GhostPropertyProvider: PropertyProvider {
             }
         }
 
-        if scopeTail.hasPrefix("textlist.index(") {
-            let sub = String(scopeTail.dropFirst("textlist.".count))
-            if let (idx, prop) = parseIndex(key: sub) {
-                let names = list.keys.sorted()
-                guard names.indices.contains(idx) else { return nil }
-                let name = names[idx]
-                if prop == "name" { return name }
-                if prop == "text" { return list[name] }
-            }
+        if let (idx, prop) = PropertyAccess.indexed(scopeTail, prefix: "textlist.index") {
+            let names = list.keys.sorted()
+            guard names.indices.contains(idx) else { return nil }
+            let name = names[idx]
+            if prop == "name" { return name }
+            if prop == "text" { return list[name] }
         }
         return nil
     }
 
     private func getSerikoCursor(key: String) -> String? {
         // seriko.cursor.scope(ID).mouse????list(...)  (???? = up / down / hover / wheel)
-        guard let (scopeID, scopeTail) = parseScopePrefix(key: key, prefix: "seriko.cursor.scope") else {
+        guard let (scopeID, scopeTail) = PropertyAccess.indexed(key, prefix: "seriko.cursor.scope") else {
             return nil
         }
         guard let listName = Self.cursorListKinds.first(where: {
@@ -613,7 +558,7 @@ final class GhostPropertyProvider: PropertyProvider {
             return String(list.count)
         }
 
-        if let (name, prop) = parseNamedAccess(key: scopeTail, prefix: listName) {
+        if let (name, prop) = PropertyAccess.named(scopeTail, prefix: listName) {
             switch prop {
             case "path":
                 return list[name]
@@ -624,24 +569,21 @@ final class GhostPropertyProvider: PropertyProvider {
             }
         }
 
-        if scopeTail.hasPrefix("\(listName).index(") {
-            let sub = String(scopeTail.dropFirst("\(listName).".count))
-            if let (idx, prop) = parseIndex(key: sub) {
-                let names = list.keys.sorted()
-                guard names.indices.contains(idx) else { return nil }
-                let name = names[idx]
-                if prop == "name" { return name }
-                if prop == "path" { return list[name] }
-            }
+        if let (idx, prop) = PropertyAccess.indexed(scopeTail, prefix: "\(listName).index") {
+            let names = list.keys.sorted()
+            guard names.indices.contains(idx) else { return nil }
+            let name = names[idx]
+            if prop == "name" { return name }
+            if prop == "path" { return list[name] }
         }
         return nil
     }
 
     private func setSerikoTooltip(key: String, value: String) -> Bool {
-        guard let (scopeID, scopeTail) = parseScopePrefix(key: key, prefix: "seriko.tooltip.scope") else {
+        guard let (scopeID, scopeTail) = PropertyAccess.indexed(key, prefix: "seriko.tooltip.scope") else {
             return false
         }
-        guard let (name, prop) = parseNamedAccess(key: scopeTail, prefix: "textlist"), prop == "text" else {
+        guard let (name, prop) = tooltipEntry(scopeTail), prop == "text" else {
             return false
         }
         var tooltips = serikoTooltips[scopeID] ?? [:]
@@ -655,13 +597,13 @@ final class GhostPropertyProvider: PropertyProvider {
     }
 
     private func setSerikoCursor(key: String, value: String) -> Bool {
-        guard let (scopeID, scopeTail) = parseScopePrefix(key: key, prefix: "seriko.cursor.scope") else {
+        guard let (scopeID, scopeTail) = PropertyAccess.indexed(key, prefix: "seriko.cursor.scope") else {
             return false
         }
         guard let listName = Self.cursorListKinds.first(where: { scopeTail.hasPrefix("\($0)(") }) else {
             return false
         }
-        guard let (name, prop) = parseNamedAccess(key: scopeTail, prefix: listName), prop == "path" else {
+        guard let (name, prop) = PropertyAccess.named(scopeTail, prefix: listName), prop == "path" else {
             return false
         }
         var byKind = serikoCursor[scopeID] ?? [:]
@@ -679,17 +621,5 @@ final class GhostPropertyProvider: PropertyProvider {
         }
         serikoCursor[scopeID] = byKind.isEmpty ? nil : byKind
         return true
-    }
-
-    private func parseScopePrefix(key: String, prefix: String) -> (Int, String)? {
-        let expected = "\(prefix)("
-        guard key.hasPrefix(expected), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: expected.count)
-        guard let scopeID = Int(String(key[start..<close])) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        return (scopeID, String(rest.dropFirst()))
     }
 }

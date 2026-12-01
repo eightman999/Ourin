@@ -103,7 +103,7 @@ final class PluginPropertyProvider: PropertyProvider {
         }
 
         // pluginlist(name/path/id).property
-        if let (identifier, prop) = parseNamedAccess(key: key) {
+        if let (identifier, prop) = PropertyAccess.named(key) {
             if let plugin = findPlugin(by: identifier) {
                 let idx = plugins.firstIndex { $0.id == plugin.id && $0.path == plugin.path }
                 return getPluginProperty(plugin, prop: prop, index: idx)
@@ -111,7 +111,7 @@ final class PluginPropertyProvider: PropertyProvider {
         }
 
         // pluginlist.index(n).property
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard plugins.indices.contains(index) else { return nil }
             return getPluginProperty(plugins[index], prop: prop, index: index)
         }
@@ -120,11 +120,11 @@ final class PluginPropertyProvider: PropertyProvider {
     }
 
     func set(key: String, value: String) -> Bool {
-        if let (identifier, prop) = parseNamedAccess(key: key),
+        if let (identifier, prop) = PropertyAccess.named(key),
            let plugin = findPlugin(by: identifier) {
             return setPluginProperty(plugin, prop: prop, value: value)
         }
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard plugins.indices.contains(index) else { return false }
             return setPluginProperty(plugins[index], prop: prop, value: value)
         }
@@ -189,32 +189,5 @@ final class PluginPropertyProvider: PropertyProvider {
                 || p.executablePath == identifier
                 || p.packagePath == identifier
         }
-    }
-
-    /// Parse `(identifier).property` format
-    private func parseNamedAccess(key: String) -> (String, String)? {
-        guard key.hasPrefix("("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 1)
-        let identifier = String(key[start..<close])
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return (identifier, "") }
-        let prop = String(rest.dropFirst())
-        return (identifier, prop)
-    }
-
-    /// Parse `index(n).property` format
-    private func parseIndex(key: String) -> (Int, String)? {
-        guard key.hasPrefix("index("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 6)
-        let idxString = String(key[start..<close])
-        guard let idx = Int(idxString) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        let prop = String(rest.dropFirst())
-        return (idx, prop)
     }
 }

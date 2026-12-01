@@ -111,7 +111,7 @@ enum CalendarScheduleParser {
         var schedules: [CalendarSchedule] = []
         var rejected: [Int] = []
 
-        for (offset, rawLine) in text.split(whereSeparator: { $0.isNewline }).enumerated() {
+        for (offset, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).enumerated() {
             let lineNumber = offset + 1
             // 末尾のタブは空欄の subtitle/script を表すため、行全体の
             // whitespace trim は行わない。判定用のコピーだけを trim する。

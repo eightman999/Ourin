@@ -29,7 +29,7 @@ final class HeadlinePropertyProvider: PropertyProvider {
         }
 
         // headlinelist(name/path).property
-        if let (identifier, prop) = parseNamedAccess(key: key) {
+        if let (identifier, prop) = PropertyAccess.named(key) {
             if let headline = findHeadline(by: identifier) {
                 let idx = headlines.firstIndex { $0.name == headline.name && $0.path == headline.path }
                 return getHeadlineProperty(headline, prop: prop, index: idx)
@@ -37,7 +37,7 @@ final class HeadlinePropertyProvider: PropertyProvider {
         }
 
         // headlinelist.index(n).property
-        if let (index, prop) = parseIndex(key: key) {
+        if let (index, prop) = PropertyAccess.indexed(key) {
             guard headlines.indices.contains(index) else { return nil }
             return getHeadlineProperty(headlines[index], prop: prop, index: index)
         }
@@ -68,32 +68,5 @@ final class HeadlinePropertyProvider: PropertyProvider {
         return headlines.first { h in
             h.name == identifier || h.path == identifier
         }
-    }
-
-    /// Parse `(identifier).property` format
-    private func parseNamedAccess(key: String) -> (String, String)? {
-        guard key.hasPrefix("("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 1)
-        let identifier = String(key[start..<close])
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return (identifier, "") }
-        let prop = String(rest.dropFirst())
-        return (identifier, prop)
-    }
-
-    /// Parse `index(n).property` format
-    private func parseIndex(key: String) -> (Int, String)? {
-        guard key.hasPrefix("index("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 6)
-        let idxString = String(key[start..<close])
-        guard let idx = Int(idxString) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        let prop = String(rest.dropFirst())
-        return (idx, prop)
     }
 }

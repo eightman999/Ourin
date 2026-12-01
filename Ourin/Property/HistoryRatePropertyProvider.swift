@@ -241,32 +241,32 @@ final class HistoryPropertyProvider: PropertyProvider {
         if key == "headline.count" { return String(headlines.count) }
         if key == "plugin.count" { return String(plugins.count) }
 
-        if let (index, prop) = parseIndexAccess(key: key, listName: "ghost"), ghosts.indices.contains(index) {
+        if let (index, prop) = PropertyAccess.indexed(key, prefix: "ghost.index"), ghosts.indices.contains(index) {
             return ghostProperty(ghosts[index], prop: prop)
         }
-        if let (index, prop) = parseIndexAccess(key: key, listName: "balloon"), balloons.indices.contains(index) {
+        if let (index, prop) = PropertyAccess.indexed(key, prefix: "balloon.index"), balloons.indices.contains(index) {
             return balloonProperty(balloons[index], prop: prop)
         }
-        if let (index, prop) = parseIndexAccess(key: key, listName: "headline"), headlines.indices.contains(index) {
+        if let (index, prop) = PropertyAccess.indexed(key, prefix: "headline.index"), headlines.indices.contains(index) {
             return headlineProperty(headlines[index], prop: prop)
         }
-        if let (index, prop) = parseIndexAccess(key: key, listName: "plugin"), plugins.indices.contains(index) {
+        if let (index, prop) = PropertyAccess.indexed(key, prefix: "plugin.index"), plugins.indices.contains(index) {
             return pluginProperty(plugins[index], prop: prop)
         }
 
-        if let (identifier, prop) = parseNamedAccess(key: key, listName: "ghost"),
+        if let (identifier, prop) = PropertyAccess.named(key, prefix: "ghost", requiresDot: true),
            let ghost = ghosts.first(where: { $0.name == identifier || $0.path == identifier }) {
             return ghostProperty(ghost, prop: prop)
         }
-        if let (identifier, prop) = parseNamedAccess(key: key, listName: "balloon"),
+        if let (identifier, prop) = PropertyAccess.named(key, prefix: "balloon", requiresDot: true),
            let balloon = balloons.first(where: { $0.name == identifier || $0.path == identifier }) {
             return balloonProperty(balloon, prop: prop)
         }
-        if let (identifier, prop) = parseNamedAccess(key: key, listName: "headline"),
+        if let (identifier, prop) = PropertyAccess.named(key, prefix: "headline", requiresDot: true),
            let headline = headlines.first(where: { $0.name == identifier || $0.path == identifier }) {
             return headlineProperty(headline, prop: prop)
         }
-        if let (identifier, prop) = parseNamedAccess(key: key, listName: "plugin"),
+        if let (identifier, prop) = PropertyAccess.named(key, prefix: "plugin", requiresDot: true),
            let plugin = plugins.first(where: { $0.name == identifier || $0.path == identifier || $0.id == identifier }) {
             return pluginProperty(plugin, prop: prop)
         }
@@ -319,30 +319,6 @@ final class HistoryPropertyProvider: PropertyProvider {
         default: return nil
         }
     }
-
-    private func parseNamedAccess(key: String, listName: String) -> (identifier: String, prop: String)? {
-        let prefix = "\(listName)("
-        guard key.hasPrefix(prefix), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: prefix.count)
-        let identifier = String(key[start..<close])
-        let tail = String(key[key.index(after: close)...])
-        guard tail.first == "." else { return nil }
-        return (identifier, String(tail.dropFirst()))
-    }
-
-    private func parseIndexAccess(key: String, listName: String) -> (index: Int, prop: String)? {
-        let prefix = "\(listName).index("
-        guard key.hasPrefix(prefix), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: prefix.count)
-        guard let index = Int(String(key[start..<close])) else { return nil }
-        let tail = String(key[key.index(after: close)...])
-        guard tail.first == "." else { return nil }
-        return (index, String(tail.dropFirst()))
-    }
 }
 
 /// Provides rateofuselist.* properties.
@@ -363,11 +339,11 @@ final class RateOfUsePropertyProvider: PropertyProvider {
             return String(entries.count)
         }
 
-        if let (index, prop) = parseIndex(key: key), entries.indices.contains(index) {
+        if let (index, prop) = PropertyAccess.indexed(key), entries.indices.contains(index) {
             return value(entries[index], prop: prop)
         }
 
-        if let (name, prop) = parseNamedAccess(key: key),
+        if let (name, prop) = PropertyAccess.named(key, requiresDot: true),
            let entry = entries.first(where: { $0.name == name || $0.sakuraname == name }) {
             return value(entry, prop: prop)
         }
@@ -385,27 +361,5 @@ final class RateOfUsePropertyProvider: PropertyProvider {
         case "percent": return String(entry.percent)
         default: return nil
         }
-    }
-
-    private func parseNamedAccess(key: String) -> (String, String)? {
-        guard key.hasPrefix("("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 1)
-        let name = String(key[start..<close])
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        return (name, String(rest.dropFirst()))
-    }
-
-    private func parseIndex(key: String) -> (Int, String)? {
-        guard key.hasPrefix("index("), let close = key.firstIndex(of: ")") else {
-            return nil
-        }
-        let start = key.index(key.startIndex, offsetBy: 6)
-        guard let idx = Int(String(key[start..<close])) else { return nil }
-        let rest = String(key[key.index(after: close)...])
-        guard rest.first == "." else { return nil }
-        return (idx, String(rest.dropFirst()))
     }
 }

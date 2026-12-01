@@ -17,3 +17,28 @@ extension PropertyProvider {
     /// 既定では書き込み可能なプロパティがない。
     public func writableProperties() -> [String] { return [] }
 }
+
+/// Parses the selector in `prefix(identifier).property`. Names preserve case.
+enum PropertyAccess {
+    private static func parts(_ key: String, prefix: String, requiresDot: Bool) -> (Substring, Substring)? {
+        let opening = prefix + "("
+        guard key.hasPrefix(opening) else { return nil }
+        let arguments = key.dropFirst(opening.count)
+        guard let close = arguments.firstIndex(of: ")") else { return nil }
+        let selector = arguments[..<close]
+        let tail = arguments[arguments.index(after: close)...]
+        guard tail.first == "." else { return requiresDot ? nil : (selector, "") }
+        return (selector, tail.dropFirst())
+    }
+
+    static func named(_ key: String, prefix: String = "", requiresDot: Bool = false) -> (String, String)? {
+        guard let (name, property) = parts(key, prefix: prefix, requiresDot: requiresDot) else { return nil }
+        return (String(name), String(property))
+    }
+
+    static func indexed(_ key: String, prefix: String = "index") -> (Int, String)? {
+        guard let (raw, property) = parts(key, prefix: prefix, requiresDot: true),
+              let index = Int(raw) else { return nil }
+        return (index, String(property))
+    }
+}

@@ -3,6 +3,24 @@ import Testing
 @testable import Ourin
 
 struct PropertyTests {
+    @Test func selectorSyntaxPreservesProviderSuffixRules() {
+        for name in ["", "MyShell", "ルビ.猫", "/shell/master"] {
+            for suffix in ["", "ignored", ".", ".name", "..ext"] {
+                let key = "(\(name))\(suffix)"
+                let property = suffix.first == "." ? String(suffix.dropFirst()) : ""
+                let legacy = PropertyAccess.named(key)
+                #expect(legacy?.0 == name && legacy?.1 == property)
+                let history = PropertyAccess.named("ghost" + key, prefix: "ghost", requiresDot: true)
+                #expect(history?.0 == (suffix.first == "." ? name : nil))
+                #expect(history?.1 == (suffix.first == "." ? property : nil))
+            }
+        }
+        for raw in ["0", "+1", "-1", "01", " 1", "", "1.5", "9223372036854775808"] {
+            #expect(PropertyAccess.indexed("scope(\(raw)).path", prefix: "scope")?.0 == Int(raw))
+            #expect(PropertyAccess.indexed("scope(\(raw))", prefix: "scope") == nil)
+        }
+    }
+
     @Test
     func basewareName() async throws {
         let mgr = PropertyManager()
