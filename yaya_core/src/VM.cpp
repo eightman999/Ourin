@@ -4223,14 +4223,17 @@ void VM::registerBuiltins() {
     // These mirror the standard yaya_base helpers so ghosts that call them directly still work.
     builtins_["FUNCTIONLOAD"] = builtins_["LOADLIB"];
     builtins_["FUNCTIONEX"] = [this](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value("");
+        // Dictionary wrappers can forward their entire _argv as a single value.
+        const auto& forwarded = args.size() == 1 && args.front().getType() == Value::Type::Array
+            ? args.front().asArray() : args;
+        if (forwarded.empty()) return Value("");
         // Build a SAORI/1.0 request from the argument list.
         std::string req = "EXECUTE SAORI/1.0\r\nCharset: UTF-8\r\n";
-        for (size_t i = 1; i < args.size(); ++i) {
-            req += "Argument" + std::to_string(i - 1) + ": " + args[i].asString() + "\r\n";
+        for (size_t i = 1; i < forwarded.size(); ++i) {
+            req += "Argument" + std::to_string(i - 1) + ": " + forwarded[i].asString() + "\r\n";
         }
         req += "\r\n";
-        std::vector<Value> libArgs = { args[0], Value(req) };
+        std::vector<Value> libArgs = { forwarded.front(), Value(req) };
         return builtins_["REQUESTLIB"](libArgs);
     };
     builtins_["SAORI"] = builtins_["FUNCTIONEX"];

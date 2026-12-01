@@ -2,6 +2,37 @@ import Foundation
 import Testing
 
 struct YayaSaoriResponseParsingTests {
+    @Test(arguments: ["-f", "-j"])
+    func functionexForwardsModuleAndAllArgumentsFromAnArray(flag: String) throws {
+        let query = "SELECT (SELECT 1)"
+        let core = try YayaCoreLineHarness(name: "Forwarded", dictionary: """
+        ForwardSaori {
+            _argv[0] = './saori/example'
+            FUNCTIONEX(_argv)
+        }
+        BundledArgs {
+            ForwardSaori('example', '\(flag)', '\(query)')
+        }
+        DirectArgs {
+            FUNCTIONEX('./saori/example', '\(flag)', '\(query)')
+        }
+        """)
+        defer { core.close() }
+        #expect(try core.load()["ok"] as? Bool == true)
+
+        for event in ["BundledArgs", "DirectArgs"] {
+            let hostRequest = try core.request(id: event)
+            #expect(hostRequest["host_op"] as? String == "plugin")
+            let operation = try #require(hostRequest["params"] as? [String: Any])
+            #expect(operation["operation"] as? String == "saori_request")
+            let params = try #require(operation["params"] as? [String: Any])
+            #expect(params["module"] as? String == "./saori/example")
+            #expect(params["request"] as? String ==
+                    "EXECUTE SAORI/1.0\r\nCharset: UTF-8\r\nArgument0: \(flag)\r\nArgument1: \(query)\r\n\r\n")
+            #expect(try core.reply("SAORI/1.0 200 OK\r\nResult: retained\r\n\r\n")["value"] as? String == "retained")
+        }
+    }
+
     @Test
     func requestlibParsesCaseInsensitiveRawResultAndValueHeaders() throws {
         let core = try YayaCoreLineHarness(name: "Raw", dictionary: """
