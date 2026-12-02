@@ -1,5 +1,5 @@
 ; z3 scripts/prove_invariants.smt2
-; Each query asks for a counterexample. Expected output: eight unsat results.
+; Each query asks for a counterexample. Expected output: nine unsat results.
 (set-logic QF_LIA)
 
 ; GhostManager+Window.swift, clampToVisibleScreens: both axes use the same
@@ -154,4 +154,18 @@
     (= (unaryMinus (unaryMinus operand)) operand)
     (=> (and (distinct operand zero64) (distinct operand minimum64))
         (xor (bvslt operand zero64) (bvslt (unaryMinus operand) zero64))))))
+(check-sat)
+
+; OfficialVariableCodec.cpp, transformBytes: the .ays conversion preserves
+; each byte in either round trip, including zero and non-ASCII data.
+(reset)
+(set-logic QF_BV)
+(declare-const saveByte (_ BitVec 8))
+(define-fun encodeSaveByte ((x (_ BitVec 8))) (_ BitVec 8)
+    ((_ rotate_left 3) (bvxor x #x5a)))
+(define-fun decodeSaveByte ((x (_ BitVec 8))) (_ BitVec 8)
+    (bvxor ((_ rotate_right 3) x) #x5a))
+(assert (not (and
+    (= (decodeSaveByte (encodeSaveByte saveByte)) saveByte)
+    (= (encodeSaveByte (decodeSaveByte saveByte)) saveByte))))
 (check-sat)

@@ -56,6 +56,7 @@ add_executable(yaya_core
     src/Lexer.cpp
     src/Parser.cpp
     src/Value.cpp
+    src/OfficialVariableCodec.cpp
     src/VM.cpp
     third_party/yaya/md5c.c
     third_party/yaya/sha1.c

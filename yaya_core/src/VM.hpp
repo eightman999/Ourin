@@ -88,7 +88,8 @@ public:
     void setGhostRootPath(const std::string& path) { ghostRootPath_ = path; }
     std::string getGhostRootPath() const { return ghostRootPath_; }
 
-    void configureDefaultPersistence(bool hasConfiguration, bool autoSave, bool encodedSave);
+    void configureDefaultPersistence(bool autoSave, bool encodedSave, std::string saveCharset,
+                                     std::string oldSaveCharset);
     void saveDefaultVariablesAutomatically();
 
     // 辞書ロード時プリプロセッサ (#globaldefine) からの登録口。
@@ -127,10 +128,18 @@ private:
     std::string ghostRootPath_;                          // base dir for SAVEVAR/RESTOREVAR/DICLOAD
     std::map<std::string, Value> settings_;              // GETSETTING/SETSETTING store
     std::vector<std::string> tempVarNames_;              // SHIORI3FW.RegisterTempVar (not persisted)
-    std::set<std::string> migrationSources_;              // keep old saves until a new save is durable
+    struct SavedVariableAttributes {
+        std::string delimiter;
+        std::string callbacks;
+    };
+    std::map<std::string, SavedVariableAttributes> savedVariableAttributes_;
+    std::set<std::string> migrationSources_;
     bool hasSaveConfiguration_ = false;
+    bool restoredOfficialSave_ = false;
     bool defaultSaveBlocked_ = false;
     std::string defaultVariablePath() const;
+    std::string variableFilePath(const std::string& name) const;
+    std::string saveSetting(const std::string& name, const char* fallback) const;
     bool saveVariableFile(const std::string& name);
     bool restoreVariableFile(const std::string& name);
     int lastError_ = 0;                                   // GETLASTERROR/SETLASTERROR

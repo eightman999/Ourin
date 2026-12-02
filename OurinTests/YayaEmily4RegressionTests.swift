@@ -245,7 +245,7 @@ struct YayaEmily4RegressionTests {
         defer { try? FileManager.default.removeItem(at: master) }
         try "dic,probe.dic\n".write(to: master.appendingPathComponent("yaya.txt"), atomically: true, encoding: .utf8)
         let legacy = master.appendingPathComponent(filename)
-        let bytes = Data("//savefile_charset,UTF-8\ncounter,42,\n".utf8)
+        let bytes = Data("//savefile_charset,UTF-8\ncounter,42,\",\",\ncorrupt,not a saved value,\",\",\n".utf8)
         try bytes.write(to: legacy)
         try """
         load {
@@ -261,6 +261,9 @@ struct YayaEmily4RegressionTests {
                 SAVEVAR()
             }
         }
+        Probe {
+            "%(ISVAR('counter'))"
+        }
         """.write(to: master.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
 
         let session = try YayaCoreSession(exe: executable)
@@ -268,11 +271,162 @@ struct YayaEmily4RegressionTests {
         let entries = [["path": "probe.dic", "encoding": "UTF-8"]]
         let load = session.exchange(["cmd": "load", "ghost_root": master.path, "dic_entries": entries])
         try #require(load?["ok"] as? Bool == true)
+        #expect(session.exchange(["cmd": "request", "id": "Probe"])?["value"] as? String == "0")
         try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
         #expect(try Data(contentsOf: legacy) == bytes)
         if filename != "yaya_variable.cfg" {
             #expect(!FileManager.default.fileExists(atPath: master.appendingPathComponent("yaya_variable.cfg").path))
         }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func officialVariableFileRetainsItsFormatAndOriginal(encoded: Bool, cp932: Bool) throws {
+        let executable = try #require(Self.locateYayaCore())
+        let master = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: master) }
+        let charset = cp932 ? "Shift_JIS" : "UTF-8"
+        let encoding: String.Encoding = cp932 ? .shiftJIS : .utf8
+        let plainFile = master.appendingPathComponent("yaya_variable.cfg")
+        let encodedFile = master.appendingPathComponent("yaya_variable.cfg.ays")
+        let active = encoded ? encodedFile : plainFile
+        let sibling = encoded ? plainFile : encodedFile
+        let backup = active.appendingPathExtension("ourin-original")
+        let useEncodedFallback = encoded && !cp932
+        let configuration = """
+        charset,UTF-8
+        charset.save,\(charset)
+        save.encode,\(encoded && !useEncodedFallback ? "on" : "off")
+        dic,probe.dic
+        """
+        try configuration.write(to: master.appendingPathComponent("yaya.txt"), atomically: true, encoding: .utf8)
+        try #"""
+        load {
+            legacy_counter += 1
+        }
+        Probe {
+            "%(legacy_counter)|%(legacy_label)|%(legacy_list[1])"
+        }
+        """#.write(to: master.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
+        let native = """
+        //savefile_charset,\(charset)
+        legacy_counter,41,",",
+        legacy_label,"表鈴",",",ReadLabel|WriteLabel|EraseLabel
+        legacy_list,13:"表":-0.25,"::",
+        legacy_hash,"k:1"=21:"項"="表",",",
+        """
+        let plain = try #require(native.data(using: encoding))
+        let original = encoded ? Data(plain.map { byte in
+            let mixed = byte ^ 0x5a
+            return (mixed << 3) | (mixed >> 5)
+        }) : plain
+        let alternate = Data("unrecognized alternate save\n".utf8)
+        try original.write(to: active)
+        if !useEncodedFallback { try alternate.write(to: sibling) }
+        let entries = [["path": "probe.dic", "encoding": "UTF-8"]]
+
+        for count in [42, 43] {
+            let session = try YayaCoreSession(exe: executable)
+            defer { session.finish() }
+            let load = session.exchange(["cmd": "load", "ghost_root": master.path, "dic_entries": entries])
+            try #require(load?["ok"] as? Bool == true)
+            #expect(session.exchange(["cmd": "request", "id": "Probe"])?["value"] as? String == "\(count)|表鈴|表")
+            try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
+            #expect(try Data(contentsOf: backup) == original)
+        }
+        let updated = try Data(contentsOf: active)
+        let decoded = encoded ? Data(updated.map { (($0 >> 3) | ($0 << 5)) ^ 0x5a }) : updated
+        let text = try #require(String(data: decoded, encoding: encoding))
+        #expect(text.contains("legacy_counter,43,"))
+        #expect(text.contains("ReadLabel|WriteLabel|EraseLabel"))
+        #expect(text.contains("\"::\","))
+        #expect(text.contains("\"項\"=\"表\""))
+        if useEncodedFallback {
+            #expect(!FileManager.default.fileExists(atPath: sibling.path))
+        } else {
+            #expect(try Data(contentsOf: sibling) == alternate)
+        }
+    }
+
+    @Test
+    func existingOurinSaveTakesPrecedenceWithoutRewritingTheOfficialSibling() throws {
+        let executable = try #require(Self.locateYayaCore())
+        let master = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: master) }
+        try "save.encode,on\ndic,probe.dic\n".write(to: master.appendingPathComponent("yaya.txt"),
+                                                    atomically: true, encoding: .utf8)
+        try #"""
+        load {
+            counter += 1
+        }
+        Probe {
+            "%(counter)"
+        }
+        """#.write(to: master.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
+        let json = master.appendingPathComponent("yaya_variable.cfg")
+        try Data(#"{"counter":{"t":"i","v":41}}"#.utf8).write(to: json)
+        let encoded = master.appendingPathComponent("yaya_variable.cfg.ays")
+        let sibling = Data("//savefile_charset,UTF-8\ncounter,200,\",\",\n".utf8.map { byte in
+            let mixed = byte ^ 0x5a
+            return (mixed << 3) | (mixed >> 5)
+        })
+        try sibling.write(to: encoded)
+
+        let session = try YayaCoreSession(exe: executable)
+        defer { session.finish() }
+        let entries = [["path": "probe.dic", "encoding": "UTF-8"]]
+        let load = session.exchange(["cmd": "load", "ghost_root": master.path, "dic_entries": entries])
+        try #require(load?["ok"] as? Bool == true)
+        #expect(session.exchange(["cmd": "request", "id": "Probe"])?["value"] as? String == "42")
+        try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
+        let values = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: json)) as? [String: [String: Any]])
+        #expect(values["counter"]?["v"] as? Int == 42)
+        #expect(try Data(contentsOf: encoded) == sibling)
+    }
+
+    @Test
+    func savesHonorIncludedSettingsAndTheOldFileCharset() throws {
+        let executable = try #require(Self.locateYayaCore())
+        let master = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let settings = master.appendingPathComponent("settings", isDirectory: true)
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: master) }
+        try "charset,UTF-8\nincludeEX,settings/persistence.txt\ndic,probe.dic\n"
+            .write(to: master.appendingPathComponent("yaya.txt"), atomically: true, encoding: .utf8)
+        try "charset.save.old,Shift_JIS\ninclude,mode.txt\n"
+            .write(to: settings.appendingPathComponent("persistence.txt"), atomically: true, encoding: .utf8)
+        try "save.encode,on\nsave.auto,off\n"
+            .write(to: settings.appendingPathComponent("mode.txt"), atomically: true, encoding: .utf8)
+        try #"""
+        load {
+            counter += 1
+        }
+        Probe {
+            "%(counter)|%(caption)|%(GETSETTING('save.encode'))|%(GETSETTING('save.auto'))"
+        }
+        """#.write(to: master.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
+
+        let plain = master.appendingPathComponent("yaya_variable.cfg")
+        let alternate = Data("//savefile_charset,UTF-8\ncounter,800,\",\",\n".utf8)
+        try alternate.write(to: plain)
+        let encoded = master.appendingPathComponent("yaya_variable.cfg.ays")
+        let text = "counter,41,\",\",\ncaption,\"表\",\",\",\n"
+        let oldBytes = try #require(text.data(using: .shiftJIS))
+        let initial = Data(oldBytes.map { byte in
+            let mixed = byte ^ 0x5a
+            return (mixed << 3) | (mixed >> 5)
+        })
+        try initial.write(to: encoded)
+        let session = try YayaCoreSession(exe: executable)
+        defer { session.finish() }
+        let entries = [["path": "probe.dic", "encoding": "UTF-8"]]
+        let load = session.exchange(["cmd": "load", "ghost_root": master.path, "dic_entries": entries])
+        try #require(load?["ok"] as? Bool == true)
+        #expect(session.exchange(["cmd": "request", "id": "Probe"])?["value"] as? String == "42|表|on|off")
+        try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
+        #expect(try Data(contentsOf: encoded) == initial)
+        #expect(try Data(contentsOf: plain) == alternate)
     }
 
     /// `OnFirstBoot` の実リクエストがフレームワーク経由で 200 応答になり、

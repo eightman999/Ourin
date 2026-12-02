@@ -10,6 +10,9 @@
 #include <cctype>
 #include <cerrno>
 #include <filesystem>
+#include <initializer_list>
+#include <set>
+#include <string_view>
 #include <vector>
 #include <iconv.h>
 
@@ -19,32 +22,6 @@ std::string trimConfigOption(std::string option) {
     const auto first = option.find_first_not_of(" \t\r");
     if (first == std::string::npos) return {};
     return option.substr(first, option.find_last_not_of(" \t\r") - first + 1);
-}
-
-void configureVariablePersistence(VM& vm, const std::string& ghostRoot) {
-    for (const char* filename : {"yaya.txt", "aya5.txt", "aya.txt"}) {
-        const auto path = std::filesystem::path(ghostRoot) / filename;
-        std::error_code error;
-        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) continue;
-        std::ifstream config(path);
-        if (!config) continue;
-
-        bool autoSave = true;
-        bool encodedSave = false;
-        std::string line;
-        while (std::getline(config, line)) {
-            if (line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
-            if (const auto comment = line.find("//"); comment != std::string::npos) line.resize(comment);
-            const auto comma = line.find(',');
-            if (comma == std::string::npos) continue;
-            const auto key = trimConfigOption(line.substr(0, comma));
-            const auto value = trimConfigOption(line.substr(comma + 1));
-            if (key == "save.auto") autoSave = value != "off";
-            if (key == "save.encode") encodedSave = value == "on";
-        }
-        vm.configureDefaultPersistence(true, autoSave, encodedSave);
-        return;
-    }
 }
 
 // UTF-8 として妥当なバイト列かを検査する（構造チェックのみ）
@@ -119,6 +96,189 @@ bool convertWithIconv(const std::string& input, const char* fromCode, std::strin
     iconv_close(cd);
     if (ok) output = std::move(result);
     return ok;
+}
+
+// An empty result is YAYA's OS-default charset. On POSIX it is UTF-8,
+// except in include arguments, where it inherits charset.setting.
+std::string persistenceCharset(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    name.erase(std::remove_if(name.begin(), name.end(),
+                              [](char c) { return c == '-' || c == '_' || c == '.' || c == ' ' || c == '\t'; }),
+               name.end());
+    const auto is = [&name](std::initializer_list<std::string_view> aliases) {
+        return std::find(aliases.begin(), aliases.end(), name) != aliases.end();
+    };
+    if (is({"utf8", "utf8n", "cp65001", "csutf8"})) return "UTF-8";
+    if (is({"shiftjis", "sjis", "xsjis", "mskanji", "csshiftjis", "cp932", "ms932",
+            "windows932", "windows31j", "cswindows31j", "xmscp932"})) return "CP932";
+    if (is({"eucjp", "xeucjp", "ujis", "cseucpkdfmtjapanese", "cp20932", "cp51932",
+            "eucjpms"})) return "EUC-JP";
+    if (is({"iso2022jp", "jis", "csiso2022jp", "cp50220", "cp50221", "cp50222"}))
+        return "ISO-2022-JP";
+    if (is({"big5", "csbig5", "cp950", "ms950", "windows950"})) return "BIG5";
+    if (is({"gb2312", "csgb2312", "euccn", "xeuccn", "gbk", "cp936", "ms936", "windows936"}))
+        return "GB2312";
+    if (is({"euckr", "cseuckr", "ksc5601", "ksc56011987", "uhc", "cp949", "ms949", "windows949"}))
+        return "EUC-KR";
+    if (name == "binary") return "binary";
+    return {};
+}
+
+std::string stripConfigComments(std::string_view line, bool& inBlockComment) {
+    std::string result;
+    char quote = '\0';
+    for (size_t i = 0; i < line.size(); ++i) {
+        if (inBlockComment) {
+            i = line.find("*/", i);
+            if (i == std::string_view::npos) break;
+            ++i;
+            inBlockComment = false;
+            continue;
+        }
+        if (quote == '\0') {
+            if (line.compare(i, 2, "//") == 0) break;
+            if (line.compare(i, 2, "/*") == 0) {
+                inBlockComment = true;
+                ++i;
+                continue;
+            }
+            if (line[i] == '"' || line[i] == '\'') quote = line[i];
+        } else if (line[i] == quote) {
+            quote = '\0';
+        }
+        result.push_back(line[i]);
+    }
+    return result;
+}
+
+class VariablePersistenceConfig {
+public:
+    explicit VariablePersistenceConfig(std::filesystem::path root) : root_(std::move(root)) {}
+
+    bool read(const std::filesystem::path& path, const std::filesystem::path& base,
+              std::string fileCharset = {}) {
+        const auto canonical = containedPath(path);
+        std::error_code error;
+        if (canonical.empty() || !std::filesystem::is_regular_file(canonical, error)) return false;
+        if (activeFiles_.count(canonical)) return true;
+        std::ifstream config(canonical, std::ios::binary);
+        if (!config) return false;
+
+        activeFiles_.insert(canonical);
+        bool inBlockComment = false;
+        bool utf8BOM = false;
+        std::string line;
+        for (bool first = true; std::getline(config, line); first = false) {
+            if (first && line.compare(0, 3, "\xef\xbb\xbf") == 0) {
+                utf8BOM = true;
+                line.erase(0, 3);
+            }
+            const auto& charset = fileCharset.empty() ? settingCharset_ : fileCharset;
+            if (charset != "UTF-8" && (hasNonAscii(line) || charset == "ISO-2022-JP") &&
+                !(utf8BOM && isValidUTF8(line))) {
+                std::string decoded;
+                if (convertWithIconv(line, charset.c_str(), decoded)) line = std::move(decoded);
+                else if (!isValidUTF8(line)) continue;
+            }
+            const auto option = stripConfigComments(line, inBlockComment);
+            const auto comma = option.find(',');
+            if (comma == std::string::npos) continue;
+            apply(trimConfigOption(option.substr(0, comma)), trimConfigOption(option.substr(comma + 1)), base);
+        }
+        activeFiles_.erase(canonical);
+        return !config.bad();
+    }
+
+    bool autoSave = true;
+    bool encodedSave = false;
+    std::string saveCharset = "UTF-8";
+    std::string oldSaveCharset = "CP932";
+
+private:
+    std::filesystem::path containedPath(const std::filesystem::path& candidate) const {
+        const auto lexical = candidate.lexically_normal().lexically_relative(root_);
+        if (lexical.empty() || *lexical.begin() == "..") return {};
+        std::error_code error;
+        const auto canonical = std::filesystem::canonical(candidate, error);
+        if (error) return {};
+        const auto relative = canonical.lexically_relative(root_);
+        if (relative.empty() || *relative.begin() == "..") return {};
+        return canonical;
+    }
+
+    void apply(const std::string& key, const std::string& value, const std::filesystem::path& base) {
+        if (key == "save.auto") autoSave = value != "off";
+        else if (key == "save.encode") encodedSave = value == "on";
+        else if (key == "charset" || key == "charset.setting" ||
+                 key == "charset.save" || key == "charset.save.old") {
+            const auto named = persistenceCharset(value);
+            const std::string charset = named.empty() ? "UTF-8" : named;
+            if (key == "charset" || key == "charset.setting") settingCharset_ = charset;
+            if (key == "charset" || key == "charset.save") saveCharset = charset;
+            if (key == "charset" || key == "charset.save.old") oldSaveCharset = charset;
+        } else if (key == "include" || key == "includeEX" || key == "dicdir") {
+            const auto comma = value.find(',');
+            auto filename = trimConfigOption(value.substr(0, comma));
+            std::replace(filename.begin(), filename.end(), '\\', '/');
+            const std::filesystem::path relative(filename);
+            if (relative.empty() || relative.is_absolute() || filename.find('\0') != std::string::npos) return;
+            const auto path = base / relative;
+            const auto encoding = comma == std::string::npos ? std::string() : trimConfigOption(value.substr(comma + 1));
+            if (key == "dicdir") {
+                if (encoding.empty()) readDirectory(path);
+            } else {
+                auto named = persistenceCharset(encoding);
+                read(path, key == "includeEX" ? path.parent_path() : base,
+                     named.empty() ? settingCharset_ : std::move(named));
+            }
+        }
+    }
+
+    void readDirectory(const std::filesystem::path& directory) {
+        const auto canonical = containedPath(directory);
+        std::error_code error;
+        if (canonical.empty() || !std::filesystem::is_directory(canonical, error) ||
+            !activeDirectories_.insert(canonical).second) return;
+        // dicdir reads an order file as includeEX. Without one, it recurses
+        // into subdirectories in the same lexical order as dictionary discovery.
+        if (!read(directory / "_loading_order_override.txt", directory, settingCharset_) &&
+            !read(directory / "_loading_order.txt", directory, settingCharset_)) {
+            std::vector<std::filesystem::path> children;
+            for (std::filesystem::directory_iterator it(canonical, error), end; !error && it != end;
+                 it.increment(error)) {
+                const auto name = it->path().filename();
+                const auto extension = name.extension();
+                std::error_code typeError;
+                if (name.native().front() != '.' && extension != ".bak" && extension != ".tmp" &&
+                    it->is_directory(typeError)) {
+                    children.push_back(directory / name);
+                }
+            }
+            std::sort(children.begin(), children.end());
+            for (const auto& child : children) readDirectory(child);
+        }
+        activeDirectories_.erase(canonical);
+    }
+
+    const std::filesystem::path root_;
+    std::string settingCharset_ = "CP932";
+    std::set<std::filesystem::path> activeFiles_;
+    std::set<std::filesystem::path> activeDirectories_;
+};
+
+void configureVariablePersistence(VM& vm, const std::string& ghostRoot) {
+    std::error_code error;
+    const auto root = std::filesystem::canonical(ghostRoot, error);
+    if (error) return;
+    for (const char* filename : {"yaya.txt", "aya5.txt", "aya.txt"}) {
+        const auto path = root / filename;
+        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) continue;
+        VariablePersistenceConfig options(root);
+        if (!options.read(path, root)) continue;
+        vm.configureDefaultPersistence(options.autoSave, options.encodedSave, options.saveCharset, options.oldSaveCharset);
+        return;
+    }
 }
 
 } // namespace

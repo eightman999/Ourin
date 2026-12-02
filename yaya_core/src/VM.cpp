@@ -1,6 +1,7 @@
 #include "VM.hpp"
 #include "Lexer.hpp"
 #include "Parser.hpp"
+#include "OfficialVariableCodec.hpp"
 #include <random>
 #include <stdexcept>
 #include <ctime>
@@ -28,6 +29,7 @@
 #include <iconv.h>
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include "Digest.hpp"
 #include "Base64.hpp"
@@ -1840,32 +1842,138 @@ bool variableFilePresent(const std::string& path) {
     return error ? error != std::errc::no_such_file_or_directory : std::filesystem::exists(status);
 }
 
-bool ourinVariableRecord(const nlohmann::json& record) {
-    if (!record.is_object() || !record.contains("t") || !record["t"].is_string()) return false;
-    const auto type = record["t"].get<std::string>();
-    if (type == "v") return true;
-    if (!record.contains("v")) return false;
-    const auto& value = record["v"];
-    if (type == "s") return value.is_string();
-    if (type == "i") return value.is_number_integer();
-    if (type == "r") return value.is_number();
-    return type == "a" && value.is_array() && std::all_of(value.begin(), value.end(), ourinVariableRecord);
-}
-
-std::optional<nlohmann::json> readVariableFile(const std::string& path, bool requireOurinFormat) {
-    if (requireOurinFormat) {
-        std::error_code error;
-        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) return std::nullopt;
+std::optional<std::string> readVariableBytes(const std::string& path) {
+    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return std::nullopt;
+    struct stat status{};
+    if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)) {
+        close(fd);
+        return std::nullopt;
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return std::nullopt;
-    auto saved = nlohmann::json::parse(file, nullptr, false);
-    if (!saved.is_object()) return std::nullopt;
-    if (requireOurinFormat && !std::all_of(saved.begin(), saved.end(), ourinVariableRecord)) return std::nullopt;
-    return saved;
+    std::unique_ptr<FILE, decltype(&fclose)> stream(fdopen(fd, "rb"), fclose);
+    if (!stream) {
+        close(fd);
+        return std::nullopt;
+    }
+    std::string bytes;
+    char buffer[16384];
+    while (const auto length = fread(buffer, 1, sizeof(buffer), stream.get())) {
+        bytes.append(buffer, length);
+    }
+    if (ferror(stream.get())) return std::nullopt;
+    return bytes;
 }
 
-bool replaceVariableFile(const std::string& path, const std::string& data) {
+std::optional<Value> decodeOurinVariable(const nlohmann::json& record) {
+    if (!record.is_object() || !record.contains("t") || !record["t"].is_string()) return std::nullopt;
+    const auto& type = record["t"].get_ref<const std::string&>();
+    if (type == "v") return Value();
+    if (!record.contains("v")) return std::nullopt;
+    const auto& value = record["v"];
+    if (type == "s" && value.is_string()) return Value(value.get<std::string>());
+    if (type == "i" && value.is_number_integer()) {
+        if (value.is_number_unsigned() &&
+            value.get<std::uint64_t>() > std::numeric_limits<std::int64_t>::max()) return std::nullopt;
+        return Value(value.get<std::int64_t>());
+    }
+    if (type == "r" && value.is_number()) return Value(value.get<double>());
+    if (type == "a" && value.is_array()) {
+        std::vector<Value> entries;
+        entries.reserve(value.size());
+        for (const auto& item : value) {
+            auto decoded = decodeOurinVariable(item);
+            if (!decoded) return std::nullopt;
+            entries.push_back(std::move(*decoded));
+        }
+        return Value(entries);
+    }
+    if (type == "d" && value.is_object()) {
+        std::map<std::string, Value> entries;
+        for (const auto& [key, item] : value.items()) {
+            auto decoded = decodeOurinVariable(item);
+            if (!decoded) return std::nullopt;
+            entries.emplace(key, std::move(*decoded));
+        }
+        return Value(entries);
+    }
+    return std::nullopt;
+}
+
+std::optional<yaya::OfficialSavedVariables> decodeOurinVariables(const std::string& bytes) {
+    auto saved = nlohmann::json::parse(bytes, nullptr, false);
+    if (!saved.is_object()) return std::nullopt;
+    yaya::OfficialSavedVariables records;
+    for (const auto& [key, record] : saved.items()) {
+        auto value = decodeOurinVariable(record);
+        if (!value || (record.contains("delimiter") && !record["delimiter"].is_string()) ||
+            (record.contains("callbacks") && !record["callbacks"].is_string())) return std::nullopt;
+        records.emplace(key, yaya::OfficialSavedVariable{std::move(*value),
+            record.value("delimiter", ","), record.value("callbacks", "")});
+    }
+    return records;
+}
+
+nlohmann::json encodeOurinVariable(const Value& value) {
+    switch (value.getType()) {
+        case Value::Type::String: return {{"t", "s"}, {"v", value.asString()}};
+        case Value::Type::Integer: return {{"t", "i"}, {"v", value.asInt64()}};
+        case Value::Type::Real:
+            if (!std::isfinite(value.asReal())) throw std::domain_error("Nonfinite value in JSON save");
+            return {{"t", "r"}, {"v", value.asReal()}};
+        case Value::Type::Array: {
+            auto entries = nlohmann::json::array();
+            for (const auto& item : value.asArray()) entries.push_back(encodeOurinVariable(item));
+            return {{"t", "a"}, {"v", std::move(entries)}};
+        }
+        case Value::Type::Dictionary: {
+            auto entries = nlohmann::json::object();
+            for (const auto& [key, item] : value.asDict()) entries[key] = encodeOurinVariable(item);
+            return {{"t", "d"}, {"v", std::move(entries)}};
+        }
+        default: return {{"t", "v"}};
+    }
+}
+
+std::string encodeOurinVariables(const yaya::OfficialSavedVariables& records) {
+    auto saved = nlohmann::json::object();
+    for (const auto& [key, entry] : records) {
+        auto record = encodeOurinVariable(entry.value);
+        if (entry.delimiter != ",") record["delimiter"] = entry.delimiter;
+        if (!entry.callbacks.empty()) record["callbacks"] = entry.callbacks;
+        saved[key] = std::move(record);
+    }
+    return saved.dump();
+}
+
+enum class SavedVariableFormat { ourinJSON, officialPlain, officialEncoded };
+
+struct SavedVariableFile {
+    SavedVariableFormat format;
+    std::string path;
+    std::string bytes;
+    yaya::OfficialSavedVariables records;
+};
+
+std::optional<SavedVariableFile> readVariableFile(const std::string& path, bool preferEncoded,
+                                                  const std::string& oldCharset) {
+    auto plain = readVariableBytes(path);
+    if (plain) {
+        if (auto json = decodeOurinVariables(*plain)) {
+            return SavedVariableFile{SavedVariableFormat::ourinJSON, path, std::move(*plain), std::move(*json)};
+        }
+    }
+    const auto encodedPath = path + ".ays";
+    const bool encoded = (preferEncoded || (!plain && !variableFilePresent(path))) &&
+                         variableFilePresent(encodedPath);
+    auto bytes = encoded ? readVariableBytes(encodedPath) : std::move(plain);
+    if (!bytes) return std::nullopt;
+    auto records = yaya::decodeOfficialVariables(*bytes, encoded, oldCharset);
+    if (!records) return std::nullopt;
+    return SavedVariableFile{encoded ? SavedVariableFormat::officialEncoded : SavedVariableFormat::officialPlain,
+                             encoded ? encodedPath : path, std::move(*bytes), std::move(*records)};
+}
+
+bool replaceVariableFile(const std::string& path, const std::string& data, bool createOnly) {
     std::string temporary = path + ".tmp.XXXXXX";
     const int fd = mkstemp(temporary.data());
     if (fd < 0) return false;
@@ -1876,10 +1984,27 @@ bool replaceVariableFile(const std::string& path, const std::string& data) {
         return false;
     }
     const bool written = fwrite(data.data(), 1, data.size(), stream) == data.size();
+    const bool flushed = !createOnly || (written && fflush(stream) == 0 && fsync(fd) == 0);
     const bool closed = fclose(stream) == 0;
-    if (written && closed && rename(temporary.c_str(), path.c_str()) == 0) return true;
+    if (written && flushed && closed) {
+        if (createOnly) {
+            const bool created = link(temporary.c_str(), path.c_str()) == 0;
+            unlink(temporary.c_str());
+            return created;
+        }
+        if (rename(temporary.c_str(), path.c_str()) == 0) return true;
+    }
     unlink(temporary.c_str());
     return false;
+}
+
+bool preserveOfficialSave(const SavedVariableFile& file, const std::string& oldCharset) {
+    const auto backup = file.path + ".ourin-original";
+    if (!variableFilePresent(backup) && replaceVariableFile(backup, file.bytes, true)) return true;
+    // Another session may already have archived the initial version.
+    const auto original = readVariableBytes(backup);
+    return original && yaya::decodeOfficialVariables(*original,
+        file.format == SavedVariableFormat::officialEncoded, oldCharset).has_value();
 }
 
 } // namespace
@@ -1889,93 +2014,111 @@ std::string VM::defaultVariablePath() const {
     return (std::filesystem::path(ghostRootPath_) / "yaya_variable.cfg").lexically_normal().string();
 }
 
-void VM::configureDefaultPersistence(bool hasConfiguration, bool autoSave, bool encodedSave) {
-    hasSaveConfiguration_ = hasConfiguration;
+std::string VM::variableFilePath(const std::string& name) const {
+    if (name.empty()) return defaultVariablePath();
+    if (name.find("..") != std::string::npos || name.find('\0') != std::string::npos) return {};
+    std::string relative = name;
+    std::replace(relative.begin(), relative.end(), '\\', '/');
+    if (relative.front() == '/') return {};
+    const auto path = (std::filesystem::path(ghostRootPath_) / relative).lexically_normal();
+    if (!ghostRootPath_.empty()) {
+        std::error_code error;
+        const auto root = std::filesystem::weakly_canonical(ghostRootPath_, error);
+        if (error) return {};
+        const auto parent = std::filesystem::weakly_canonical(path.parent_path(), error);
+        if (error || std::mismatch(root.begin(), root.end(), parent.begin(), parent.end()).first != root.end()) {
+            return {};
+        }
+    }
+    return path.string();
+}
+
+std::string VM::saveSetting(const std::string& name, const char* fallback) const {
+    const auto setting = settings_.find(name);
+    return setting == settings_.end() ? fallback : setting->second.asString();
+}
+
+void VM::configureDefaultPersistence(bool autoSave, bool encodedSave, std::string saveCharset,
+                                     std::string oldSaveCharset) {
+    hasSaveConfiguration_ = true;
     settings_["save.auto"] = Value(autoSave ? "on" : "off");
     settings_["save.encode"] = Value(encodedSave ? "on" : "off");
-    if (hasConfiguration) restoreVariableFile("");
+    settings_["charset.save"] = Value(saveCharset);
+    settings_["charset.save.old"] = Value(oldSaveCharset);
+    restoreVariableFile("");
 }
 
 void VM::saveDefaultVariablesAutomatically() {
-    if (hasSaveConfiguration_ && settings_.at("save.auto").asString() != "off") saveVariableFile("");
+    if (hasSaveConfiguration_ && saveSetting("save.auto", "on") != "off") saveVariableFile("");
 }
 
 bool VM::saveVariableFile(const std::string& name) {
-    if (name.find("..") != std::string::npos || (!name.empty() && name.front() == '/')) return false;
-    const auto full = name.empty() ? defaultVariablePath() : (std::filesystem::path(ghostRootPath_) / name).lexically_normal().string();
-    if (full.empty()) return false;
-    const bool isDefault = full == defaultVariablePath();
-    if (isDefault && (defaultSaveBlocked_ ||
-        (settings_.count("save.encode") && settings_.at("save.encode").asString() == "on") ||
-        variableFilePresent(full + ".ays") || (variableFilePresent(full) && !readVariableFile(full, true)))) {
-        return false;
-    }
-
-    std::function<nlohmann::json(const Value&)> toJson = [&toJson](const Value& value) -> nlohmann::json {
-        switch (value.getType()) {
-            case Value::Type::String: return {{"t", "s"}, {"v", value.asString()}};
-            case Value::Type::Integer: return {{"t", "i"}, {"v", value.asInt64()}};
-            case Value::Type::Real: return {{"t", "r"}, {"v", value.asReal()}};
-            case Value::Type::Array: {
-                auto array = nlohmann::json::array();
-                for (const auto& item : value.asArray()) array.push_back(toJson(item));
-                return {{"t", "a"}, {"v", std::move(array)}};
-            }
-            default: return {{"t", "v"}};
-        }
-    };
+    const auto full = variableFilePath(name);
+    if (full.empty() || (defaultSaveBlocked_ && full == defaultVariablePath())) return false;
     try {
-        auto saved = nlohmann::json::object();
+        const bool preferEncoded = saveSetting("save.encode", "off") == "on";
+        const auto oldCharset = saveSetting("charset.save.old", "Shift_JIS");
+        const auto current = readVariableFile(full, preferEncoded, oldCharset);
+        if (!current && (variableFilePresent(full) || variableFilePresent(full + ".ays"))) return false;
+
+        const bool official = current ? current->format != SavedVariableFormat::ourinJSON
+                                      : restoredOfficialSave_ || preferEncoded;
+        const bool encoded = official && (preferEncoded ||
+                             (current && current->format == SavedVariableFormat::officialEncoded));
+        const auto target = encoded ? full + ".ays" : full;
+        const bool replacing = current && current->path == target;
         const std::set<std::string> excluded(tempVarNames_.begin(), tempVarNames_.end());
+        yaya::OfficialSavedVariables saved;
         for (const auto& [key, value] : variables_) {
-            if (!excluded.count(key)) saved[key] = toJson(value);
+            if (excluded.count(key)) continue;
+            const auto attributes = savedVariableAttributes_.find(key);
+            saved.emplace(key, yaya::OfficialSavedVariable{value,
+                attributes == savedVariableAttributes_.end() ? "," : attributes->second.delimiter,
+                attributes == savedVariableAttributes_.end() ? "" : attributes->second.callbacks});
         }
-        const auto bytes = saved.dump();
-        if (isDefault) {
-            if (!replaceVariableFile(full, bytes)) return false;
-            migrationSources_.clear();
-            return true;
+        const auto bytes = official ? yaya::encodeOfficialVariables(saved, encoded, saveSetting("charset.save", "UTF-8"))
+                                    : std::optional(encodeOurinVariables(saved));
+        if (!bytes) return false;
+        if (replacing) {
+            if (*bytes == current->bytes) return true;
+            if (official && !preserveOfficialSave(*current, oldCharset)) return false;
+            const auto latest = readVariableBytes(target);
+            if (!latest || *latest != current->bytes) return false;
         }
-        std::ofstream file(full, std::ios::binary | std::ios::trunc);
-        file << bytes;
-        file.close();
-        return file.good();
+        return replaceVariableFile(target, *bytes, !replacing);
     } catch (const std::exception&) {
         return false;
     }
 }
 
 bool VM::restoreVariableFile(const std::string& name) {
-    if (name.find("..") != std::string::npos || (!name.empty() && name.front() == '/')) return false;
-    const auto full = name.empty() ? defaultVariablePath() : (std::filesystem::path(ghostRootPath_) / name).lexically_normal().string();
+    const auto full = variableFilePath(name);
     if (full.empty()) return false;
-    const bool isDefault = full == defaultVariablePath();
     const bool migrating = name == "aya5_variable.cfg" || name == "aya_variable.cfg";
-    const auto saved = readVariableFile(full, isDefault || migrating);
-    if (migrating && variableFilePresent(full)) {
-        migrationSources_.insert(full);
-        if (!saved && !variableFilePresent(defaultVariablePath())) defaultSaveBlocked_ = true;
-    }
-    if (!saved) return false;
-
-    std::function<Value(const nlohmann::json&)> fromJson = [&fromJson](const nlohmann::json& record) -> Value {
-        const auto type = record.value("t", std::string("v"));
-        if (type == "s") return Value(record.value("v", std::string()));
-        if (type == "i") return Value(record.value("v", static_cast<std::int64_t>(0)));
-        if (type == "r") return Value(record.value("v", 0.0));
-        if (type == "a") {
-            std::vector<Value> array;
-            if (record.contains("v") && record["v"].is_array()) {
-                for (const auto& item : record["v"]) array.push_back(fromJson(item));
-            }
-            return Value(array);
-        }
-        return Value();
-    };
     try {
-        std::map<std::string, Value> restored;
-        for (const auto& [key, record] : saved->items()) restored.emplace(key, fromJson(record));
-        for (auto& [key, value] : restored) variables_[key] = std::move(value);
+        const auto preferEncoded = saveSetting("save.encode", "off") == "on";
+        auto saved = readVariableFile(full, preferEncoded, saveSetting("charset.save.old", "Shift_JIS"));
+        if (migrating) {
+            if (variableFilePresent(full)) migrationSources_.insert(full);
+            if (variableFilePresent(full + ".ays")) migrationSources_.insert(full + ".ays");
+            if (!saved && (migrationSources_.count(full) || migrationSources_.count(full + ".ays"))) {
+                const auto defaultPath = defaultVariablePath();
+                if (!variableFilePresent(defaultPath) && !variableFilePresent(defaultPath + ".ays")) {
+                    defaultSaveBlocked_ = true;
+                }
+            }
+        }
+        if (!saved) return false;
+        if (saved->format != SavedVariableFormat::ourinJSON) restoredOfficialSave_ = true;
+        if (saved->format == SavedVariableFormat::officialEncoded) settings_["save.encode"] = Value("on");
+        for (auto& [key, entry] : saved->records) {
+            variables_[key] = std::move(entry.value);
+            if (entry.delimiter != "," || !entry.callbacks.empty()) {
+                savedVariableAttributes_[key] = {std::move(entry.delimiter), std::move(entry.callbacks)};
+            } else {
+                savedVariableAttributes_.erase(key);
+            }
+        }
         return true;
     } catch (const std::exception&) {
         return false;
@@ -2861,6 +3004,7 @@ void VM::registerBuiltins() {
         auto it = variables_.find(varName);
         if (it != variables_.end()) {
             variables_.erase(it);
+            savedVariableAttributes_.erase(varName);
             return Value(1);
         }
         return Value(0);
@@ -3208,8 +3352,8 @@ void VM::registerBuiltins() {
             return Value(0);
         }
         filename = resolveGhostPath(filename);
-        // The Emily framework deletes the old file before calling SAVEVAR; keep it
-        // until its replacement is safely on disk, or indefinitely when unreadable.
+        // The Emily framework can delete a migration source before calling SAVEVAR.
+        // Retain the source for the other engine even after Ourin saves successfully.
         if (migrationSources_.count(filename)) return Value(0);
         
         try {

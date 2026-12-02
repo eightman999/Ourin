@@ -36,7 +36,7 @@ Apple M2 Maxのarm64 Releaseで、翻訳済みの台本を受けてから、2体
 
 | 経路 | 既存の試験スイート | 未確認または制限 |
 |---|---|---|
-| 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | 引数なしの `SAVEVAR()`・`RESTOREVAR()`、既定ファイルでの復元、`STRFORM` の `$04d` 書式、64ビットの単項マイナスを確認した。上流のテキスト・暗号化形式の読み込み、`include` の保存設定、任意SAORIは未対応または未確認。 |
+| 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | 引数なしの保存・復元、`STRFORM` の `$04d` 書式、64ビットの単項マイナスを確認した。公式の平文・`.ays` 保存をUTF-8とCP932で相互に読み書きできる。初回更新前のファイルを `.ourin-original` に保全し、既存のOurin形式も読み込む。インクルード内の保存設定は記述順に適用する。文字列以外の連想キーを含むファイルは更新を中止する。保存されたコールバックの実行と任意SAORIには未確認範囲がある。 [公式YAYAの保存実装](https://github.com/YAYA-shiori/yaya-shiori/blob/ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5/basis.cpp#L1557) |
 | 内蔵 里々 Mc172-3 | `ShioriRuntimeTests`、`HiroSatoriEngineTests` | 実配布Hiroの試験は `OURIN_HIRO_NAR` が必要。任意の里々辞書・SAORIは別途確認。 |
 | 内蔵 KAGARI（固定上流、Lua 5.4.4） | `KagariEngineTests`、`engines/kagari/tests/test_native_modules.py` | 同名のmacOS版がなければ、実NARのBudouX、Word2Vec、OSDetect、Connect6、Cocoa、Sharo、Charlotte、Kay、TexasHoldemUtil、MahjongUtilCustomの `shanten_normal` を組み込みで実行する。追加SAORIは個別対応。 |
 | 灯、ese-shiori、偽栞、忍、翡翠、結奈、美坂 | `AdditionalShioriEngineTests`、`MisakaEngineTests` | 固定MITソースからarm64/x86_64を生成し、arm64の通常FactoryとXPCで保存・再ロードを検証。旧Windows実装の全構文・保存形式、同時起動の制約は追加検証が必要。 [移植の固定ソース](https://github.com/opera7133/utatane-modules/tree/d0cc4cfa3d06aade166363d3864b56e750852328) |
@@ -73,7 +73,7 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 
 | ゴースト | 栞の確認結果 | Ourinの表示と残件 |
 |---|---|---|
-| Emily/Phase4.5 | 作者の現行NARから内蔵YAYAで33辞書をロード。初回・通常起動、ダブルクリック、会話と終了を確認し、別プロセスで起動回数が1から2に引き継がれた。 | 通常のNARインストーラで同梱バルーンも導入し、起動・会話・メニュー・終了を表示した。現行・旧版のメニュー3件で日付の展開と、チェック画像9個・閉じるボタンの描画画素を確認した。 [作者配布](https://sspnormal.shillest.net/ghost.html) |
+| Emily/Phase4.5 | 作者の現行NARから内蔵YAYAで33辞書をロード。初回・通常起動、ダブルクリック、会話と終了を確認し、別プロセスで起動回数が1から2に引き継がれた。公式YAYAで41回まで記録した平文・暗号化セーブも、それぞれOurinで42回、43回と更新し、各回の保存を別プロセスの公式YAYAで再読込した。日本語の名前・配列と初回更新前の元バイトも照合した。 | 通常のNARインストーラで同梱バルーンも導入し、起動・会話・メニュー・終了を表示した。現行・旧版のメニュー3件で日付の展開と、チェック画像9個・閉じるボタンの描画画素を確認した。 [作者配布](https://sspnormal.shillest.net/ghost.html) |
 | 9-1（Ｒポストと狛犬） | 里々で初回・通常起動、ダブルクリック、会話、終了の応答を確認。 `fill_desktop.dll` の赤・青・黄・リセットをmacOS向けに実装。 | 起動・メニューを表示。実辞書から一時デスクトップ窓の3色とリセットを確認。外部由来の要求でも直前の色を保持した。 |
 | LOBO 1.0.0 | 華和梨で起動・ダブルクリック・終了、別プロセスで再ロード。 | 起動時のキャラクター窓とバルーンを確認。 [配布NAR](https://github.com/Okuajub/pcPets/blob/508f130e/Ukagakas/LOBO/LOBO_1.0.0.nar) |
 | もす | KAGARIで起動・ダブルクリック・終了、別プロセスで再ロード。macOS版 `choice` を使った選択応答も確認。 | 起動時のキャラクター窓とバルーンを確認。 [作者配布](https://tatakinov.github.io/mosu/) |
