@@ -79,6 +79,41 @@ class Wire:
         self.errors.close()
 
 
+def verify_author_miyo(executable, directory):
+    installed = executable.parent.parent / 'packages/node_modules'
+    miyo = installed / 'miyojs'
+    author = directory / 'node_modules/miyojs'
+    (author / 'bin').mkdir(parents=True)
+    (author / 'package.json').write_text(json.dumps({'name': 'miyojs', 'version': '1.0.5'}))
+    (author / 'bin/miyo-shiolink.js').write_text("throw new Error('Windows entry was executed');\n")
+    shutil.copyfile(HERE / 'fixtures/legacy-miyo.js', author / 'legacy-miyo.js')
+    (author / 'index.js').write_text(
+        f'module.exports = require("./legacy-miyo.js")(require({json.dumps(str(miyo))}));\n')
+    for name in ('shiolinkjs', 'shiorijk', 'js-yaml'):
+        bundled = miyo / 'node_modules' / name
+        if not bundled.is_dir():
+            bundled = installed / name
+        assert (bundled / 'package.json').is_file(), bundled
+        dependency = author / 'node_modules' / name
+        dependency.mkdir(parents=True)
+        (dependency / 'index.js').write_text(f'module.exports = require({json.dumps(str(bundled))});\n')
+
+    for version in ('1.0.5 author fixture', '2.0.3'):
+        wire = Wire(executable, [], directory)
+        try:
+            assert 'Value: ' + version in wire.request('version')
+            if version.startswith('1.'):
+                assert 'Value: 旧版のメニュー' in wire.request('OnOurinLegacyJoin')
+            assert 'Value: ghost-local filter' in wire.request('OnOurinLocalFilter')
+            wire.close()
+        finally:
+            if wire.process.poll() is None:
+                wire.process.kill()
+                wire.process.wait()
+        if version.startswith('1.'):
+            (author / 'node_modules/shiolinkjs/index.js').unlink()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('plugins', type=Path)
@@ -140,6 +175,9 @@ def main():
                             'external_dylibs_loaded': False, 'path': '/usr/bin:/bin',
                             'windows_entry_selection': name != 'phiori',
                             'fragmented_unicode_request': name == 'miyojs', 'result': 'PASS'})
+            if name == 'miyojs':
+                verify_author_miyo(products / name / 'bin' / name, directory)
+                results[-1]['author_miyo_v1_precedence_and_incomplete_fallback'] = True
     print(json.dumps(results, ensure_ascii=False, indent=2))
 
 

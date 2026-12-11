@@ -13,4 +13,12 @@ OnMouseDoubleClick:
   filters: echo
 OnOurinLocalFilter:
   filters: local_probe
+OnOurinLegacyJoin:
+  filters: join
+  argument:
+    join:
+      - '旧版の'
+      - filters: text
+        argument:
+          text: 'メニュー'
 OnClose: '\h\s[0]MiyoJS終了。\e'

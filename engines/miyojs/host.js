@@ -13,6 +13,40 @@ const miyoURL = pathToFileURL(miyoEntry).href;
 const ghostRoot = fs.realpathSync('.');
 const ghostModules = path.join(ghostRoot, 'node_modules');
 const requireFromGhost = createRequire(path.join(ghostRoot, 'package.json'));
+const tokens = selection.tokens();
+const entry = tokens.findIndex(item => /miyo-shiolink\.js$/i.test(item.replace(/\\/g, '/')));
+
+// MiyoJS 1.x filters use the synchronous call_entry API. The explicitly
+// selected, complete author package keeps that API and its matching SHIOLINK.
+// Read the original launcher as a path only; all lines still use our framing.
+function authorEngine(declaredLauncher) {
+  if (!declaredLauncher) return;
+  const launcher = path.posix.normalize(declaredLauncher.replace(/\\/g, '/'));
+  if (launcher.toLowerCase() !== 'node_modules/miyojs/bin/miyo-shiolink.js') return;
+  try {
+    const packageRoot = selection.localPath('node_modules/miyojs', true);
+    const launchPath = selection.localPath(launcher);
+    const manifest = selection.localPath('node_modules/miyojs/package.json');
+    if (!packageRoot.startsWith(ghostModules + path.sep)
+        || !launchPath.startsWith(packageRoot + path.sep)
+        || !manifest.startsWith(packageRoot + path.sep)
+        || fs.statSync(manifest).size > 65536) return;
+    const descriptor = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    if (descriptor?.name !== 'miyojs' || !/^1\.\d+\.\d+$/.test(descriptor.version)) return;
+    const requireFromAuthor = createRequire(manifest);
+    const miyo = fs.realpathSync(requireFromAuthor.resolve('./'));
+    const [shiolink, ...dependencies] = ['shiolinkjs', 'shiorijk', 'js-yaml']
+      .map(name => fs.realpathSync(requireFromAuthor.resolve(name)));
+    const isLocalScript = (file, root) => file.startsWith(root + path.sep) && /\.(js|cjs)$/i.test(file);
+    if (!isLocalScript(miyo, packageRoot)
+        || ![shiolink, ...dependencies].every(file => isLocalScript(file, ghostModules))) return;
+    return { miyo, shiolink };
+  } catch {
+    // Older archives may contain the Windows setting with only the dictionaries.
+    // Incomplete optional packages retain the pinned built-in engine.
+    return;
+  }
+}
 
 // Miyo resolves bare filter names relative to its own bundled package. Let it
 // find additional filters shipped alongside the ghost's original dictionaries.
@@ -30,10 +64,9 @@ registerHooks({
     }
   },
 });
-const Miyo = require(miyoEntry);
-const Shiolink = require('./packages/node_modules/miyojs/node_modules/shiolinkjs');
-const tokens = selection.tokens();
-const entry = tokens.findIndex(item => /miyo-shiolink\.js$/i.test(item.replace(/\\/g, '/')));
+const author = authorEngine(tokens[entry]);
+const Miyo = require(author?.miyo ?? miyoEntry);
+const Shiolink = require(author?.shiolink ?? './packages/node_modules/miyojs/node_modules/shiolinkjs');
 const directory = selection.localPath(process.argv[2] || (entry >= 0 ? tokens[entry + 1] : '.') || '.', true);
 const engine = new Miyo(Miyo.DictionaryLoader.load_recursive(directory));
 const link = new Shiolink(engine);
