@@ -204,11 +204,11 @@ struct OsuwariTests {
         return descriptions.compactMap { $0[kCGWindowNumber as String] as? Int }
     }
 
-    private func waitUntil(_ condition: () -> Bool) async throws {
+    private func waitUntil(line: Int = #line, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        try #require(condition())
+        try #require(condition(), "waited at OsuwariTests.swift:\(line)")
     }
 }

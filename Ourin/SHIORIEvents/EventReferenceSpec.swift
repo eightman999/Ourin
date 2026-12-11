@@ -441,8 +441,6 @@ public enum EventReferenceTable {
         .init(id: "OnExecuteScheduleFailure", references: ["operation", "reason", "uid"], category: "calendar"),
         .init(id: "OnExecuteScheduleGetComplete", references: ["calendar"], category: "calendar"),
         .init(id: "OnScheduleTodayNotify", references: ["schedule"], category: "calendar"),
-        // UKADOC 2.9.18〜2.9.20: R2〜R5 はチャンネル・帯域ごとの値をバイト値1区切りで並べる。
-        .init(id: "OnSoundSpectrum", references: ["filename", "bandCount", "channelLevels", "channelPeaks", "bandLevels", "bandPeaks", "position"], category: "sound"),
         // UKADOC 2.9.13: 内蔵SAORIモジュールの --async の結果。Complete の R4 以降は Value0 以降。
         .init(id: "OnInternalSaoriComplete", references: ["asyncID", "result", "module", "function"], category: "saori"),
         .init(id: "OnInternalSaoriFailure", references: ["asyncID", "reason", "module", "function"], category: "saori"),

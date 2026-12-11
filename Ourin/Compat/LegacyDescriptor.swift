@@ -1,5 +1,13 @@
 import Foundation
 
+extension String.Encoding {
+    static let ourinShiftJIS = String.Encoding(
+        rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.shiftJIS.rawValue)
+        )
+    )
+}
+
 enum LegacyDescriptor {
     static func readDictionary(from url: URL) -> [String: String]? {
         guard let data = try? Data(contentsOf: url),
