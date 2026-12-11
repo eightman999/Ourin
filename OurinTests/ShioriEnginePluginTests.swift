@@ -313,7 +313,7 @@ struct ShioriEnginePluginTests {
         #expect(runtime.kind == .native)
         defer { runtime.unload() }
         try #require(runtime.load(context: context))
-        #expect(runtime.request(method: "GET", id: "version", timeout: 5)?.value == "Tc608-6")
+        #expect(runtime.request(method: "GET", id: "version", timeout: 5)?.value == "Tc608-8")
         let text = "表ソ・半角ｶﾅ・①髙"
         #expect(runtime.request(method: "GET", id: "OnEcho", refs: [text], timeout: 5)?.value == text)
         runtime.unload()

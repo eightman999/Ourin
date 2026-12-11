@@ -6,6 +6,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
 
+# 既定は最適化ビルド。YAYA の辞書は全部このインタプリタの上で動くため、
+# 最適化なし（CMAKE_BUILD_TYPE 未指定）では実行速度が一桁落ちる。
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 # nlohmann/json dependency (version 3.12.0 or later recommended)
 # Note: If the package config is unavailable, accept a header-only installation too.
 # VTK distributes the same library under the `vtknlohmann` namespace and uses an

@@ -1,6 +1,6 @@
 # 公式YAYA最新版のmacOSエンジン
 
-2026-12-02に確認した公式安定版 **Tc608-6**（2026-11-21公開）を使用します。固定コミットは `ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5` です。[公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6) · [固定コミット](https://github.com/YAYA-shiori/yaya-shiori/commit/ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5)
+2026-12-06に確認した公式安定版 **Tc608-8**（2026-12-05公開）を使用します。固定コミットは `985f90e8d014a55bb8c1a86ab085e4a25fd05ada` です。[公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-8) · [固定コミット](https://github.com/YAYA-shiori/yaya-shiori/commit/985f90e8d014a55bb8c1a86ab085e4a25fd05ada)
 
 ```sh
 python3 engines/yaya/build.py

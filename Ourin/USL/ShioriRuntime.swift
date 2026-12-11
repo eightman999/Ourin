@@ -37,11 +37,17 @@ public struct ShioriCommunicationOptions: Equatable {
 /// YAYA固有の辞書一覧もここへ格納するが、Native/里々ランタイムは不要な値を
 /// 無視できる。GhostManager側でランタイム型を判定してロード処理を分岐しないための境界。
 struct ShioriRuntimeLoadContext {
+    struct DictionaryConfiguration {
+        let file: URL
+        let moduleBasename: String
+    }
+
     let ghostURL: URL
     let ghostRoot: URL
     let moduleName: String
     let nativeModuleOverride: Bool
     let dictionaryBase: URL?
+    let dictionaryConfig: DictionaryConfiguration?
     let dictionaryEntries: [DicEntry]
     let dictionaryEncoding: String
     let communication: ShioriCommunicationOptions
@@ -52,6 +58,7 @@ struct ShioriRuntimeLoadContext {
         moduleName: String,
         nativeModuleOverride: Bool = false,
         dictionaryBase: URL? = nil,
+        dictionaryConfig: DictionaryConfiguration? = nil,
         dictionaryEntries: [DicEntry] = [],
         dictionaryEncoding: String = "auto",
         communication: ShioriCommunicationOptions = .init()
@@ -61,6 +68,7 @@ struct ShioriRuntimeLoadContext {
         self.moduleName = moduleName
         self.nativeModuleOverride = nativeModuleOverride
         self.dictionaryBase = dictionaryBase
+        self.dictionaryConfig = dictionaryConfig
         self.dictionaryEntries = dictionaryEntries
         self.dictionaryEncoding = dictionaryEncoding
         self.communication = communication

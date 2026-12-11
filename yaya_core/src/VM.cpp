@@ -26,6 +26,8 @@
 #include <sys/wait.h>
 #include <regex>
 #include <unordered_set>
+#include <unordered_map>
+#include <mutex>
 #include <iconv.h>
 #include <cerrno>
 #include <cstring>
@@ -576,46 +578,42 @@ static std::vector<std::string> splitPseudoArray(const std::string& text,
     return parts;
 }
 
-// These AST calls mutate a variable and are statement-like in YAYA. Their
-// return value is useful when nested inside an expression, but must not become
-// an output candidate when the call is a standalone statement.
-static bool isOutputSuppressedNode(const std::shared_ptr<AST::Node>& node) {
-    if (!node) return true;
-    if (node->type == AST::NodeType::Assignment ||
-        node->type == AST::NodeType::Void ||
-        node->type == AST::NodeType::Combine) {
-        return true;
+static Value pseudoArrayElement(const std::string& text, const std::string& delimiter, int64_t index) {
+    if (index < 0 || text.empty() || delimiter.empty()) return Value();
+    size_t start = 0;
+    while (index-- > 0) {
+        const auto found = text.find(delimiter, start);
+        if (found == std::string::npos) return Value();
+        start = found + delimiter.size();
     }
+    return Value(text.substr(start, text.find(delimiter, start) - start));
+}
 
-    auto* call = dynamic_cast<AST::CallNode*>(node.get());
-    if (!call) return false;
-
-    static const std::set<std::string> assignmentCalls = {
-        "__array_concat_assign__",
-        "__assign__", "__plus_assign__", "__minus_assign__",
-        "__star_assign__", "__slash_assign__", "__percent_assign__",
-        "__concat_assign__", "__range_assign__", "__range_concat_assign__",
-        "__postinc__", "__postdec__", "__preinc__", "__predec__"
+static std::optional<Value> replacePseudoArrayElement(const std::string& text, const std::string& delimiter,
+                                                      int64_t index, const Value& replacement) {
+    if (delimiter.empty()) return std::nullopt;
+    auto parts = splitPseudoArray(text, delimiter);
+    const size_t position = index < 0 ? parts.size() : static_cast<size_t>(index);
+    // Bound the bytes added by padding before allocating output.
+    constexpr size_t maxPadding = 16 * 1024 * 1024;
+    if (position > parts.size() && position - parts.size() > maxPadding / delimiter.size()) return std::nullopt;
+    std::string result;
+    bool first = true;
+    auto append = [&](std::string_view part) {
+        if (!first) result += delimiter;
+        first = false;
+        result += part;
     };
-    if (assignmentCalls.count(call->functionName) != 0) return true;
-
-    // Built-ins that perform an operation as a statement must not leak their
-    // status/handle value into the function's talk candidates.  The value is
-    // still available when the call is nested or assigned to a variable.
-    static const std::set<std::string> statementOnlyBuiltins = {
-        "APPEND_RUNTIME_DIC",
-        "CLEARERRORLOG", "DICLOAD", "DICUNLOAD",
-        "ERASEVAR", "EXECUTE", "EXECUTE_WAIT",
-        "FCLOSE", "FCOPY", "FDEL", "FOPEN", "FRENAME",
-        "FSEEK", "FWRITE", "FWRITE2", "FWRITEBIN", "FWRITEDECODE",
-        "FUNCDECL_ERASE", "FUNCDECL_WRITE",
-        "LETTONAME", "LOADLIB", "LOGGING", "MKDIR", "RMDIR",
-        "REGISTERTEMPVAR", "RESTOREVAR", "SAVEVAR", "SETDELIM",
-        "SETGLOBALDEFINE", "SETLASTERROR", "SETSETTING", "SETTAMAHWND",
-        "SLEEP", "SRAND", "UNDEFFUNC", "UNDEFGLOBALDEFINE",
-        "UNLOADLIB", "UNREGISTERTEMPVAR"
-    };
-    return statementOnlyBuiltins.count(call->functionName) != 0;
+    for (size_t i = 0; i < position; ++i) {
+        append(i < parts.size() ? std::string_view(parts[i]) : std::string_view());
+    }
+    if (replacement.getType() == Value::Type::Array) {
+        for (const auto& part : replacement.asArray()) append(part.asString());
+    } else {
+        append(replacement.asString());
+    }
+    for (size_t i = position + 1; i < parts.size(); ++i) append(parts[i]);
+    return Value(result);
 }
 
 } // namespace
@@ -653,10 +651,12 @@ void VM::registerFunction(const std::string& name, std::shared_ptr<AST::Function
         vec.clear();
     }
     vec.push_back(std::move(decl));
+    ++functionsGen_;
 }
 
 void VM::unloadSource(int sourceId) {
     if (sourceId <= 0) return;
+    ++functionsGen_;
     for (auto& kv : functions_) {
         auto& vec = kv.second;
         vec.erase(std::remove_if(vec.begin(), vec.end(),
@@ -692,6 +692,7 @@ bool VM::undefFunction(const std::string& name) {
     for (auto& d : it->second) {
         if (d.enabled) { d.enabled = false; any = true; }
     }
+    ++functionsGen_;
     return any;
 }
 
@@ -708,7 +709,9 @@ bool VM::funcDeclWrite(const std::string& name, const std::string& decl) {
     if (it == functions_.end() || it->second.empty()) return false;
     if (it->second.front().node) {
         it->second.front().node->functionType = decl;
+        it->second.front().node->typeFlags = -1;
     }
+    ++functionsGen_;
     // re-derive attribute flags
     it->second.front().nonoverload = (decl.find("nonoverload") != std::string::npos);
     it->second.front().isWhen = (decl.find("when") != std::string::npos);
@@ -719,220 +722,319 @@ bool VM::funcDeclErase(const std::string& name) {
     auto it = functions_.find(name);
     if (it == functions_.end()) return false;
     functions_.erase(it);
+    ++functionsGen_;
     return true;
 }
 
-Value VM::execute(const std::string& functionName, const std::vector<Value>& args) {
-    // 空の関数名は無視（EVALで空文字列が渡されることがある）
-    if (functionName.empty()) {
-        std::cerr << "[VM::execute] WARNING: Empty function name, returning void" << std::endl;
-        return Value();
-    }
+// ===== 実行系コア =====
+//
+// 構文木を直接たどって評価する。評価のたびに名前で検索し直さないよう、演算子・
+// 変数の格納場所・呼び出し先を構文木のキャッシュ欄へ覚えさせる。代入と添字は
+// 変数の格納場所を直接書き換える（値全体のコピーを作らない）。
 
-    struct CallDepth {
-        int& depth;
-        explicit CallDepth(int& depth) : depth(depth) { ++depth; }
-        ~CallDepth() { --depth; }
-    } callDepth(recursion_depth_);
-    // Call sites move reference arguments into a pending frame before entering this function.
-    std::vector<ReferenceArgument> referenceArguments;
-    if (!pendingReferenceArguments_.empty()) {
-        referenceArguments = std::move(pendingReferenceArguments_.back());
-        pendingReferenceArguments_.pop_back();
-    }
-    if (recursion_depth_ > MAX_RECURSION_DEPTH) {
-        std::cerr << "[VM::execute] ERROR: Maximum recursion depth (" << MAX_RECURSION_DEPTH
-                  << ") exceeded while calling: " << functionName << std::endl;
-        return Value();
-    }
+namespace {
 
-    if (recursion_depth_ <= 2) {
-        std::cerr << "[VM::execute] [depth=" << recursion_depth_ << "] Looking for function: " << functionName << std::endl;
-    }
+enum CallKind : int {
+    CK_Normal = 0,
+    CK_ArrayLiteral,
+    CK_BlockLiteral,
+    CK_ArrayConcatAssign,
+    CK_Range,
+    CK_Index,
+    CK_PostInc,
+    CK_PostDec,
+    CK_PreInc,
+    CK_PreDec,
+    CK_RangeAssign,
+    CK_RangeConcatAssign,
+    CK_Assign,
+    CK_PlusAssign,
+    CK_MinusAssign,
+    CK_StarAssign,
+    CK_SlashAssign,
+    CK_PercentAssign,
+    CK_ConcatAssign,
+    CK_ESwap,
+    CK_SetDelim,
+    CK_GetDelim,
+    CK_ArraySize,
+    CK_Any
+};
 
-    // Check if it's a built-in function
-    if (builtins_.find(functionName) != builtins_.end()) {
-        return callBuiltin(functionName, args);
-    }
+enum BinOp : int {
+    B_Add = 0, B_Sub, B_Mul, B_Div, B_Mod,
+    B_Eq, B_Ne, B_Lt, B_Gt, B_Le, B_Ge,
+    B_And, B_Or, B_BitAnd, B_In, B_Unknown
+};
 
-    // Check if it's a user-defined function
-    auto it = functions_.find(functionName);
-    if (it == functions_.end() || it->second.empty()) {
-        const auto index = extendedSaoriValueIndex(functionName);
-        if (index && *index < saoriValueex_.size()) {
-            return saoriValueex_[*index];
-        }
-        std::cerr << "[VM::execute] WARNING: Function not found: \"" << functionName << "\", returning void" << std::endl;
-        return Value();
-    }
+enum UnOp : int { U_Not = 0, U_Neg, U_Ref, U_Unknown };
 
-    // Gather enabled declarations in declaration order.
-    std::vector<const FunctionDecl*> active;
-    for (const auto& d : it->second) {
-        if (d.enabled) active.push_back(&d);
-    }
-    if (active.empty()) {
-        std::cerr << "[VM::execute] WARNING: Function disabled: \"" << functionName << "\", returning void" << std::endl;
-        return Value();
-    }
-
-    std::cerr << "[VM::execute] Found user function: " << functionName
-              << " (" << active.size() << " decl(s)), executing..." << std::endl;
-    auto exec_start = std::chrono::steady_clock::now();
-
-    // トップレベル関数の場合、実行開始時刻を記録
-    if (recursion_depth_ == 1) {
-        execution_start_time_ = exec_start;
-    }
-
-    // Push new local variable scope (YAYA: variables starting with '_' are function-local)
-    localScopes_.emplace_back();
-    struct LocalScope {
-        decltype(localScopes_)& scopes;
-        ~LocalScope() { scopes.pop_back(); }
-    } localScope{localScopes_};
-
-    // Set _argv / _argc for this function call (now goes to local scope)
-    std::vector<Value> argArray;
-    for (const auto& a : args) {
-        argArray.push_back(a);
-    }
-    setVariable("_argv", Value(argArray));
-    setVariable("_argc", Value(static_cast<int>(args.size())));
-
-    // Dispatch: nonoverload (or single declaration) runs only the first enabled
-    // declaration. Otherwise (YAYA overload default) every declaration runs in
-    // declaration order and their return values concatenate.
-    Value result;
-    bool anyNonoverload = false;
-    for (const auto* d : active) { if (d->nonoverload) { anyNonoverload = true; break; } }
-
-    if (active.size() == 1 || anyNonoverload) {
-        result = executeFunctionDecl(*active.front());
-    } else {
-        // Overload concatenation: gather each declaration's result.
-        std::vector<Value> collected;
-        for (const auto* d : active) {
-            Value v = executeFunctionDecl(*d);
-            if (!v.isVoid()) collected.push_back(v);
-        }
-        // Determine target type from the first declaration.
-        const std::string& ftype0 = active.front()->node ? active.front()->node->functionType : "";
-        if (ftype0.find("array") != std::string::npos) {
-            // Flatten: if each overload returns an array, concat their elements.
-            std::vector<Value> flat;
-            for (const auto& v : collected) {
-                if (v.getType() == Value::Type::Array) {
-                    for (const auto& e : v.asArray()) flat.push_back(e);
-                } else {
-                    flat.push_back(v);
-                }
-            }
-            result = Value(flat);
-        } else {
-            std::string s;
-            for (const auto& v : collected) s += v.asString();
-            result = Value(s);
-        }
-    }
-
-    // 関数内で `_argv[index] = ...` された値を、参照引数の元の格納場所へ戻す。
-    // 書き戻しはローカルスコープをまだ保持している間に行う必要がある。
-    if (!referenceArguments.empty()) {
-        const Value calleeArguments = getVariable("_argv");
-        for (const auto& reference : referenceArguments) {
-            if (calleeArguments.getType() != Value::Type::Array ||
-                reference.argumentIndex >= calleeArguments.asArray().size()) {
-                continue;
-            }
-            writeReference(reference.target, calleeArguments.arrayGet(
-                static_cast<int>(reference.argumentIndex)));
-        }
-    }
-
-    auto exec_end = std::chrono::steady_clock::now();
-    auto exec_duration = std::chrono::duration_cast<std::chrono::milliseconds>(exec_end - exec_start).count();
-    std::cerr << "[VM::execute] Function execution complete: " << functionName << " (took " << exec_duration << "ms)";
-    if (recursion_depth_ <= 3) {
-        std::string rv = result.asString();
-        if (rv.size() > 100) rv = rv.substr(0, 100) + "...";
-        std::cerr << " => \"" << rv << "\"";
-    }
-    std::cerr << std::endl;
-
-    return result;
+int classifyCall(const std::string& name) {
+    static const std::unordered_map<std::string, int> kinds = {
+        {"__array_literal__", CK_ArrayLiteral},
+        {"__block_literal__", CK_BlockLiteral},
+        {"__array_concat_assign__", CK_ArrayConcatAssign},
+        {"__range__", CK_Range},
+        {"__index__", CK_Index},
+        {"__postinc__", CK_PostInc},
+        {"__postdec__", CK_PostDec},
+        {"__preinc__", CK_PreInc},
+        {"__predec__", CK_PreDec},
+        {"__range_assign__", CK_RangeAssign},
+        {"__range_concat_assign__", CK_RangeConcatAssign},
+        {"__assign__", CK_Assign},
+        {"__plus_assign__", CK_PlusAssign},
+        {"__minus_assign__", CK_MinusAssign},
+        {"__star_assign__", CK_StarAssign},
+        {"__slash_assign__", CK_SlashAssign},
+        {"__percent_assign__", CK_PercentAssign},
+        {"__concat_assign__", CK_ConcatAssign},
+        {"E.Swap", CK_ESwap},
+        {"SETDELIM", CK_SetDelim},
+        {"GETDELIM", CK_GetDelim},
+        {"ARRAYSIZE", CK_ArraySize},
+        {"ANY", CK_Any},
+    };
+    const auto found = kinds.find(name);
+    return found == kinds.end() ? CK_Normal : found->second;
 }
 
-// Execute one function declaration body honoring its type modifier
-// (array/sequential/void). Used both for direct and overload calls.
-Value VM::executeFunctionDecl(const FunctionDecl& decl) {
-    if (!decl.node) return Value();
-    const auto& body = decl.node->body;
-    const std::string& ftype = decl.node->functionType;
+int classifyBinOp(const std::string& op) {
+    static const std::unordered_map<std::string, int> ops = {
+        {"+", B_Add}, {"-", B_Sub}, {"*", B_Mul}, {"/", B_Div}, {"%", B_Mod},
+        {"==", B_Eq}, {"!=", B_Ne}, {"<", B_Lt}, {">", B_Gt}, {"<=", B_Le}, {">=", B_Ge},
+        {"&&", B_And}, {"||", B_Or}, {"&", B_BitAnd}, {"_in_", B_In},
+    };
+    const auto found = ops.find(op);
+    return found == ops.end() ? B_Unknown : found->second;
+}
 
-    bool isArray = (ftype.find("array") != std::string::npos);
-    bool isSequential = (ftype.find("sequential") != std::string::npos);
+int classifyUnOp(const std::string& op) {
+    if (op == "!") return U_Not;
+    if (op == "-") return U_Neg;
+    if (op == "&") return U_Ref;
+    return U_Unknown;
+}
 
-    if (isArray || isSequential) {
-        std::vector<Value> collected;
-        try {
-            for (const auto& stmt : body) {
-                // parallel 文: 式の返す配列を個々の候補として展開（1段フラット化）
-                if (stmt && stmt->type == AST::NodeType::Parallel) {
-                    auto* par = dynamic_cast<AST::ParallelNode*>(stmt.get());
-                    Value pv = executeNode(par->expr);
-                    if (pv.getType() == Value::Type::Array) {
-                        for (const auto& elem : pv.asArray()) {
-                            collected.push_back(elem);
-                        }
-                    } else if (!pv.isVoid()) {
-                        collected.push_back(pv);
-                    }
-                    continue;
-                }
-                Value v = executeNode(stmt);
-                if (!isOutputSuppressedNode(stmt) && !v.isVoid()) {
-                    // YAYA の array は「出力候補をすべて結合した汎用配列」。配列の候補は
-                    // 入れ子にせず要素を連結する（空配列 IARRAY は何も足さない）。
-                    if (isArray && v.getType() == Value::Type::Array) {
-                        for (const auto& elem : v.asArray()) collected.push_back(elem);
-                    } else {
-                        collected.push_back(v);
-                    }
-                }
-            }
-        } catch (const ReturnException& ret) {
-            collected.clear();
-            collected.push_back(ret.value);
+inline int callKindOf(const AST::CallNode* call) {
+    if (call->cache.kind < 0) call->cache.kind = classifyCall(call->functionName);
+    return call->cache.kind;
+}
+
+inline bool isAssignFamily(int kind) {
+    return kind == CK_ArrayConcatAssign || (kind >= CK_PostInc && kind <= CK_ConcatAssign);
+}
+
+// These AST calls mutate a variable and are statement-like in YAYA. Their
+// return value is useful when nested inside an expression, but must not become
+// an output candidate when the call is a standalone statement.
+bool isOutputSuppressed(const AST::Node* node) {
+    if (!node) return true;
+    if (node->type == AST::NodeType::Assignment ||
+        node->type == AST::NodeType::Void ||
+        node->type == AST::NodeType::Combine) {
+        return true;
+    }
+    if (node->type != AST::NodeType::Call) return false;
+    const auto* call = static_cast<const AST::CallNode*>(node);
+    if (call->cache.suppressOutput >= 0) return call->cache.suppressOutput != 0;
+
+    bool suppressed = isAssignFamily(callKindOf(call));
+    if (!suppressed) {
+        // Built-ins that perform an operation as a statement must not leak their
+        // status/handle value into the function's talk candidates.  The value is
+        // still available when the call is nested or assigned to a variable.
+        static const std::unordered_set<std::string> statementOnlyBuiltins = {
+            "APPEND_RUNTIME_DIC",
+            "CLEARERRORLOG", "DICLOAD", "DICUNLOAD",
+            "ERASEVAR", "EXECUTE", "EXECUTE_WAIT",
+            "FCLOSE", "FCOPY", "FDEL", "FOPEN", "FRENAME",
+            "FSEEK", "FWRITE", "FWRITE2", "FWRITEBIN", "FWRITEDECODE",
+            "FUNCDECL_ERASE", "FUNCDECL_WRITE",
+            "LETTONAME", "LOADLIB", "LOGGING", "MKDIR", "RMDIR",
+            "REGISTERTEMPVAR", "RESTOREVAR", "SAVEVAR", "SETDELIM",
+            "SETGLOBALDEFINE", "SETLASTERROR", "SETSETTING", "SETTAMAHWND",
+            "SLEEP", "SRAND", "UNDEFFUNC", "UNDEFGLOBALDEFINE",
+            "UNLOADLIB", "UNREGISTERTEMPVAR"
+        };
+        suppressed = statementOnlyBuiltins.count(call->functionName) != 0;
+    }
+    call->cache.suppressOutput = suppressed ? 1 : 0;
+    return suppressed;
+}
+
+const Value& voidValue() {
+    static const Value kVoid;
+    return kVoid;
+}
+
+const int kArgvId = yaya_names::intern("_argv");
+const int kArgcId = yaya_names::intern("_argc");
+
+// 構造上、副作用のない整数式になりうるか（実際の型は評価時に確かめる）。
+bool structurallyPure(const AST::Node* node, int depth = 0) {
+    if (!node || depth > 24) return false;
+    switch (node->type) {
+        case AST::NodeType::Literal:
+            return !static_cast<const AST::LiteralNode*>(node)->isString;
+        case AST::NodeType::Variable:
+            return true;
+        case AST::NodeType::ArrayAccess:
+            return structurallyPure(static_cast<const AST::ArrayAccessNode*>(node)->index.get(), depth + 1);
+        case AST::NodeType::BinaryOp: {
+            const auto* bin = static_cast<const AST::BinaryOpNode*>(node);
+            if (bin->opcode < 0) bin->opcode = classifyBinOp(bin->op);
+            if (bin->opcode >= B_In) return false;
+            return structurallyPure(bin->left.get(), depth + 1) &&
+                   structurallyPure(bin->right.get(), depth + 1);
         }
-        // OUTPUTNUM() 用: この array/sequential 関数が収集した候補数を記録する。
-        lastOutputNum_ = static_cast<int>(collected.size());
-        if (isArray) {
-            return Value(collected);
-        } else {
-            std::string s;
-            for (const auto& v : collected) s += v.asString();
-            return Value(s);
+        case AST::NodeType::UnaryOp: {
+            const auto* unary = static_cast<const AST::UnaryOpNode*>(node);
+            if (unary->opcode < 0) unary->opcode = classifyUnOp(unary->op);
+            if (unary->opcode != U_Not && unary->opcode != U_Neg) return false;
+            return structurallyPure(unary->operand.get(), depth + 1);
         }
+        default:
+            return false;
     }
+}
 
-    Value result;
-    try {
-        result = executeBlock(body);
-    } catch (const ReturnException& ret) {
-        result = ret.value;
+inline bool wantsIntAttempt(AST::IntHint& hint, const AST::Node* node) {
+    if (hint.pure < 0) hint.pure = structurallyPure(node) ? 1 : 0;
+    return hint.pure > 0;
+}
+
+inline void noteIntFailure(AST::IntHint& hint, bool hard) {
+    // 文字列や実数を扱う式で毎回二度評価しないよう、型違いの失敗が続いたら試行をやめる。
+    if (hard && ++hint.failures >= 16) hint.pure = 0;
+}
+
+inline std::int64_t wrapAdd(std::int64_t a, std::int64_t b) {
+    return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) + static_cast<std::uint64_t>(b));
+}
+inline std::int64_t wrapSub(std::int64_t a, std::int64_t b) {
+    return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) - static_cast<std::uint64_t>(b));
+}
+inline std::int64_t wrapMul(std::int64_t a, std::int64_t b) {
+    return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) * static_cast<std::uint64_t>(b));
+}
+
+inline bool intBinary(int opcode, std::int64_t a, std::int64_t b, std::int64_t& out) {
+    switch (opcode) {
+        case B_Add: out = wrapAdd(a, b); return true;
+        case B_Sub: out = wrapSub(a, b); return true;
+        case B_Mul: out = wrapMul(a, b); return true;
+        case B_Div:
+            if (b == 0) out = 0;
+            else if (b == -1) out = wrapSub(0, a);
+            else out = a / b;
+            return true;
+        case B_Mod:
+            out = (b == 0 || b == -1) ? 0 : a % b;
+            return true;
+        case B_Eq: out = a == b; return true;
+        case B_Ne: out = a != b; return true;
+        case B_Lt: out = a < b; return true;
+        case B_Gt: out = a > b; return true;
+        case B_Le: out = a <= b; return true;
+        case B_Ge: out = a >= b; return true;
+        case B_And: out = (a != 0 && b != 0); return true;
+        case B_Or: out = (a != 0 || b != 0); return true;
+        case B_BitAnd: out = static_cast<int>(a) & static_cast<int>(b); return true;
+        default: return false;
     }
-    if (ftype.find("void") != std::string::npos) {
-        result = Value();
+}
+
+} // namespace
+
+bool yayaTraceEnabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("OURIN_YAYA_TRACE");
+        return value != nullptr && value[0] != '\0' && value[0] != '0';
+    }();
+    return enabled;
+}
+
+// ---- 名前の intern ----
+
+namespace yaya_names {
+namespace {
+struct Table {
+    std::unordered_map<std::string, int> ids;
+    std::vector<std::unique_ptr<std::string>> names;
+    std::mutex mutex;
+};
+Table& table() {
+    static Table instance;
+    return instance;
+}
+} // namespace
+
+int intern(std::string_view name) {
+    auto& t = table();
+    std::lock_guard<std::mutex> lock(t.mutex);
+    const auto found = t.ids.find(std::string(name));
+    if (found != t.ids.end()) return found->second;
+    const int id = static_cast<int>(t.names.size());
+    t.names.push_back(std::make_unique<std::string>(name));
+    t.ids.emplace(*t.names.back(), id);
+    return id;
+}
+
+const std::string& lookup(int id) {
+    auto& t = table();
+    std::lock_guard<std::mutex> lock(t.mutex);
+    static const std::string empty;
+    if (id < 0 || static_cast<size_t>(id) >= t.names.size()) return empty;
+    return *t.names[static_cast<size_t>(id)];
+}
+} // namespace yaya_names
+
+// ---- 変数の格納場所 ----
+
+Value* VM::findSlot(const std::string& name, AST::VarCache& cache) {
+    if (cache.nameId < 0) {
+        cache.nameId = yaya_names::intern(name);
+        cache.isLocalName = !name.empty() && name[0] == '_';
     }
-    // OUTPUTNUM() 用: array/sequential でない通常関数は候補数1として扱う。
-    lastOutputNum_ = 1;
-    return result;
+    if (cache.isLocalName && !localScopes_.empty()) {
+        return localScopes_.back().values.find(cache.nameId, cache.localHint);
+    }
+    if (cache.globalSlot != nullptr && cache.globalGen == globalsGen_) {
+        return cache.globalSlot;
+    }
+    if (cache.missGen == globalsGen_ && cache.missCount == variables_.size()) return nullptr;
+    const auto found = variables_.find(name);
+    if (found == variables_.end()) {
+        cache.missGen = globalsGen_;
+        cache.missCount = variables_.size();
+        return nullptr;
+    }
+    cache.globalSlot = &found->second;
+    cache.globalGen = globalsGen_;
+    return cache.globalSlot;
+}
+
+Value& VM::makeSlot(const std::string& name, AST::VarCache& cache) {
+    if (cache.nameId < 0) {
+        cache.nameId = yaya_names::intern(name);
+        cache.isLocalName = !name.empty() && name[0] == '_';
+    }
+    if (cache.isLocalName && !localScopes_.empty()) {
+        return localScopes_.back().values.slot(cache.nameId, cache.localHint);
+    }
+    if (cache.globalSlot != nullptr && cache.globalGen == globalsGen_) {
+        return *cache.globalSlot;
+    }
+    Value& slot = variables_[name];
+    cache.globalSlot = &slot;
+    cache.globalGen = globalsGen_;
+    return slot;
 }
 
 void VM::setVariable(const std::string& name, const Value& value) {
     if (!name.empty() && name[0] == '_' && !localScopes_.empty()) {
-        localScopes_.back()[name] = value;
+        localScopes_.back().values.slot(yaya_names::intern(name)) = value;
     } else {
         variables_[name] = value;
     }
@@ -940,12 +1042,8 @@ void VM::setVariable(const std::string& name, const Value& value) {
 
 Value VM::getVariable(const std::string& name) const {
     if (!name.empty() && name[0] == '_' && !localScopes_.empty()) {
-        auto& scope = localScopes_.back();
-        auto it = scope.find(name);
-        if (it != scope.end()) {
-            return it->second;
-        }
-        return Value();
+        const Value* found = localScopes_.back().values.find(yaya_names::intern(name));
+        return found ? *found : Value();
     }
     auto it = variables_.find(name);
     if (it != variables_.end()) {
@@ -956,6 +1054,36 @@ Value VM::getVariable(const std::string& name) const {
         return saoriValueex_[*index];
     }
     return Value(); // Return void for undefined variables
+}
+
+const std::string* VM::configuredDelimiter(const std::string& name) const {
+    if (!name.empty() && name[0] == '_' && !localScopes_.empty()) {
+        const auto& delimiters = localScopes_.back().delimiters;
+        if (delimiters.empty()) return nullptr;
+        const auto found = delimiters.find(name);
+        return found == delimiters.end() ? nullptr : &found->second;
+    }
+    if (savedVariableAttributes_.empty()) return nullptr;
+    const auto found = savedVariableAttributes_.find(name);
+    return found == savedVariableAttributes_.end() ? nullptr : &found->second.delimiter;
+}
+
+std::string VM::variableDelimiter(const std::string& name) const {
+    if (const auto* delimiter = configuredDelimiter(name)) return *delimiter;
+    if (!name.empty() && name[0] == '_' && !localScopes_.empty() &&
+        !localScopes_.back().values.contains(yaya_names::intern(name))) return "";
+    return ",";
+}
+
+void VM::setVariableDelimiter(const std::string& name, const std::string& delimiter) {
+    if (!name.empty() && name[0] == '_' && !localScopes_.empty()) {
+        auto& scope = localScopes_.back();
+        scope.values.slot(yaya_names::intern(name));
+        scope.delimiters[name] = delimiter;
+    } else {
+        variables_.try_emplace(name);
+        savedVariableAttributes_[name].delimiter = delimiter;
+    }
 }
 
 void VM::setReferences(const std::vector<std::string>& refs) {
@@ -975,103 +1103,733 @@ bool VM::hasFunction(const std::string& name) const {
     return false;
 }
 
-Value VM::executeNode(std::shared_ptr<AST::Node> node) {
-    if (!node) return Value();
+// ---- 関数呼び出し ----
 
-    // タイムアウトチェック（無限ループ防止）
-    if (recursion_depth_ > 0) { // トップレベル関数内でのみチェック
-        auto now = std::chrono::steady_clock::now();
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - execution_start_time_).count();
-        if (elapsed > MAX_EXECUTION_TIME_MS) {
-            std::cerr << "[VM::executeNode] ERROR: Execution timeout (" << MAX_EXECUTION_TIME_MS
-                      << "ms) exceeded. Aborting..." << std::endl;
-            return Value(); // 空のValueを返して処理を中断
+void VM::pushLocalScope() {
+    localScopes_.emplace_back();
+    auto& storage = localScopes_.back().values.storage();
+    if (!localStoragePool_.empty()) {
+        storage = std::move(localStoragePool_.back());
+        localStoragePool_.pop_back();
+    } else {
+        storage.reserve(8);
+    }
+}
+
+void VM::popLocalScope() {
+    if (localScopes_.empty()) return;
+    auto& storage = localScopes_.back().values.storage();
+    storage.clear();
+    if (localStoragePool_.size() < 64 && storage.capacity() <= 256) {
+        localStoragePool_.push_back(std::move(storage));
+    }
+    localScopes_.pop_back();
+}
+
+void VM::resolveCall(const std::string& name, AST::CallCache& cache) {
+    if (cache.resolved && cache.functionGen == functionsGen_) return;
+    cache.builtin = nullptr;
+    cache.decls = nullptr;
+    // Check if it's a built-in function
+    const auto builtin = builtins_.find(name);
+    if (builtin != builtins_.end()) {
+        cache.builtin = &builtin->second;
+    } else {
+        const auto found = functions_.find(name);
+        if (found != functions_.end() && !found->second.empty()) {
+            cache.decls = &found->second;
+        }
+    }
+    cache.functionGen = functionsGen_;
+    cache.resolved = true;
+}
+
+Value VM::execute(const std::string& functionName, const std::vector<Value>& args) {
+    // 空の関数名は無視（EVALで空文字列が渡されることがある）
+    if (functionName.empty()) {
+        return Value();
+    }
+
+    // Check if it's a built-in function
+    const auto builtin = builtins_.find(functionName);
+    if (builtin != builtins_.end()) {
+        // Call sites move reference arguments into a pending frame before entering a
+        // user function; a built-in never consumes one.
+        return builtin->second(args);
+    }
+
+    // Check if it's a user-defined function
+    auto it = functions_.find(functionName);
+    if (it == functions_.end() || it->second.empty()) {
+        if (!pendingReferenceArguments_.empty() && recursion_depth_ == 0) {
+            pendingReferenceArguments_.clear();
+        }
+        const auto index = extendedSaoriValueIndex(functionName);
+        if (index && *index < saoriValueex_.size()) {
+            return saoriValueex_[*index];
+        }
+        static std::unordered_set<std::string> reported;
+        if (reported.size() < 256 && reported.insert(functionName).second) {
+            std::cerr << "[VM::execute] WARNING: Function not found: \"" << functionName
+                      << "\", returning void" << std::endl;
+        }
+        return Value();
+    }
+
+    std::vector<Value> ownedArgs(args);
+    return callUser(functionName, it->second, std::move(ownedArgs));
+}
+
+Value VM::callUser(const std::string& functionName, std::vector<FunctionDecl>& decls,
+                   std::vector<Value>&& args) {
+    // Call sites move reference arguments into a pending frame before entering this function.
+    std::vector<ReferenceArgument> referenceArguments;
+    if (!pendingReferenceArguments_.empty()) {
+        referenceArguments = std::move(pendingReferenceArguments_.back());
+        pendingReferenceArguments_.pop_back();
+    }
+    if (ctl_ == CtlStop) return Value();
+
+    struct CallDepth {
+        int& depth;
+        explicit CallDepth(int& depth) : depth(depth) { ++depth; }
+        ~CallDepth() { --depth; }
+    } callDepth(recursion_depth_);
+    if (recursion_depth_ > MAX_RECURSION_DEPTH) {
+        std::cerr << "[VM::execute] ERROR: Maximum recursion depth (" << MAX_RECURSION_DEPTH
+                  << ") exceeded while calling: " << functionName << std::endl;
+        return Value();
+    }
+
+    // Gather enabled declarations in declaration order.
+    const FunctionDecl* first = nullptr;
+    size_t enabledCount = 0;
+    bool anyNonoverload = false;
+    for (const auto& d : decls) {
+        if (!d.enabled) continue;
+        if (!first) first = &d;
+        ++enabledCount;
+        if (d.nonoverload) anyNonoverload = true;
+    }
+    if (enabledCount == 0) {
+        static std::unordered_set<std::string> reported;
+        if (reported.size() < 256 && reported.insert(functionName).second) {
+            std::cerr << "[VM::execute] WARNING: Function disabled: \"" << functionName
+                      << "\", returning void" << std::endl;
+        }
+        return Value();
+    }
+
+    // トップレベル関数の場合、実行開始時刻を記録
+    const bool topLevel = recursion_depth_ == 1;
+    if (topLevel) {
+        execution_start_time_ = std::chrono::steady_clock::now();
+        tickBudget_ = 0;
+    }
+
+    // Push new local variable scope (YAYA: variables starting with '_' are function-local)
+    pushLocalScope();
+    struct LocalScope {
+        VM& vm;
+        ~LocalScope() { vm.popLocalScope(); }
+    } localScope{*this};
+    localScopes_.back().functionName = &functionName;
+
+    // Set _argv / _argc for this function call (now goes to local scope)
+    {
+        const int argc = static_cast<int>(args.size());
+        auto& scope = localScopes_.back().values;
+        scope.slot(kArgvId) = Value(std::move(args));
+        scope.slot(kArgcId) = Value(argc);
+    }
+
+    // Dispatch: nonoverload (or single declaration) runs only the first enabled
+    // declaration. Otherwise (YAYA overload default) every declaration runs in
+    // declaration order and their return values concatenate.
+    Value result;
+    if (enabledCount == 1 || anyNonoverload) {
+        // The declaration list can be edited by the callee (UNDEFFUNC / DICUNLOAD);
+        // keep the node alive for the duration of the call.
+        const FunctionDecl decl = *first;
+        result = executeFunctionDecl(decl);
+    } else {
+        std::vector<FunctionDecl> active;
+        for (const auto& d : decls) {
+            if (d.enabled) active.push_back(d);
+        }
+        // Overload concatenation: gather each declaration's result.
+        std::vector<Value> collected;
+        for (const auto& d : active) {
+            Value v = executeFunctionDecl(d);
+            if (!v.isVoid()) collected.push_back(v);
+            if (ctl_ == CtlStop) break;
+        }
+        // Determine target type from the first declaration.
+        const std::string& ftype0 = active.front().node ? active.front().node->functionType : "";
+        if (ftype0.find("array") != std::string::npos) {
+            // Flatten: if each overload returns an array, concat their elements.
+            std::vector<Value> flat;
+            for (const auto& v : collected) {
+                if (v.getType() == Value::Type::Array) {
+                    for (const auto& e : v.asArray()) flat.push_back(e);
+                } else {
+                    flat.push_back(v);
+                }
+            }
+            result = Value(std::move(flat));
+        } else {
+            std::string s;
+            for (const auto& v : collected) s += v.asString();
+            result = Value(std::move(s));
         }
     }
 
-    switch (node->type) {
-        case AST::NodeType::Literal: {
-            auto* lit = dynamic_cast<AST::LiteralNode*>(node.get());
-            if (lit->isString) {
-                // Interpolate embedded expressions in string literals
-                std::string interpolated = interpolateString(lit->value);
-                return Value(interpolated);
-            } else {
-                try {
-                    const std::string& s = lit->value;
-                    // Support hex literals like 0xFF / 0Xff
-                    if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-                        // Parse hex (skip 0x prefix)
-                        int v = std::stoi(s.substr(2), nullptr, 16);
-                        return Value(v);
+    // 関数内で `_argv[index] = ...` された値を、参照引数の元の格納場所へ戻す。
+    // 書き戻しはローカルスコープをまだ保持している間に行う必要がある。
+    if (!referenceArguments.empty()) {
+        const Value* found = localScopes_.back().values.find(kArgvId);
+        const Value calleeArguments = found ? *found : Value();
+        for (const auto& reference : referenceArguments) {
+            if (calleeArguments.getType() != Value::Type::Array ||
+                reference.argumentIndex >= calleeArguments.asArray().size()) {
+                continue;
+            }
+            writeReference(reference.target, calleeArguments.arrayGet(reference.argumentIndex));
+        }
+    }
+
+    // ホストの最上位呼び出しが終わったら打ち切り状態を解く（ワーカーの中断は
+    // スレッド終了まで保つ）。
+    if (topLevel && activeWorker_ == nullptr && ctl_ == CtlStop) {
+        ctl_ = CtlNone;
+        ctlValue_ = Value();
+    }
+    return result;
+}
+
+// Execute one function declaration body honoring its type modifier
+// (array/sequential/void). Used both for direct and overload calls.
+Value VM::executeFunctionDecl(const FunctionDecl& decl) {
+    if (!decl.node) return Value();
+    const auto& body = decl.node->body;
+    if (decl.node->typeFlags < 0) {
+        const std::string& ftype = decl.node->functionType;
+        int flags = 0;
+        if (ftype.find("array") != std::string::npos) flags |= 1;
+        if (ftype.find("sequential") != std::string::npos) flags |= 2;
+        if (ftype.find("void") != std::string::npos) flags |= 4;
+        decl.node->typeFlags = flags;
+    }
+    const int flags = decl.node->typeFlags;
+    const bool isArray = (flags & 1) != 0;
+    const bool isSequential = (flags & 2) != 0;
+
+    // 関数の終わりで return / break / continue を消費する（Stop は残す）。
+    auto finishControl = [this]() {
+        if (ctl_ != CtlNone && ctl_ != CtlStop) {
+            ctl_ = CtlNone;
+            ctlValue_ = Value();
+        }
+    };
+
+    if (isArray || isSequential) {
+        std::vector<Value> collected;
+        for (const auto& stmtPtr : body) {
+            const AST::Node* stmt = stmtPtr.get();
+            if (!stmt) continue;
+            tick();
+            if (ctl_ == CtlStop) break;
+            // parallel 文: 式の返す配列を個々の候補として展開（1段フラット化）
+            if (stmt->type == AST::NodeType::Parallel) {
+                const auto* par = static_cast<const AST::ParallelNode*>(stmt);
+                Value pv = exec(par->expr.get());
+                if (pv.getType() == Value::Type::Array) {
+                    for (const auto& elem : pv.asArray()) {
+                        collected.push_back(elem);
                     }
-                    // Real literal: contains a decimal point
-                    if (s.find('.') != std::string::npos) {
-                        return Value(std::stod(s));
-                    }
-                    // Decimal fallback
-                    return Value(static_cast<std::int64_t>(std::stoll(s, nullptr, 10)));
-                } catch (...) {
-                    return Value(0);
+                } else if (!pv.isVoid()) {
+                    collected.push_back(pv);
+                }
+                continue;
+            }
+            Value v = exec(stmt);
+            if (ctl_ == CtlReturn) {
+                collected.clear();
+                collected.push_back(std::move(ctlValue_));
+                break;
+            }
+            if (ctl_ != CtlNone) break;
+            if (!isOutputSuppressed(stmt) && !v.isVoid()) {
+                // YAYA の array は「出力候補をすべて結合した汎用配列」。配列の候補は
+                // 入れ子にせず要素を連結する（空配列 IARRAY は何も足さない）。
+                if (isArray && v.getType() == Value::Type::Array) {
+                    for (const auto& elem : v.asArray()) collected.push_back(elem);
+                } else {
+                    collected.push_back(std::move(v));
                 }
             }
         }
-        
+        finishControl();
+        // OUTPUTNUM() 用: この array/sequential 関数が収集した候補数を記録する。
+        lastOutputNum_ = static_cast<int>(collected.size());
+        if (isArray) {
+            return Value(std::move(collected));
+        } else {
+            std::string s;
+            for (const auto& v : collected) s += v.asString();
+            return Value(std::move(s));
+        }
+    }
+
+    Value result = executeBlock(body);
+    if (ctl_ == CtlReturn) {
+        result = std::move(ctlValue_);
+    }
+    finishControl();
+    if ((flags & 4) != 0) {
+        result = Value();
+    }
+    // OUTPUTNUM() 用: array/sequential でない通常関数は候補数1として扱う。
+    lastOutputNum_ = 1;
+    return result;
+}
+
+// ---- 実行時間の監視とスレッドの譲り合い ----
+
+void VM::slowTick() {
+    tickBudget_ = 4096;
+    if (activeWorker_ != nullptr) {
+        if (activeWorker_->stopRequested.load(std::memory_order_relaxed)) {
+            ctl_ = CtlStop;
+            return;
+        }
+        if (yieldRequested_.load(std::memory_order_relaxed) || workersWaiting_.load(std::memory_order_relaxed) > 0) {
+            workerYield();
+            if (activeWorker_ != nullptr &&
+                activeWorker_->stopRequested.load(std::memory_order_relaxed)) {
+                ctl_ = CtlStop;
+            }
+        }
+        return;
+    }
+    // タイムアウトチェック（無限ループ防止）。ホストの request 処理だけが対象。
+    if (recursion_depth_ > 0 && ctl_ != CtlStop) {
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - execution_start_time_).count();
+        // 調査用に OURIN_YAYA_TIMEOUT_MS で上書きできる。
+        static const long long limitMs = [] {
+            const char* value = std::getenv("OURIN_YAYA_TIMEOUT_MS");
+            const long long parsed = value ? std::atoll(value) : 0;
+            return parsed > 0 ? parsed : static_cast<long long>(MAX_EXECUTION_TIME_MS);
+        }();
+        if (elapsed > limitMs) {
+            std::cerr << "[VM] ERROR: Execution timeout (" << limitMs
+                      << "ms) exceeded. Aborting..." << std::endl;
+            std::string path;
+            for (const auto& scope : localScopes_) {
+                if (scope.functionName == nullptr) continue;
+                if (!path.empty()) path += " > ";
+                path += *scope.functionName;
+            }
+            std::cerr << "[VM] call path at timeout: " << path << std::endl;
+            ctl_ = CtlStop;
+        }
+    }
+}
+
+// ---- 式の評価 ----
+
+void VM::prepareLiteral(const AST::LiteralNode* lit) {
+    if (lit->isString) {
+        // Interpolate embedded expressions in string literals
+        if (lit->value.find("%(") != std::string::npos || lit->value.find("%[") != std::string::npos) {
+            lit->prepared = 2;
+            return;
+        }
+        lit->constant = std::make_shared<Value>(lit->value);
+        lit->prepared = 1;
+        return;
+    }
+    Value parsed;
+    try {
+        const std::string& s = lit->value;
+        if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+            // Support hex literals like 0xFF / 0Xff (skip 0x prefix)
+            parsed = Value(std::stoi(s.substr(2), nullptr, 16));
+        } else if (s.find('.') != std::string::npos) {
+            // Real literal: contains a decimal point
+            parsed = Value(std::stod(s));
+        } else {
+            // Decimal fallback
+            parsed = Value(static_cast<std::int64_t>(std::stoll(s, nullptr, 10)));
+        }
+    } catch (...) {
+        parsed = Value(0);
+    }
+    lit->constant = std::make_shared<Value>(std::move(parsed));
+    lit->prepared = 1;
+}
+
+bool VM::tryEvalInt(const AST::Node* node, std::int64_t& out) {
+    switch (node->type) {
+        case AST::NodeType::Literal: {
+            const auto* lit = static_cast<const AST::LiteralNode*>(node);
+            if (lit->prepared == 0) prepareLiteral(lit);
+            if (lit->prepared != 1 || !lit->constant->isInt()) return false;
+            out = lit->constant->rawInt();
+            return true;
+        }
         case AST::NodeType::Variable: {
-            auto* var = dynamic_cast<AST::VariableNode*>(node.get());
+            const auto* var = static_cast<const AST::VariableNode*>(node);
+            const Value* slot = findSlot(var->name, var->cache);
+            if (!slot || !slot->isInt()) {
+                // 未定義・void は後で整数になりうるので、型が違う場合だけ「向かない式」と数える。
+                if (slot && !slot->isVoid()) intFailHard_ = true;
+                return false;
+            }
+            out = slot->rawInt();
+            return true;
+        }
+        case AST::NodeType::ArrayAccess: {
+            const auto* access = static_cast<const AST::ArrayAccessNode*>(node);
+            std::int64_t index = 0;
+            if (!tryEvalInt(access->index.get(), index)) return false;
+            const Value* root = findSlot(access->arrayName, access->cache);
+            if (!root || !root->isArray()) {
+                if (root && !root->isVoid()) intFailHard_ = true;
+                return false;
+            }
+            const Value* element = root->arrayPtr(static_cast<size_t>(static_cast<int>(index)));
+            if (!element || !element->isInt()) {
+                if (element && !element->isVoid()) intFailHard_ = true;
+                return false;
+            }
+            out = element->rawInt();
+            return true;
+        }
+        case AST::NodeType::BinaryOp: {
+            const auto* bin = static_cast<const AST::BinaryOpNode*>(node);
+            if (bin->opcode < 0) bin->opcode = classifyBinOp(bin->op);
+            std::int64_t a = 0;
+            std::int64_t b = 0;
+            if (!tryEvalInt(bin->left.get(), a) || !tryEvalInt(bin->right.get(), b)) return false;
+            return intBinary(bin->opcode, a, b, out);
+        }
+        case AST::NodeType::UnaryOp: {
+            const auto* unary = static_cast<const AST::UnaryOpNode*>(node);
+            if (unary->opcode < 0) unary->opcode = classifyUnOp(unary->op);
+            std::int64_t a = 0;
+            if (unary->opcode == U_Not) {
+                if (!tryEvalInt(unary->operand.get(), a)) return false;
+                out = (a == 0);
+                return true;
+            }
+            if (unary->opcode == U_Neg) {
+                if (!tryEvalInt(unary->operand.get(), a)) return false;
+                out = (a == std::numeric_limits<std::int64_t>::min()) ? a : -a;
+                return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+const Value* VM::peek(const AST::Node* node) {
+    switch (node->type) {
+        case AST::NodeType::Literal: {
+            const auto* lit = static_cast<const AST::LiteralNode*>(node);
+            if (lit->prepared == 0) prepareLiteral(lit);
+            return lit->prepared == 1 ? lit->constant.get() : nullptr;
+        }
+        case AST::NodeType::Variable: {
+            const auto* var = static_cast<const AST::VariableNode*>(node);
+            const Value* slot = findSlot(var->name, var->cache);
+            return (slot && !slot->isVoid()) ? slot : nullptr;
+        }
+        case AST::NodeType::ArrayAccess: {
+            const auto* access = static_cast<const AST::ArrayAccessNode*>(node);
+            if (!wantsIntAttempt(access->indexHint, access->index.get())) return nullptr;
+            std::int64_t index = 0;
+            if (!tryEvalInt(access->index.get(), index)) return nullptr;
+            const Value* root = findSlot(access->arrayName, access->cache);
+            if (!root || !root->isArray()) return nullptr;
+            const Value* element = root->arrayPtr(static_cast<size_t>(static_cast<int>(index)));
+            return element ? element : &voidValue();
+        }
+        default:
+            return nullptr;
+    }
+}
+
+bool VM::execBool(const AST::Node* node) {
+    if (!node) return false;
+    if (node->type == AST::NodeType::BinaryOp) {
+        const auto* bin = static_cast<const AST::BinaryOpNode*>(node);
+        if (wantsIntAttempt(bin->intHint, node)) {
+            std::int64_t value = 0;
+            intFailHard_ = false;
+            if (tryEvalInt(node, value)) return value != 0;
+            noteIntFailure(bin->intHint, intFailHard_);
+        }
+    } else if (const Value* direct = peek(node)) {
+        return direct->toBool();
+    }
+    return exec(node).toBool();
+}
+
+Value VM::binaryOp(int opcode, const Value& left, const Value& right) {
+    if (left.isInt() && right.isInt()) {
+        std::int64_t out = 0;
+        if (intBinary(opcode, left.rawInt(), right.rawInt(), out)) return Value(out);
+    }
+    switch (opcode) {
+        case B_Add: return left + right;
+        case B_Sub: return left - right;
+        case B_Mul: return left * right;
+        case B_Div: return left / right;
+        case B_Mod: return left % right;
+        case B_Eq: return Value(left == right ? 1 : 0);
+        case B_Ne: return Value(left != right ? 1 : 0);
+        case B_Lt: return Value(left < right ? 1 : 0);
+        case B_Gt: return Value(left > right ? 1 : 0);
+        case B_Le: return Value(left <= right ? 1 : 0);
+        case B_Ge: return Value(left >= right ? 1 : 0);
+        case B_And: return Value(left.toBool() && right.toBool() ? 1 : 0);
+        case B_Or: return Value(left.toBool() || right.toBool() ? 1 : 0);
+        // '&' is integer bitwise-AND (per Ourin/YAYA spec: BitwiseAnd)
+        case B_BitAnd: return Value(left.asInt() & right.asInt());
+        case B_In: {
+            // String contains check: "substring" _in_ "full string"
+            // or array contains check: "value" _in_ array
+            if (right.getType() == Value::Type::Array) {
+                for (const auto& elem : right.asArray()) {
+                    if (elem == left) return Value(1);
+                }
+                return Value(0);
+            }
+            const std::string haystack = right.asString();
+            const std::string needle = left.asString();
+            return Value(haystack.find(needle) != std::string::npos ? 1 : 0);
+        }
+        default:
+            return Value();
+    }
+}
+
+Value VM::evaluateBinaryOp(const std::string& op, const Value& left, const Value& right) {
+    return binaryOp(classifyBinOp(op), left, right);
+}
+
+Value VM::evaluateUnaryOp(const std::string& op, const Value& operand) {
+    if (op == "!") return Value(!operand.toBool() ? 1 : 0);
+    if (op == "-") {
+        if (operand.isReal()) return Value(-operand.asReal());
+        const auto integer = operand.asInt64();
+        // Match YAYA's 64-bit wrap at the only signed value whose negation is out of range.
+        if (integer == std::numeric_limits<std::int64_t>::min()) return Value(integer);
+        return Value(-integer);
+    }
+    // 前置 '&'（YAYA 参照演算子）: 汎用フォールバック。
+    // 真の参照渡しは Call サイトで tryResolveReference 経由で解決し、参照を取る
+    // ビルトイン（E.Swap 等）が in-place で格納場所へ書き戻す。ここに到達するのは
+    // 「参照を受け取らない関数へ &x を渡した」等のケースで、値渡し（恒等）が正しい挙動。
+    if (op == "&") return operand;
+    return Value();
+}
+
+Value VM::execArrayAccess(const AST::ArrayAccessNode* access) {
+    Value indexValue;
+    std::int64_t index64 = 0;
+    bool indexIsInt = false;
+    if (wantsIntAttempt(access->indexHint, access->index.get())) {
+        intFailHard_ = false;
+        indexIsInt = tryEvalInt(access->index.get(), index64);
+        if (!indexIsInt) noteIntFailure(access->indexHint, intFailHard_);
+    }
+    if (!indexIsInt) {
+        indexValue = exec(access->index.get());
+        if (indexValue.isInt()) {
+            indexIsInt = true;
+            index64 = indexValue.rawInt();
+        }
+    }
+    const int index = indexIsInt ? static_cast<int>(index64) : indexValue.asInt();
+
+    // The framework stores parsed Reference* headers in the global
+    // `reference` array. Prefer that variable; `references_` is only
+    // the direct-call fallback used by simple dictionaries without a
+    // framework. This also prevents reference[0] from exposing the
+    // raw request string and recursively feeding dynamic EVAL calls.
+    const Value* root = findSlot(access->arrayName, access->cache);
+    Value fallback;
+    if (!root && !(access->cache.isLocalName && !localScopes_.empty())) {
+        const auto extended = extendedSaoriValueIndex(access->arrayName);
+        if (extended && *extended < saoriValueex_.size() &&
+            functions_.find(access->arrayName) == functions_.end()) {
+            fallback = saoriValueex_[*extended];
+            root = &fallback;
+        }
+    }
+    if (root) {
+        switch (root->getType()) {
+            case Value::Type::Array: {
+                const Value* element = root->arrayPtr(static_cast<size_t>(index));
+                return element ? *element : Value();
+            }
+            case Value::Type::Dictionary: {
+                const Value* element = indexIsInt ? root->dictFind(Value(index64))
+                                                  : root->dictFind(indexValue);
+                return element ? *element : Value();
+            }
+            case Value::Type::String:
+                return pseudoArrayElement(root->rawString(), variableDelimiter(access->arrayName),
+                                          indexIsInt ? index64 : indexValue.asInt64());
+            default:
+                break;
+        }
+    }
+
+    if (access->arrayName == "reference" &&
+        index >= 0 && index < static_cast<int>(references_.size())) {
+        return references_[static_cast<size_t>(index)];
+    }
+
+    // 変数が無く関数名なら、裸の関数名と同じく引数なしで呼んで添字を取る
+    // （YAYA では `GETTIME[4]` のように関数の戻り値へ直接添字を付けられる）。
+    if (!root || root->isVoid()) {
+        resolveCall(access->arrayName, access->callCache);
+        if (access->callCache.builtin || access->callCache.decls) {
+            Value result = execute(access->arrayName, {});
+            if (result.getType() == Value::Type::Array) {
+                return result.arrayGet(static_cast<size_t>(index));
+            }
+            if (result.getType() == Value::Type::Dictionary) {
+                const Value* element = indexIsInt ? result.dictFind(Value(index64))
+                                                  : result.dictFind(indexValue);
+                return element ? *element : Value();
+            }
+        }
+    }
+
+    return Value();
+}
+
+Value VM::exec(const AST::Node* node) {
+    if (!node) return Value();
+
+    switch (node->type) {
+        case AST::NodeType::Literal: {
+            const auto* lit = static_cast<const AST::LiteralNode*>(node);
+            if (lit->prepared == 0) prepareLiteral(lit);
+            if (lit->prepared == 1) return *lit->constant;
+            return Value(interpolateString(lit->value));
+        }
+
+        case AST::NodeType::Variable: {
+            const auto* var = static_cast<const AST::VariableNode*>(node);
             // First try as a variable
-            Value val = getVariable(var->name);
-            if (!val.isVoid()) {
-                return val;
+            const Value* slot = findSlot(var->name, var->cache);
+            if (slot) {
+                if (!slot->isVoid()) return *slot;
+            } else if (!(var->cache.isLocalName && !localScopes_.empty())) {
+                const auto index = extendedSaoriValueIndex(var->name);
+                if (index && *index < saoriValueex_.size() &&
+                    functions_.find(var->name) == functions_.end()) {
+                    const Value& extra = saoriValueex_[*index];
+                    if (!extra.isVoid()) return extra;
+                }
             }
             // If variable doesn't exist, try as a function call (YAYA allows bare function names)
-            if (functions_.find(var->name) != functions_.end() || builtins_.find(var->name) != builtins_.end()) {
-                return execute(var->name, {});
+            resolveCall(var->name, var->callCache);
+            if (var->callCache.builtin) {
+                static const std::vector<Value> noArgs;
+                return (*static_cast<const BuiltinFn*>(var->callCache.builtin))(noArgs);
+            }
+            if (var->callCache.decls) {
+                return callUser(var->name, *static_cast<std::vector<FunctionDecl>*>(var->callCache.decls), {});
             }
             return Value();
         }
-        
+
         case AST::NodeType::BinaryOp: {
-            auto* binOp = dynamic_cast<AST::BinaryOpNode*>(node.get());
-            auto left = executeNode(binOp->left);
-            auto right = executeNode(binOp->right);
-            return evaluateBinaryOp(binOp->op, left, right);
+            const auto* bin = static_cast<const AST::BinaryOpNode*>(node);
+            if (bin->opcode < 0) bin->opcode = classifyBinOp(bin->op);
+            if (wantsIntAttempt(bin->intHint, node)) {
+                std::int64_t value = 0;
+                intFailHard_ = false;
+                if (tryEvalInt(node, value)) return Value(value);
+                noteIntFailure(bin->intHint, intFailHard_);
+            }
+            const AST::Node* leftNode = bin->left.get();
+            const AST::Node* rightNode = bin->right.get();
+            if (!leftNode || !rightNode) {
+                Value left = exec(leftNode);
+                Value right = exec(rightNode);
+                return binaryOp(bin->opcode, left, right);
+            }
+            // 両辺とも副作用なしで参照できるなら、値をコピーせずに演算する。
+            if (const Value* left = peek(leftNode)) {
+                if (const Value* right = peek(rightNode)) {
+                    return binaryOp(bin->opcode, *left, *right);
+                }
+                // 右辺の評価が左辺の変数を書き換えうるので、左辺は先に複製する。
+                const Value leftCopy = *left;
+                const Value right = exec(rightNode);
+                return binaryOp(bin->opcode, leftCopy, right);
+            }
+            const Value left = exec(leftNode);
+            if (const Value* right = peek(rightNode)) {
+                return binaryOp(bin->opcode, left, *right);
+            }
+            const Value right = exec(rightNode);
+            return binaryOp(bin->opcode, left, right);
         }
-        
+
         case AST::NodeType::UnaryOp: {
-            auto* unOp = dynamic_cast<AST::UnaryOpNode*>(node.get());
-            auto operand = executeNode(unOp->operand);
-            return evaluateUnaryOp(unOp->op, operand);
+            const auto* unary = static_cast<const AST::UnaryOpNode*>(node);
+            if (unary->opcode < 0) unary->opcode = classifyUnOp(unary->op);
+            const Value operand = exec(unary->operand.get());
+            switch (unary->opcode) {
+                case U_Not:
+                    return Value(!operand.toBool() ? 1 : 0);
+                case U_Neg: {
+                    if (operand.isReal()) return Value(-operand.asReal());
+                    const auto integer = operand.asInt64();
+                    if (integer == std::numeric_limits<std::int64_t>::min()) return Value(integer);
+                    return Value(-integer);
+                }
+                case U_Ref:
+                    return operand;
+                default:
+                    return Value();
+            }
         }
-        
+
         case AST::NodeType::Ternary: {
-            auto* ternary = dynamic_cast<AST::TernaryNode*>(node.get());
-            auto condition = executeNode(ternary->condition);
-            if (condition.toBool()) {
-                return executeNode(ternary->trueBranch);
-            } else {
-                return executeNode(ternary->falseBranch);
+            const auto* ternary = static_cast<const AST::TernaryNode*>(node);
+            if (execBool(ternary->condition.get())) {
+                return exec(ternary->trueBranch.get());
             }
+            return exec(ternary->falseBranch.get());
         }
-        
+
         case AST::NodeType::Assignment: {
-            auto* assign = dynamic_cast<AST::AssignmentNode*>(node.get());
-            auto value = executeNode(assign->value);
-            if (assign->variableName.find("SHIORI3FW") == 0) {
-                std::cerr << "[VM::assign] " << assign->variableName << " = \"" << value.asString().substr(0, 50) << "\"" << std::endl;
-            }
-            setVariable(assign->variableName, value);
+            const auto* assign = static_cast<const AST::AssignmentNode*>(node);
+            Value value = exec(assign->value.get());
+            makeSlot(assign->variableName, assign->cache) = value;
             return value;
         }
-        
+
         case AST::NodeType::If: {
-            auto* ifNode = dynamic_cast<AST::IfNode*>(node.get());
-            auto condition = executeNode(ifNode->condition);
-            if (condition.toBool()) {
+            const auto* ifNode = static_cast<const AST::IfNode*>(node);
+            if (execBool(ifNode->condition.get())) {
                 return executeBlock(ifNode->thenBody);
-            } else {
-                return executeBlock(ifNode->elseBody);
             }
+            if (ifNode->elseBody.empty()) return Value();
+            return executeBlock(ifNode->elseBody);
         }
 
         case AST::NodeType::Parallel: {
@@ -1079,8 +1837,8 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
             // （array/sequential 関数の候補収集は executeFunctionDecl 側で展開する）
             // 本家 YAYA の {a,b,c} ランダム選択構文に相当するため、選ばれたインデックスを
             // LSO() 用に記録する。
-            auto* par = dynamic_cast<AST::ParallelNode*>(node.get());
-            Value v = executeNode(par->expr);
+            const auto* par = static_cast<const AST::ParallelNode*>(node);
+            Value v = exec(par->expr.get());
             if (v.getType() == Value::Type::Array) {
                 const auto& arr = v.asArray();
                 if (arr.empty()) return Value();
@@ -1091,405 +1849,147 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
             }
             return v;
         }
-        
+
         case AST::NodeType::While: {
-            auto* whileNode = dynamic_cast<AST::WhileNode*>(node.get());
+            const auto* whileNode = static_cast<const AST::WhileNode*>(node);
             Value result;
-            while (executeNode(whileNode->condition).toBool()) {
-                try {
-                    result = executeBlock(whileNode->body);
-                } catch (const ContinueException&) {
+            for (;;) {
+                tick();
+                if (ctl_ == CtlStop) return Value();
+                if (!execBool(whileNode->condition.get())) break;
+                Value bodyValue = executeBlock(whileNode->body);
+                if (ctl_ == CtlNone) {
+                    result = std::move(bodyValue);
                     continue;
-                } catch (const BreakException& control) {
-                    if (!control.output.isVoid()) result = control.output;
+                }
+                if (ctl_ == CtlContinue) {
+                    ctl_ = CtlNone;
+                    continue;
+                }
+                if (ctl_ == CtlBreak) {
+                    ctl_ = CtlNone;
+                    if (!ctlValue_.isVoid()) result = std::move(ctlValue_);
+                    ctlValue_ = Value();
                     break;
                 }
+                return Value(); // return / stop は外へ伝える
             }
             return result;
         }
 
         case AST::NodeType::For: {
-            auto* forNode = dynamic_cast<AST::ForNode*>(node.get());
+            const auto* forNode = static_cast<const AST::ForNode*>(node);
             Value result;
             // Run the initializer once.
-            if (forNode->init) executeNode(forNode->init);
-            // Missing condition is treated as always true.
-            while (!forNode->cond || executeNode(forNode->cond).toBool()) {
-                try {
-                    result = executeBlock(forNode->body);
-                } catch (const ContinueException&) {
-                    // fall through to increment
-                } catch (const BreakException& control) {
-                    if (!control.output.isVoid()) result = control.output;
-                    break;
+            if (forNode->init) {
+                if (forNode->init->type == AST::NodeType::Call) {
+                    (void)execCall(static_cast<const AST::CallNode*>(forNode->init.get()), false);
+                } else {
+                    (void)exec(forNode->init.get());
                 }
-                if (forNode->incr) executeNode(forNode->incr);
+            }
+            for (;;) {
+                tick();
+                if (ctl_ == CtlStop) return Value();
+                // Missing condition is treated as always true.
+                if (forNode->cond && !execBool(forNode->cond.get())) break;
+                Value bodyValue = executeBlock(forNode->body);
+                if (ctl_ == CtlNone) {
+                    result = std::move(bodyValue);
+                } else if (ctl_ == CtlContinue) {
+                    ctl_ = CtlNone; // fall through to increment
+                } else if (ctl_ == CtlBreak) {
+                    ctl_ = CtlNone;
+                    if (!ctlValue_.isVoid()) result = std::move(ctlValue_);
+                    ctlValue_ = Value();
+                    break;
+                } else {
+                    return Value();
+                }
+                if (forNode->incr) {
+                    if (forNode->incr->type == AST::NodeType::Call) {
+                        (void)execCall(static_cast<const AST::CallNode*>(forNode->incr.get()), false);
+                    } else {
+                        (void)exec(forNode->incr.get());
+                    }
+                }
             }
             return result;
         }
 
         case AST::NodeType::Foreach: {
-            auto* feNode = dynamic_cast<AST::ForeachNode*>(node.get());
+            const auto* feNode = static_cast<const AST::ForeachNode*>(node);
             Value result;
-            Value arrayVal = executeNode(feNode->arrayExpr);
+            Value arrayVal = exec(feNode->arrayExpr.get());
             if (arrayVal.getType() == Value::Type::String) {
+                const std::string* delimiter = nullptr;
+                if (feNode->arrayExpr->type == AST::NodeType::Variable) {
+                    delimiter = configuredDelimiter(
+                        static_cast<const AST::VariableNode*>(feNode->arrayExpr.get())->name);
+                } else if (feNode->arrayExpr->type == AST::NodeType::ArrayAccess) {
+                    delimiter = configuredDelimiter(
+                        static_cast<const AST::ArrayAccessNode*>(feNode->arrayExpr.get())->arrayName);
+                }
                 std::vector<Value> elements;
-                for (const auto& part : splitPseudoArray(arrayVal.asString(), arrayDelimiter_)) {
+                for (const auto& part : splitPseudoArray(arrayVal.asString(), delimiter ? *delimiter : arrayDelimiter_)) {
                     elements.emplace_back(part);
                 }
-                arrayVal = Value(elements);
+                arrayVal = Value(std::move(elements));
+            } else if (arrayVal.getType() == Value::Type::Dictionary) {
+                // ハッシュは値をキー順に列挙する。
+                const auto& dict = arrayVal.asDict();
+                std::vector<Value> elements;
+                for (const auto* key : Value::sortedHashKeys(dict)) {
+                    elements.push_back(dict.at(*key));
+                }
+                arrayVal = Value(std::move(elements));
             }
             if (arrayVal.getType() == Value::Type::Array) {
-                const auto& arr = arrayVal.asArray();
-                // Snapshot elements so mutation of the source array mid-loop is safe.
-                std::vector<Value> elems(arr.begin(), arr.end());
-                for (const auto& elem : elems) {
-                    setVariable(feNode->varName, elem);
-                    try {
-                        result = executeBlock(feNode->body);
-                    } catch (const ContinueException&) {
+                // arrayVal holds its own reference to the element storage, so mutation of
+                // the source variable mid-loop cannot invalidate the iteration.
+                const auto& elems = arrayVal.asArray();
+                for (size_t position = 0; position < elems.size(); ++position) {
+                    tick();
+                    if (ctl_ == CtlStop) return Value();
+                    makeSlot(feNode->varName, feNode->cache) = elems[position];
+                    Value bodyValue = executeBlock(feNode->body);
+                    if (ctl_ == CtlNone) {
+                        result = std::move(bodyValue);
                         continue;
-                    } catch (const BreakException& control) {
-                        if (!control.output.isVoid()) result = control.output;
+                    }
+                    if (ctl_ == CtlContinue) {
+                        ctl_ = CtlNone;
+                        continue;
+                    }
+                    if (ctl_ == CtlBreak) {
+                        ctl_ = CtlNone;
+                        if (!ctlValue_.isVoid()) result = std::move(ctlValue_);
+                        ctlValue_ = Value();
                         break;
                     }
+                    return Value();
                 }
             }
             return result;
         }
-        
-        case AST::NodeType::Call: {
-            auto* call = dynamic_cast<AST::CallNode*>(node.get());
-            
-            // Handle special array operations
-            if (call->functionName == "__array_literal__") {
-                // Create an array from the arguments
-                std::vector<Value> elements;
-                for (const auto& argNode : call->arguments) {
-                    elements.push_back(executeNode(argNode));
-                }
-                return Value(elements);
-            }
-            
-            if (call->functionName == "__array_concat_assign__") {
-                // Array concatenation assignment: var ,= value
-                if (call->arguments.size() >= 2) {
-                    auto* varNode = dynamic_cast<AST::VariableNode*>(call->arguments[0].get());
-                    if (varNode) {
-                        Value currentValue = getVariable(varNode->name);
-                        Value newValue = executeNode(call->arguments[1]);
-                        
-                        // If current value is not an array, make it one
-                        if (currentValue.getType() != Value::Type::Array) {
-                            currentValue = Value(std::vector<Value>());
-                        }
-                        
-                        // Concatenate
-                        currentValue.arrayConcat(newValue);
-                        setVariable(varNode->name, currentValue);
-                        return currentValue;
-                    }
-                }
-                return Value();
-            }
 
-            // Range/slice and string pseudo-array access: __range__(base, start, end[, delimiter])
-            // YAYA syntax supports both:
-            //   str[start, end]              -> inclusive code-point/array range
-            //   str[index, "delimiter"]      -> delimiter-split pseudo-array element
-            //   str[start, end, "delimiter"] -> delimiter-split range joined by delimiter
-            // Bounds are clamped for safety; a negative start is treated as 0 and an end past
-            // the size is treated as the last index.
-            if (call->functionName == "__range__") {
-                if (call->arguments.size() == 3 || call->arguments.size() == 4) {
-                    Value base = executeNode(call->arguments[0]);
-                    int start = executeNode(call->arguments[1]).asInt();
-                    Value endValue = executeNode(call->arguments[2]);
+        case AST::NodeType::Call:
+            return execCall(static_cast<const AST::CallNode*>(node), true);
 
-                    // In YAYA, a string in the second bracket position is a delimiter,
-                    // not a numeric range endpoint. This is used by the SHIORI framework
-                    // itself (`_line[0, " SHIORI"]`) to split request lines.
-                    if (base.getType() == Value::Type::String &&
-                        endValue.getType() == Value::Type::String) {
-                        std::string delimiter = endValue.asString();
-                        if (call->arguments.size() == 4) {
-                            // The explicit third argument is the delimiter for a range.
-                            delimiter = executeNode(call->arguments[3]).asString();
-                        }
-                        if (delimiter.empty()) delimiter = arrayDelimiter_;
+        case AST::NodeType::ArrayAccess:
+            return execArrayAccess(static_cast<const AST::ArrayAccessNode*>(node));
 
-                        const auto parts = splitPseudoArray(base.asString(), delimiter);
-                        if (call->arguments.size() == 3) {
-                            return (start >= 0 && start < static_cast<int>(parts.size()))
-                                ? Value(parts[static_cast<size_t>(start)])
-                                : Value(std::string());
-                        }
-                    }
-
-                    int end = endValue.asInt();
-
-                    if (base.getType() == Value::Type::String) {
-                        if (call->arguments.size() == 4) {
-                            const Value delimiterValue = executeNode(call->arguments[3]);
-                            std::string delimiter = delimiterValue.asString();
-                            if (delimiter.empty()) delimiter = arrayDelimiter_;
-                            const auto parts = splitPseudoArray(base.asString(), delimiter);
-                            if (start < 0) start = 0;
-                            if (end < 0) return Value(std::string());
-                            if (end < start) std::swap(start, end);
-                            if (end >= static_cast<int>(parts.size())) {
-                                end = static_cast<int>(parts.size()) - 1;
-                            }
-                            if (end < start) return Value(std::string());
-                            std::string joined;
-                            for (int i = start; i <= end; ++i) {
-                                if (!joined.empty()) joined += delimiter;
-                                joined += parts[static_cast<size_t>(i)];
-                            }
-                            return Value(joined);
-                        }
-                        // UTF-8-safe: slice by code points so CJK ranges are not cut mid-byte.
-                        std::vector<uint32_t> cps = decodeUtf8(base.asString());
-                        if (start < 0) start = 0;
-                        if (end < 0) return Value(std::string(""));
-                        if (end < start) std::swap(start, end);
-                        if (end >= static_cast<int>(cps.size())) end = static_cast<int>(cps.size()) - 1;
-                        if (end < start) return Value(std::string(""));
-                        return Value(utf8Slice(cps, static_cast<size_t>(start),
-                                               static_cast<size_t>(end - start + 1)));
-                    }
-                    if (base.getType() == Value::Type::Array) {
-                        const auto& arr = base.asArray();
-                        if (start < 0) start = 0;
-                        if (end < 0) return Value(std::vector<Value>());
-                        if (end < start) std::swap(start, end);
-                        if (end >= static_cast<int>(arr.size())) end = static_cast<int>(arr.size()) - 1;
-                        std::vector<Value> sub;
-                        for (int i = start; i <= end; i++) sub.push_back(arr[i]);
-                        return Value(sub);
-                    }
-                }
-                return Value();
-            }
-
-            // Generic indexing on any expression: __index__(base, index)
-            if (call->functionName == "__index__") {
-                if (call->arguments.size() == 2) {
-                    Value base = executeNode(call->arguments[0]);
-                    Value idxV = executeNode(call->arguments[1]);
-                    int idx = idxV.asInt();
-
-                    if (base.getType() == Value::Type::Array) {
-                        return base.arrayGet(idx);
-                    }
-
-                    // Special handling if base was a variable named 'reference'
-                    if (auto* varNode = dynamic_cast<AST::VariableNode*>(call->arguments[0].get())) {
-                        if (varNode->name == "reference") {
-                            if (idx >= 0 && idx < static_cast<int>(references_.size())) {
-                                return references_[idx];
-                            }
-                            return Value();
-                        }
-                    }
-
-                    return Value();
-                }
-                return Value();
-            }
-            
-            // Increment / decrement: __postinc__, __postdec__, __preinc__, __predec__
-            // Mutate the operand variable and return the appropriate value.
-            static const std::set<std::string> incdecOps = {
-                "__postinc__", "__postdec__", "__preinc__", "__predec__"
-            };
-            if (incdecOps.count(call->functionName) && call->arguments.size() == 1) {
-                // Operand must be a plain variable to mutate; otherwise safe no-op.
-                auto* var = dynamic_cast<AST::VariableNode*>(call->arguments[0].get());
-                if (!var) {
-                    return executeNode(call->arguments[0]);
-                }
-                Value preVal = getVariable(var->name);
-                int delta = (call->functionName == "__postinc__" ||
-                             call->functionName == "__preinc__") ? 1 : -1;
-                Value newVal = evaluateBinaryOp("+", preVal, Value(delta));
-                setVariable(var->name, newVal);
-                bool isPost = (call->functionName == "__postinc__" ||
-                               call->functionName == "__postdec__");
-                return isPost ? preVal : newVal;
-            }
-
-            // Range/slice lvalue assignment: arr[start, end] = rhs / arr[start, end] ,= rhs.
-            // The inclusive interval [start, end] is spliced (array RHS) or replaced (scalar RHS
-            // keeps the first element and drops the rest); an empty array RHS removes the interval.
-            // A non-array target is left untouched (safe no-op, mirroring Value::arraySet).
-            if ((call->functionName == "__range_assign__" ||
-                 call->functionName == "__range_concat_assign__") &&
-                call->arguments.size() == 4) {
-                auto* var = dynamic_cast<AST::VariableNode*>(call->arguments[0].get());
-                if (var) {
-                    int start = executeNode(call->arguments[1]).asInt();
-                    int end   = executeNode(call->arguments[2]).asInt();
-                    Value rhs = executeNode(call->arguments[3]);
-                    Value arr = getVariable(var->name);
-                    if (arr.getType() != Value::Type::Array) {
-                        return Value();
-                    }
-                    if (call->functionName == "__range_assign__") {
-                        rangeAssignArray(arr, start, end, rhs);
-                    } else {
-                        rangeConcatAssignArray(arr, start, end, rhs);
-                    }
-                    setVariable(var->name, arr);
-                    return arr;
-                }
-                return Value();
-            }
-
-            // Assignment operators: __assign__, __plus_assign__, etc.
-            static const std::set<std::string> assignOps = {
-                "__assign__", "__plus_assign__", "__minus_assign__",
-                "__star_assign__", "__slash_assign__", "__percent_assign__",
-                "__concat_assign__"
-            };
-            if (assignOps.count(call->functionName) &&
-                call->arguments.size() == 2) {
-                auto rhs = executeNode(call->arguments[1]);
-
-                // Determine target variable name from LHS AST node
-                std::string varName;
-                int arrayIdx = -1;
-                if (auto* var = dynamic_cast<AST::VariableNode*>(call->arguments[0].get())) {
-                    varName = var->name;
-                } else if (auto* acc = dynamic_cast<AST::ArrayAccessNode*>(call->arguments[0].get())) {
-                    varName = acc->arrayName;
-                    arrayIdx = executeNode(acc->index).asInt();
-                }
-
-                if (!varName.empty()) {
-                    if (call->functionName == "__assign__") {
-                        if (arrayIdx >= 0) {
-                            Value arr = getVariable(varName);
-                            arr.arraySet(arrayIdx, rhs);
-                            setVariable(varName, arr);
-                        } else {
-                            setVariable(varName, rhs);
-                        }
-                        return rhs;
-                    }
-                    // Compound assignments
-                    Value current = (arrayIdx >= 0) ? getVariable(varName).arrayGet(arrayIdx) : getVariable(varName);
-                    Value result;
-                    if (call->functionName == "__plus_assign__") {
-                        result = evaluateBinaryOp("+", current, rhs);
-                    } else if (call->functionName == "__minus_assign__") {
-                        result = evaluateBinaryOp("-", current, rhs);
-                    } else if (call->functionName == "__star_assign__") {
-                        result = evaluateBinaryOp("*", current, rhs);
-                    } else if (call->functionName == "__slash_assign__") {
-                        result = evaluateBinaryOp("/", current, rhs);
-                    } else if (call->functionName == "__percent_assign__") {
-                        result = evaluateBinaryOp("%", current, rhs);
-                    } else if (call->functionName == "__concat_assign__") {
-                        // YAYA ,= operator: array append or string concat
-                        if (current.getType() == Value::Type::Array) {
-                            current.arrayConcat(rhs);
-                            result = current;
-                        } else {
-                            result = Value(current.asString() + rhs.asString());
-                        }
-                    } else {
-                        result = rhs;
-                    }
-                    if (arrayIdx >= 0) {
-                        Value arr = getVariable(varName);
-                        arr.arraySet(arrayIdx, result);
-                        setVariable(varName, arr);
-                    } else {
-                        setVariable(varName, result);
-                    }
-                    return result;
-                }
-                return Value();
-            }
-
-            // E.Swap(&a, &b): YAYA の参照渡し（&）で2つの変数/配列要素を in-place 交換する。
-            // 両引数が前置 '&' の参照であれば元の格納場所へ書き戻す。E.Swap は void。
-            if (call->functionName == "E.Swap" && call->arguments.size() == 2) {
-                auto refA = tryResolveReference(call->arguments[0]);
-                auto refB = tryResolveReference(call->arguments[1]);
-                if (refA && refB) {
-                    Value va = readReference(*refA);
-                    Value vb = readReference(*refB);
-                    writeReference(*refA, vb);
-                    writeReference(*refB, va);
-                }
-                return Value();
-            }
-
-            // 通常の関数呼び出し。前置 '&' の引数は値を渡した後、呼び出し先の
-            // `_argv[index]` を呼び出し元の格納場所へ書き戻す参照フレームを作る。
-            std::vector<Value> args;
-            std::vector<ReferenceArgument> referenceArguments;
-            for (size_t index = 0; index < call->arguments.size(); ++index) {
-                const auto& argNode = call->arguments[index];
-                if (auto reference = tryResolveReference(argNode)) {
-                    args.push_back(readReference(*reference));
-                    referenceArguments.push_back(ReferenceArgument{index, *reference});
-                } else {
-                    args.push_back(executeNode(argNode));
-                }
-            }
-            if (!referenceArguments.empty()) {
-                pendingReferenceArguments_.push_back(std::move(referenceArguments));
-            }
-            return execute(call->functionName, args);
-        }
-        
-        case AST::NodeType::ArrayAccess: {
-            auto* access = dynamic_cast<AST::ArrayAccessNode*>(node.get());
-            auto indexVal = executeNode(access->index);
-            int index = indexVal.asInt();
-            
-            // The framework stores parsed Reference* headers in the global
-            // `reference` array. Prefer that variable; `references_` is only
-            // the direct-call fallback used by simple dictionaries without a
-            // framework. This also prevents reference[0] from exposing the
-            // raw request string and recursively feeding dynamic EVAL calls.
-            Value arrayVar = getVariable(access->arrayName);
-            if (arrayVar.getType() == Value::Type::Array) {
-                return arrayVar.arrayGet(index);
-            }
-
-            if (access->arrayName == "reference" &&
-                index >= 0 && index < static_cast<int>(references_.size())) {
-                return references_[index];
-            }
-
-            // 変数が無く関数名なら、裸の関数名と同じく引数なしで呼んで添字を取る
-            // （YAYA では `GETTIME[4]` のように関数の戻り値へ直接添字を付けられる）。
-            if (arrayVar.isVoid() &&
-                (functions_.find(access->arrayName) != functions_.end() ||
-                 builtins_.find(access->arrayName) != builtins_.end())) {
-                Value result = execute(access->arrayName, {});
-                if (result.getType() == Value::Type::Array) {
-                    return result.arrayGet(index);
-                }
-            }
-
-            return Value();
-        }
-        
         case AST::NodeType::Switch: {
-            auto* switchNode = dynamic_cast<AST::SwitchNode*>(node.get());
-            const auto index = executeNode(switchNode->expression).asInt64();
+            const auto* switchNode = static_cast<const AST::SwitchNode*>(node);
+            const auto index = exec(switchNode->expression.get()).asInt64();
             if (index < 0) return Value();
 
             const auto position = static_cast<size_t>(index);
             Value result;
             for (const auto& area : switchNode->areas) {
                 if (position >= area.size()) continue;
-                auto value = executeNode(area[position]);
+                auto value = exec(area[position].get());
+                if (ctl_ != CtlNone) return Value();
                 if (value.isVoid()) continue;
                 if (result.isVoid()) {
                     result = std::move(value);
@@ -1504,13 +2004,20 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
             // YAYA case/when: evaluate the case expression EXACTLY ONCE, then run the
             // first 'when' clause whose match values contain an equal value. If none match,
             // run the 'others'/'default' fallback. Non-selected bodies must not execute.
-            auto* caseNode = dynamic_cast<AST::CaseNode*>(node.get());
-            Value testValue = executeNode(caseNode->expression);
+            const auto* caseNode = static_cast<const AST::CaseNode*>(node);
+            const Value testValue = exec(caseNode->expression.get());
 
             for (const auto& clause : caseNode->whenClauses) {
                 bool matched = false;
                 for (const auto& mv : clause->matchValues) {
-                    Value mvValue = executeNode(mv);
+                    if (const Value* direct = peek(mv.get())) {
+                        if (testValue == *direct) {
+                            matched = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    const Value mvValue = exec(mv.get());
                     if (testValue == mvValue) {
                         matched = true;
                         break;
@@ -1536,29 +2043,40 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
             // 副作用の誘発になる）であり、ここでは何も実行しない。
             // ※ case 内の when は CaseNode ハンドラが処理するため、ここへは到達しない。
             // ※ {{LABEL}} ブロック内で漏れ出た when も同様に安全のためスキップする。
-            (void)node;
             return Value();
         }
-        
+
         case AST::NodeType::Return: {
-            auto* returnNode = dynamic_cast<AST::ReturnNode*>(node.get());
-            Value returnValue = returnNode->value ? executeNode(returnNode->value) : Value();
-            throw ReturnException(returnValue);
+            const auto* returnNode = static_cast<const AST::ReturnNode*>(node);
+            Value returnValue = returnNode->value ? exec(returnNode->value.get()) : Value();
+            if (ctl_ != CtlStop) {
+                ctlValue_ = std::move(returnValue);
+                ctl_ = CtlReturn;
+            }
+            return Value();
         }
-        
+
         case AST::NodeType::Block: {
-            auto* block = dynamic_cast<AST::BlockNode*>(node.get());
+            const auto* block = static_cast<const AST::BlockNode*>(node);
             return executeBlock(block->statements);
         }
 
         case AST::NodeType::Break: {
-            // Unwind to the nearest enclosing loop (caught in While/For/Foreach).
-            throw BreakException();
+            // Unwind to the nearest enclosing loop (handled in While/For/Foreach).
+            if (ctl_ != CtlStop) {
+                ctlValue_ = Value();
+                ctl_ = CtlBreak;
+            }
+            return Value();
         }
 
         case AST::NodeType::Continue: {
             // Skip to the next iteration of the nearest enclosing loop.
-            throw ContinueException();
+            if (ctl_ != CtlStop) {
+                ctlValue_ = Value();
+                ctl_ = CtlContinue;
+            }
+            return Value();
         }
 
         case AST::NodeType::Combine:
@@ -1568,16 +2086,552 @@ Value VM::executeNode(std::shared_ptr<AST::Node> node) {
             return Value();
 
         case AST::NodeType::Void: {
-            auto* voidNode = dynamic_cast<AST::VoidNode*>(node.get());
-            if (voidNode && voidNode->expression) {
-                (void)executeNode(voidNode->expression);
+            const auto* voidNode = static_cast<const AST::VoidNode*>(node);
+            if (voidNode->expression) {
+                if (voidNode->expression->type == AST::NodeType::Call) {
+                    (void)execCall(static_cast<const AST::CallNode*>(voidNode->expression.get()), false);
+                } else {
+                    (void)exec(voidNode->expression.get());
+                }
             }
             return Value();
         }
-        
+
         default:
             return Value();
     }
+}
+
+namespace {
+
+// 複合代入を格納場所の上で直接行う。
+void applyCompound(VM* vm, int kind, Value& current, const Value& rhs,
+                   Value (VM::*binary)(int, const Value&, const Value&)) {
+    switch (kind) {
+        case CK_PlusAssign:
+            if (current.isInt() && rhs.isInt()) {
+                current.setInt(wrapAdd(current.rawInt(), rhs.rawInt()));
+            } else if (current.isString()) {
+                // 文字列への追記は元の文字列をコピーせずに伸ばす。
+                if (rhs.isString()) {
+                    if (&current == &rhs) {
+                        const std::string copy = rhs.rawString();
+                        current.rawStringMutable() += copy;
+                    } else {
+                        current.rawStringMutable() += rhs.rawString();
+                    }
+                } else {
+                    current.rawStringMutable() += rhs.asString();
+                }
+            } else {
+                current = (vm->*binary)(B_Add, current, rhs);
+            }
+            break;
+        case CK_MinusAssign:
+            if (current.isInt() && rhs.isInt()) current.setInt(wrapSub(current.rawInt(), rhs.rawInt()));
+            else current = (vm->*binary)(B_Sub, current, rhs);
+            break;
+        case CK_StarAssign:
+            if (current.isInt() && rhs.isInt()) current.setInt(wrapMul(current.rawInt(), rhs.rawInt()));
+            else current = (vm->*binary)(B_Mul, current, rhs);
+            break;
+        case CK_SlashAssign:
+            current = (vm->*binary)(B_Div, current, rhs);
+            break;
+        case CK_PercentAssign:
+            current = (vm->*binary)(B_Mod, current, rhs);
+            break;
+        case CK_ConcatAssign:
+            // YAYA ,= operator: array append or string concat
+            if (current.getType() == Value::Type::Array) {
+                current.arrayConcat(rhs);
+            } else {
+                current = Value(current.asString() + rhs.asString());
+            }
+            break;
+        default:
+            current = rhs;
+            break;
+    }
+}
+
+// 汎用配列の要素への代入。本家 CValue::SetArrayValue（範囲指定なし）と同じ規則:
+//  - 代入する値が配列なら、その位置へ要素を展開して差し込む（空配列なら要素を削除する）。
+//    ただし書き換える要素がすでに配列・ハッシュなら、展開せず丸ごと置き換える（入れ子への代入）。
+//  - 末尾より先の添字は、間を VOID で埋めてから追加する。
+void assignArrayElement(Value::Array& elements, size_t position, Value&& value) {
+    const bool spread = value.isArray();
+    if (position < elements.size()) {
+        Value& current = elements[position];
+        if (!spread || current.isArray() || current.isDict()) {
+            current = std::move(value);
+            return;
+        }
+        const Value held = std::move(value);
+        const auto& source = held.asArray();
+        if (source.size() == 1) {
+            Value single = source.front();
+            elements[position] = std::move(single);
+            return;
+        }
+        elements.erase(elements.begin() + static_cast<std::ptrdiff_t>(position));
+        elements.insert(elements.begin() + static_cast<std::ptrdiff_t>(position), source.begin(), source.end());
+        return;
+    }
+    if (position > elements.size()) elements.resize(position);
+    if (spread) {
+        const Value held = std::move(value);
+        const auto& source = held.asArray();
+        elements.insert(elements.end(), source.begin(), source.end());
+    } else {
+        elements.push_back(std::move(value));
+    }
+}
+
+} // namespace
+
+Value VM::execAssignFamily(const AST::CallNode* call, int kind, bool wantResult) {
+    const auto& arguments = call->arguments;
+
+    if (kind == CK_ArrayConcatAssign) {
+        // Array concatenation assignment: var ,= value
+        if (arguments.size() >= 2 && arguments[0] && arguments[0]->type == AST::NodeType::Variable) {
+            const auto* var = static_cast<const AST::VariableNode*>(arguments[0].get());
+            Value newValue = exec(arguments[1].get());
+            Value& slot = makeSlot(var->name, var->cache);
+            // If current value is not an array, make it one
+            if (slot.getType() != Value::Type::Array) {
+                slot = Value(std::vector<Value>());
+            }
+            slot.arrayConcat(newValue);
+            return wantResult ? slot : Value();
+        }
+        return Value();
+    }
+
+    if (kind >= CK_PostInc && kind <= CK_PreDec) {
+        // Increment / decrement: mutate the operand variable and return the appropriate value.
+        if (arguments.size() != 1) return execCall(call, wantResult);
+        // Operand must be a plain variable to mutate; otherwise safe no-op.
+        if (!arguments[0] || arguments[0]->type != AST::NodeType::Variable) {
+            return exec(arguments[0].get());
+        }
+        const auto* var = static_cast<const AST::VariableNode*>(arguments[0].get());
+        const std::int64_t delta = (kind == CK_PostInc || kind == CK_PreInc) ? 1 : -1;
+        const bool isPost = (kind == CK_PostInc || kind == CK_PostDec);
+        Value* slot = findSlot(var->name, var->cache);
+        if (slot && slot->isInt()) {
+            const std::int64_t before = slot->rawInt();
+            slot->setInt(wrapAdd(before, delta));
+            if (!wantResult) return Value();
+            return Value(isPost ? before : slot->rawInt());
+        }
+        Value preVal = slot ? *slot : Value();
+        Value newVal = binaryOp(B_Add, preVal, Value(delta));
+        makeSlot(var->name, var->cache) = newVal;
+        if (!wantResult) return Value();
+        return isPost ? preVal : newVal;
+    }
+
+    if (kind == CK_RangeAssign || kind == CK_RangeConcatAssign) {
+        // Range/slice lvalue assignment: arr[start, end] = rhs / arr[start, end] ,= rhs.
+        // The inclusive interval [start, end] is spliced (array RHS) or replaced (scalar RHS
+        // keeps the first element and drops the rest); an empty array RHS removes the interval.
+        // A non-array target is left untouched (safe no-op, mirroring Value::arraySet).
+        if (arguments.size() != 4) return execCall(call, wantResult);
+        if (!arguments[0] || arguments[0]->type != AST::NodeType::Variable) return Value();
+        const auto* var = static_cast<const AST::VariableNode*>(arguments[0].get());
+        int start = exec(arguments[1].get()).asInt();
+        int end = exec(arguments[2].get()).asInt();
+        Value rhs = exec(arguments[3].get());
+        Value* slot = findSlot(var->name, var->cache);
+        if (!slot || slot->getType() != Value::Type::Array) {
+            return Value();
+        }
+        if (kind == CK_RangeAssign) {
+            rangeAssignArray(*slot, start, end, rhs);
+        } else {
+            rangeConcatAssignArray(*slot, start, end, rhs);
+        }
+        return wantResult ? *slot : Value();
+    }
+
+    // Assignment operators: __assign__, __plus_assign__, etc.
+    if (arguments.size() != 2) return execCall(call, wantResult);
+    const AST::Node* lhs = arguments[0].get();
+    Value rhs = exec(arguments[1].get());
+    if (!lhs) return Value();
+
+    if (lhs->type == AST::NodeType::Variable) {
+        const auto* var = static_cast<const AST::VariableNode*>(lhs);
+        if (var->name.empty()) return Value();
+        Value& slot = makeSlot(var->name, var->cache);
+        if (kind == CK_Assign) {
+            if (wantResult) {
+                slot = rhs;
+                return rhs;
+            }
+            slot = std::move(rhs);
+            return Value();
+        }
+        applyCompound(this, kind, slot, rhs, &VM::binaryOp);
+        return wantResult ? slot : Value();
+    }
+
+    if (lhs->type != AST::NodeType::ArrayAccess) return Value();
+    const auto* indexed = static_cast<const AST::ArrayAccessNode*>(lhs);
+    if (indexed->arrayName.empty()) return Value();
+    const Value indexValue = exec(indexed->index.get());
+
+    Value& root = makeSlot(indexed->arrayName, indexed->cache);
+
+    if (root.getType() == Value::Type::Dictionary) {
+        // ハッシュ要素への代入。
+        auto& dict = root.asDictMutable();
+        Value& element = dict[Value::hashKey(indexValue)];
+        if (kind == CK_Assign) {
+            element = rhs;
+            return wantResult ? rhs : Value();
+        }
+        applyCompound(this, kind, element, rhs, &VM::binaryOp);
+        return wantResult ? element : Value();
+    }
+
+    const std::int64_t arrayIdx = indexValue.asInt64();
+
+    if (root.getType() == Value::Type::String) {
+        // 文字列の疑似配列（区切り文字で分割した要素）への代入。
+        const std::string delimiter = variableDelimiter(indexed->arrayName);
+        Value result = rhs;
+        if (kind != CK_Assign) {
+            result = pseudoArrayElement(root.rawString(), delimiter, arrayIdx);
+            applyCompound(this, kind, result, rhs, &VM::binaryOp);
+        }
+        if (auto modified = replacePseudoArrayElement(root.rawString(), delimiter, arrayIdx, result)) {
+            root = *modified;
+        }
+        return wantResult ? result : Value();
+    }
+
+    if (arrayIdx >= 0 && arrayIdx <= std::numeric_limits<int>::max()) {
+        if (root.getType() != Value::Type::Array) {
+            // 配列でない変数（未定義・整数・実数）は、本家と同じく [VOID] の配列に直してから代入する。
+            // 元の値は失われる。
+            if (arrayIdx > 0x1000000) return Value();
+            root = Value(Value::Array{Value()});
+        }
+        auto& elements = root.asArrayMutable();
+        const size_t position = static_cast<size_t>(arrayIdx);
+        if (position > elements.size() && position - elements.size() > 0x1000000) return Value();
+        if (kind == CK_Assign && rhs.isArray()) {
+            // a[i] = (x, y) はその位置へ展開する。a[i] = IARRAY は要素の削除。
+            Value result = wantResult ? rhs : Value();
+            assignArrayElement(elements, position, std::move(rhs));
+            return result;
+        }
+        if (kind == CK_ConcatAssign) {
+            // a[i] ,= v は (a[i], v) を作ってその位置へ展開する（要素の直後へ挿入）。
+            Value::Array combined;
+            if (position < elements.size()) {
+                const Value& current = elements[position];
+                if (current.isArray()) combined = current.asArray();
+                else combined.push_back(current);
+            } else {
+                combined.push_back(Value());
+            }
+            if (rhs.isArray()) {
+                const auto& source = rhs.asArray();
+                combined.insert(combined.end(), source.begin(), source.end());
+            } else {
+                combined.push_back(std::move(rhs));
+            }
+            Value combinedValue(std::move(combined));
+            Value result = wantResult ? combinedValue : Value();
+            assignArrayElement(elements, position, std::move(combinedValue));
+            return result;
+        }
+        if (position >= elements.size()) elements.resize(position + 1);
+        Value& element = elements[position];
+        if (kind == CK_Assign) {
+            if (wantResult) {
+                element = rhs;
+                return rhs;
+            }
+            element = std::move(rhs);
+            return Value();
+        }
+        applyCompound(this, kind, element, rhs, &VM::binaryOp);
+        return wantResult ? element : Value();
+    }
+
+    if (arrayIdx < 0) {
+        // 負の添字は変数全体への代入として扱う（従来どおり）。
+        if (kind == CK_Assign) {
+            root = rhs;
+            return wantResult ? rhs : Value();
+        }
+        applyCompound(this, kind, root, rhs, &VM::binaryOp);
+        return wantResult ? root : Value();
+    }
+    return Value();
+}
+
+Value VM::execCall(const AST::CallNode* call, bool wantResult) {
+    const int kind = callKindOf(call);
+    const auto& arguments = call->arguments;
+
+    switch (kind) {
+        case CK_ArrayLiteral: {
+            // Create an array from the arguments
+            // カンマ演算子は配列を作る。項が配列なら、その要素を並べて連結する（本家と同じ）。
+            std::vector<Value> elements;
+            elements.reserve(arguments.size());
+            for (const auto& argNode : arguments) {
+                Value item = exec(argNode.get());
+                if (item.isArray()) {
+                    const auto& source = item.asArray();
+                    elements.insert(elements.end(), source.begin(), source.end());
+                } else {
+                    elements.push_back(std::move(item));
+                }
+            }
+            return Value(std::move(elements));
+        }
+
+        case CK_BlockLiteral: {
+            // `{ a -- b }` 形式。項をそのまま要素にする（配列は入れ子のまま）。
+            std::vector<Value> elements;
+            elements.reserve(arguments.size());
+            for (const auto& argNode : arguments) {
+                elements.push_back(exec(argNode.get()));
+            }
+            return Value(std::move(elements));
+        }
+
+        case CK_ArrayConcatAssign:
+        case CK_PostInc:
+        case CK_PostDec:
+        case CK_PreInc:
+        case CK_PreDec:
+            if (kind == CK_ArrayConcatAssign || arguments.size() == 1) {
+                return execAssignFamily(call, kind, wantResult);
+            }
+            break;
+
+        case CK_RangeAssign:
+        case CK_RangeConcatAssign:
+            if (arguments.size() == 4) return execAssignFamily(call, kind, wantResult);
+            break;
+
+        case CK_Assign:
+        case CK_PlusAssign:
+        case CK_MinusAssign:
+        case CK_StarAssign:
+        case CK_SlashAssign:
+        case CK_PercentAssign:
+        case CK_ConcatAssign:
+            if (arguments.size() == 2) return execAssignFamily(call, kind, wantResult);
+            break;
+
+        case CK_Range: {
+            // Range/slice and string pseudo-array access: __range__(base, start, end[, delimiter])
+            // YAYA syntax supports both:
+            //   str[start, end]              -> inclusive code-point/array range
+            //   str[index, "delimiter"]      -> delimiter-split pseudo-array element
+            //   str[start, end, "delimiter"] -> delimiter-split range joined by delimiter
+            // Bounds are clamped for safety; a negative start is treated as 0 and an end past
+            // the size is treated as the last index.
+            if (arguments.size() == 3 || arguments.size() == 4) {
+                Value base = exec(arguments[0].get());
+                int start = exec(arguments[1].get()).asInt();
+                Value endValue = exec(arguments[2].get());
+
+                // In YAYA, a string in the second bracket position is a delimiter,
+                // not a numeric range endpoint. This is used by the SHIORI framework
+                // itself (`_line[0, " SHIORI"]`) to split request lines.
+                if (base.getType() == Value::Type::String &&
+                    endValue.getType() == Value::Type::String) {
+                    std::string delimiter = endValue.asString();
+                    if (arguments.size() == 4) {
+                        // The explicit third argument is the delimiter for a range.
+                        delimiter = exec(arguments[3].get()).asString();
+                    }
+                    if (delimiter.empty()) delimiter = arrayDelimiter_;
+
+                    const auto parts = splitPseudoArray(base.asString(), delimiter);
+                    if (arguments.size() == 3) {
+                        return (start >= 0 && start < static_cast<int>(parts.size()))
+                            ? Value(parts[static_cast<size_t>(start)])
+                            : Value(std::string());
+                    }
+                }
+
+                int end = endValue.asInt();
+
+                if (base.getType() == Value::Type::String) {
+                    if (arguments.size() == 4) {
+                        const Value delimiterValue = exec(arguments[3].get());
+                        std::string delimiter = delimiterValue.asString();
+                        if (delimiter.empty()) delimiter = arrayDelimiter_;
+                        const auto parts = splitPseudoArray(base.asString(), delimiter);
+                        if (start < 0) start = 0;
+                        if (end < 0) return Value(std::string());
+                        if (end < start) std::swap(start, end);
+                        if (end >= static_cast<int>(parts.size())) {
+                            end = static_cast<int>(parts.size()) - 1;
+                        }
+                        if (end < start) return Value(std::string());
+                        std::string joined;
+                        for (int i = start; i <= end; ++i) {
+                            if (i != start) joined += delimiter;
+                            joined += parts[static_cast<size_t>(i)];
+                        }
+                        return Value(std::move(joined));
+                    }
+                    // UTF-8-safe: slice by code points so CJK ranges are not cut mid-byte.
+                    std::vector<uint32_t> cps = decodeUtf8(base.asString());
+                    if (start < 0) start = 0;
+                    if (end < 0) return Value(std::string(""));
+                    if (end < start) std::swap(start, end);
+                    if (end >= static_cast<int>(cps.size())) end = static_cast<int>(cps.size()) - 1;
+                    if (end < start) return Value(std::string(""));
+                    return Value(utf8Slice(cps, static_cast<size_t>(start),
+                                           static_cast<size_t>(end - start + 1)));
+                }
+                if (base.getType() == Value::Type::Array) {
+                    const auto& arr = base.asArray();
+                    if (start < 0) start = 0;
+                    if (end < 0) return Value(std::vector<Value>());
+                    if (end < start) std::swap(start, end);
+                    if (end >= static_cast<int>(arr.size())) end = static_cast<int>(arr.size()) - 1;
+                    std::vector<Value> sub;
+                    for (int i = start; i <= end; i++) sub.push_back(arr[static_cast<size_t>(i)]);
+                    return Value(std::move(sub));
+                }
+            }
+            return Value();
+        }
+
+        case CK_Index: {
+            // Generic indexing on any expression: __index__(base, index)
+            if (arguments.size() == 2) {
+                Value base = exec(arguments[0].get());
+                Value idxV = exec(arguments[1].get());
+                int idx = idxV.asInt();
+
+                if (base.getType() == Value::Type::Array) {
+                    return base.arrayGet(static_cast<size_t>(idx));
+                }
+                if (base.getType() == Value::Type::Dictionary) {
+                    const Value* element = base.dictFind(idxV);
+                    return element ? *element : Value();
+                }
+                if (base.getType() == Value::Type::String) {
+                    return pseudoArrayElement(base.asString(), ",", idxV.asInt64());
+                }
+
+                // Special handling if base was a variable named 'reference'
+                if (arguments[0] && arguments[0]->type == AST::NodeType::Variable) {
+                    const auto* varNode = static_cast<const AST::VariableNode*>(arguments[0].get());
+                    if (varNode->name == "reference") {
+                        if (idx >= 0 && idx < static_cast<int>(references_.size())) {
+                            return references_[static_cast<size_t>(idx)];
+                        }
+                        return Value();
+                    }
+                }
+            }
+            return Value();
+        }
+
+        case CK_ESwap: {
+            // E.Swap(&a, &b): YAYA の参照渡し（&）で2つの変数/配列要素を in-place 交換する。
+            // 両引数が前置 '&' の参照であれば元の格納場所へ書き戻す。E.Swap は void。
+            if (arguments.size() == 2) {
+                auto refA = tryResolveReference(arguments[0].get());
+                auto refB = tryResolveReference(arguments[1].get());
+                if (refA && refB) {
+                    Value va = readReference(*refA);
+                    Value vb = readReference(*refB);
+                    writeReference(*refA, vb);
+                    writeReference(*refB, va);
+                }
+                return Value();
+            }
+            break;
+        }
+
+        default:
+            break;
+    }
+
+    // 通常の関数呼び出し。前置 '&' の引数は値を渡した後、呼び出し先の
+    // `_argv[index]` を呼び出し元の格納場所へ書き戻す参照フレームを作る。
+    std::vector<Value> args;
+    args.reserve(arguments.size());
+    std::vector<ReferenceArgument> referenceArguments;
+    for (size_t index = 0; index < arguments.size(); ++index) {
+        const AST::Node* argNode = arguments[index].get();
+        if (argNode && argNode->type == AST::NodeType::UnaryOp) {
+            if (auto reference = tryResolveReference(argNode)) {
+                args.push_back(readReference(*reference));
+                referenceArguments.push_back(ReferenceArgument{index, *reference});
+                continue;
+            }
+        }
+        if (argNode) {
+            if (const Value* direct = peek(argNode)) {
+                args.push_back(*direct);
+                continue;
+            }
+        }
+        args.push_back(exec(argNode));
+    }
+
+    if (kind == CK_SetDelim && args.size() >= 2) {
+        const bool firstIsVariable = arguments.front() && arguments.front()->type == AST::NodeType::Variable;
+        if (args[1].getType() != Value::Type::String) lastError_ = 9;
+        else if (args[1].asString().empty()) lastError_ = 10;
+        else if (!firstIsVariable) lastError_ = 11;
+        else setVariableDelimiter(static_cast<const AST::VariableNode*>(arguments.front().get())->name,
+                                  args[1].asString());
+        return Value();
+    }
+    if (kind == CK_GetDelim && !args.empty()) {
+        if (arguments.front() && arguments.front()->type == AST::NodeType::Variable) {
+            return Value(variableDelimiter(static_cast<const AST::VariableNode*>(arguments.front().get())->name));
+        }
+        lastError_ = 18;
+        return Value("");
+    }
+    if ((kind == CK_ArraySize || kind == CK_Any) && args.size() == 1 &&
+        args[0].getType() == Value::Type::String) {
+        if (arguments.front() && arguments.front()->type == AST::NodeType::Variable) {
+            const auto* variable = static_cast<const AST::VariableNode*>(arguments.front().get());
+            const auto parts = splitPseudoArray(args[0].asString(), variableDelimiter(variable->name));
+            if (kind == CK_ArraySize) return Value(static_cast<int64_t>(parts.size()));
+            lastSelectedIndex_ = -1;
+            if (parts.empty()) return Value();
+            std::uniform_int_distribution<size_t> choose(0, parts.size() - 1);
+            const size_t index = choose(yaya_rng::engine());
+            lastSelectedIndex_ = static_cast<int>(index);
+            return Value(parts[index]);
+        }
+    }
+
+    resolveCall(call->functionName, call->cache);
+    if (call->cache.builtin) {
+        return (*static_cast<const BuiltinFn*>(call->cache.builtin))(args);
+    }
+    if (call->cache.decls) {
+        if (!referenceArguments.empty()) {
+            pendingReferenceArguments_.push_back(std::move(referenceArguments));
+        }
+        return callUser(call->functionName,
+                        *static_cast<std::vector<FunctionDecl>*>(call->cache.decls), std::move(args));
+    }
+    // 未定義の名前。SAORI の valueex 参照と警告は execute() に任せる。
+    return execute(call->functionName, args);
 }
 
 Value VM::executeBlock(const std::vector<std::shared_ptr<AST::Node>>& statements) {
@@ -1588,10 +2642,14 @@ Value VM::executeBlock(const std::vector<std::shared_ptr<AST::Node>>& statements
     auto selectArea = [&]() {
         if (areaCandidates.empty()) return;
 
-        std::uniform_int_distribution<size_t> distribution(0, areaCandidates.size() - 1);
-        Value selected = areaCandidates[distribution(yaya_rng::engine())];
+        size_t chosen = 0;
+        if (areaCandidates.size() > 1) {
+            std::uniform_int_distribution<size_t> distribution(0, areaCandidates.size() - 1);
+            chosen = distribution(yaya_rng::engine());
+        }
+        Value& selected = areaCandidates[chosen];
         if (!hasAssembled) {
-            assembled = selected;
+            assembled = std::move(selected);
             hasAssembled = true;
         } else {
             assembled = Value(assembled.asString() + selected.asString());
@@ -1599,37 +2657,59 @@ Value VM::executeBlock(const std::vector<std::shared_ptr<AST::Node>>& statements
         areaCandidates.clear();
     };
 
-    for (const auto& stmt : statements) {
-        if (stmt && stmt->type == AST::NodeType::Combine) {
+    for (const auto& stmtPtr : statements) {
+        const AST::Node* stmt = stmtPtr.get();
+        if (!stmt) continue;
+
+        tick();
+        if (ctl_ == CtlStop) return Value();
+
+        if (stmt->type == AST::NodeType::Combine) {
             selectArea();
             continue;
         }
 
         // A bare return returns the output accumulated in the current function
         // area, matching YAYA's `0; return` / `1; return` idiom.
-        if (stmt && stmt->type == AST::NodeType::Return) {
-            auto* returnNode = dynamic_cast<AST::ReturnNode*>(stmt.get());
-            if (returnNode && returnNode->value) {
-                Value explicitValue = executeNode(returnNode->value);
-                if (!explicitValue.isVoid()) areaCandidates.push_back(explicitValue);
+        if (stmt->type == AST::NodeType::Return) {
+            const auto* returnNode = static_cast<const AST::ReturnNode*>(stmt);
+            if (returnNode->value) {
+                Value explicitValue = exec(returnNode->value.get());
+                if (ctl_ == CtlStop) return Value();
+                if (!explicitValue.isVoid()) areaCandidates.push_back(std::move(explicitValue));
             }
             selectArea();
-            throw ReturnException(hasAssembled ? assembled : Value());
+            ctlValue_ = hasAssembled ? std::move(assembled) : Value();
+            ctl_ = CtlReturn;
+            return Value();
         }
 
         Value v;
-        try {
-            v = executeNode(stmt);
-        } catch (BreakException& control) {
-            // A break unwinds the branch without discarding already emitted candidates.
-            if (!control.output.isVoid()) areaCandidates.push_back(std::move(control.output));
-            selectArea();
-            control.output = std::move(assembled);
-            throw;
+        bool suppressed = false;
+        if (stmt->type == AST::NodeType::Call) {
+            // 文として書かれた代入は結果を使わないので、値の複製を作らない。
+            const auto* call = static_cast<const AST::CallNode*>(stmt);
+            suppressed = isOutputSuppressed(stmt);
+            v = execCall(call, !suppressed);
+        } else {
+            v = exec(stmt);
+            suppressed = (stmt->type == AST::NodeType::Assignment ||
+                          stmt->type == AST::NodeType::Void);
         }
+
+        if (ctl_ != CtlNone) {
+            if (ctl_ == CtlBreak) {
+                // A break unwinds the branch without discarding already emitted candidates.
+                if (!ctlValue_.isVoid()) areaCandidates.push_back(std::move(ctlValue_));
+                selectArea();
+                ctlValue_ = hasAssembled ? std::move(assembled) : Value();
+            }
+            return Value();
+        }
+
         // 代入文と void 式は出力候補にならない（本家YAYA準拠）。
-        if (!isOutputSuppressedNode(stmt) && !v.isVoid()) {
-            areaCandidates.push_back(v);
+        if (!suppressed && !v.isVoid()) {
+            areaCandidates.push_back(std::move(v));
         }
     }
 
@@ -1637,65 +2717,11 @@ Value VM::executeBlock(const std::vector<std::shared_ptr<AST::Node>>& statements
     return hasAssembled ? assembled : Value();
 }
 
-Value VM::evaluateBinaryOp(const std::string& op, const Value& left, const Value& right) {
-    if (op == "+") return left + right;
-    if (op == "-") return left - right;
-    if (op == "*") return left * right;
-    if (op == "/") return left / right;
-    if (op == "%") return left % right;
-    if (op == "==") return Value(left == right ? 1 : 0);
-    if (op == "!=") return Value(left != right ? 1 : 0);
-    if (op == "<") return Value(left < right ? 1 : 0);
-    if (op == ">") return Value(left > right ? 1 : 0);
-    if (op == "<=") return Value(left <= right ? 1 : 0);
-    if (op == ">=") return Value(left >= right ? 1 : 0);
-    if (op == "&&") return Value(left.toBool() && right.toBool() ? 1 : 0);
-    if (op == "||") return Value(left.toBool() || right.toBool() ? 1 : 0);
-    // '&' is integer bitwise-AND (per Ourin/YAYA spec: BitwiseAnd)
-    if (op == "&") return Value(left.asInt() & right.asInt());
-    if (op == "_in_") {
-        // String contains check: "substring" _in_ "full string"
-        // or array contains check: "value" _in_ array
-        if (right.getType() == Value::Type::Array) {
-            // Check if left is in array right
-            const auto& arr = right.asArray();
-            for (const auto& elem : arr) {
-                if (elem == left) {
-                    return Value(1);
-                }
-            }
-            return Value(0);
-        } else {
-            // String contains check
-            std::string haystack = right.asString();
-            std::string needle = left.asString();
-            return Value(haystack.find(needle) != std::string::npos ? 1 : 0);
-        }
-    }
-    return Value();
-}
-
-Value VM::evaluateUnaryOp(const std::string& op, const Value& operand) {
-    if (op == "!") return Value(!operand.toBool() ? 1 : 0);
-    if (op == "-") {
-        if (operand.isReal()) return Value(-operand.asReal());
-        const auto integer = operand.asInt64();
-        // Match YAYA's 64-bit wrap at the only signed value whose negation is out of range.
-        if (integer == std::numeric_limits<std::int64_t>::min()) return Value(integer);
-        return Value(-integer);
-    }
-    // 前置 '&'（YAYA 参照演算子）: 汎用フォールバック。
-    // 真の参照渡しは Call サイトで tryResolveReference 経由で解決し、参照を取る
-    // ビルトイン（E.Swap 等）が in-place で格納場所へ書き戻す。ここに到達するのは
-    // 「参照を受け取らない関数へ &x を渡した」等のケースで、値渡し（恒等）が正しい挙動。
-    if (op == "&") return operand;
-    return Value();
-}
-
-std::optional<VM::RefTarget> VM::tryResolveReference(std::shared_ptr<AST::Node> node) {
-    auto* unary = dynamic_cast<AST::UnaryOpNode*>(node.get());
-    if (!unary || unary->op != "&") return std::nullopt;
-    const auto& operand = unary->operand;
+std::optional<VM::RefTarget> VM::tryResolveReference(const AST::Node* node) {
+    if (!node || node->type != AST::NodeType::UnaryOp) return std::nullopt;
+    const auto* unary = static_cast<const AST::UnaryOpNode*>(node);
+    if (unary->opcode < 0) unary->opcode = classifyUnOp(unary->op);
+    if (unary->opcode != U_Ref) return std::nullopt;
 
     // ArrayAccessNode is retained for the first index of a plain variable for
     // compatibility. Further indexes are represented by nested __index__ calls
@@ -1703,27 +2729,30 @@ std::optional<VM::RefTarget> VM::tryResolveReference(std::shared_ptr<AST::Node> 
     // evaluating any of its indexes.
     std::string rootName;
     std::vector<int> indices;
-    std::function<bool(const std::shared_ptr<AST::Node>&)> collect =
-        [&](const std::shared_ptr<AST::Node>& current) -> bool {
-        if (auto* var = dynamic_cast<AST::VariableNode*>(current.get())) {
-            rootName = var->name;
+    std::function<bool(const AST::Node*)> collect = [&](const AST::Node* current) -> bool {
+        if (!current) return false;
+        if (current->type == AST::NodeType::Variable) {
+            rootName = static_cast<const AST::VariableNode*>(current)->name;
             return true;
         }
-        if (auto* acc = dynamic_cast<AST::ArrayAccessNode*>(current.get())) {
+        if (current->type == AST::NodeType::ArrayAccess) {
+            const auto* acc = static_cast<const AST::ArrayAccessNode*>(current);
             rootName = acc->arrayName;
-            indices.push_back(executeNode(acc->index).asInt());
+            indices.push_back(exec(acc->index.get()).asInt());
             return true;
         }
-        if (auto* call = dynamic_cast<AST::CallNode*>(current.get());
-            call && call->functionName == "__index__" && call->arguments.size() == 2) {
-            if (!collect(call->arguments[0])) return false;
-            indices.push_back(executeNode(call->arguments[1]).asInt());
-            return true;
+        if (current->type == AST::NodeType::Call) {
+            const auto* call = static_cast<const AST::CallNode*>(current);
+            if (callKindOf(call) == CK_Index && call->arguments.size() == 2) {
+                if (!collect(call->arguments[0].get())) return false;
+                indices.push_back(exec(call->arguments[1].get()).asInt());
+                return true;
+            }
         }
         return false;
     };
 
-    if (!collect(operand) || rootName.empty()) return std::nullopt;
+    if (!collect(unary->operand.get()) || rootName.empty()) return std::nullopt;
 
     const bool isLocal = rootName[0] == '_' && !localScopes_.empty();
     return RefTarget{
@@ -1738,9 +2767,10 @@ Value VM::readReference(const RefTarget& target) {
     Value v;
     if (target.isLocal) {
         if (target.localScopeIndex >= localScopes_.size()) return Value();
-        auto it = localScopes_[target.localScopeIndex].find(target.varName);
-        if (it == localScopes_[target.localScopeIndex].end()) return Value();
-        v = it->second;
+        const Value* found = localScopes_[target.localScopeIndex].values.find(
+            yaya_names::intern(target.varName));
+        if (!found) return Value();
+        v = *found;
     } else {
         auto it = variables_.find(target.varName);
         if (it == variables_.end()) return Value();
@@ -1755,57 +2785,48 @@ Value VM::readReference(const RefTarget& target) {
 }
 
 void VM::writeReference(const RefTarget& target, const Value& value) {
+    Value* root = nullptr;
+    if (target.isLocal) {
+        if (target.localScopeIndex >= localScopes_.size()) return;
+        auto& values = localScopes_[target.localScopeIndex].values;
+        const int id = yaya_names::intern(target.varName);
+        root = target.arrayIndices.empty() ? &values.slot(id) : values.find(id);
+    } else if (target.arrayIndices.empty()) {
+        root = &variables_[target.varName];
+    } else {
+        auto it = variables_.find(target.varName);
+        if (it != variables_.end()) root = &it->second;
+    }
+    if (!root) return;
+
     if (target.arrayIndices.empty()) {
-        if (target.isLocal) {
-            if (target.localScopeIndex < localScopes_.size()) {
-                localScopes_[target.localScopeIndex][target.varName] = value;
-            }
-        } else {
-            variables_[target.varName] = value;
-        }
+        *root = value;
         return;
     }
 
-    Value root;
-    if (target.isLocal) {
-        if (target.localScopeIndex >= localScopes_.size()) return;
-        auto it = localScopes_[target.localScopeIndex].find(target.varName);
-        if (it == localScopes_[target.localScopeIndex].end()) return;
-        root = it->second;
-    } else {
-        auto it = variables_.find(target.varName);
-        if (it == variables_.end()) return;
-        root = it->second;
+    // 添字の経路がすべて配列で、負の添字が無いことを先に確かめる（途中で失敗した
+    // ときに一部だけ書き換えないため）。
+    {
+        const Value* cursor = root;
+        for (size_t level = 0; level < target.arrayIndices.size(); ++level) {
+            const int index = target.arrayIndices[level];
+            if (index < 0 || !cursor || cursor->getType() != Value::Type::Array) return;
+            if (level + 1 == target.arrayIndices.size()) break;
+            cursor = cursor->arrayPtr(static_cast<size_t>(index));
+        }
     }
 
-    // Update the deepest element and copy each modified child back up to the
-    // root value. This preserves Value's copy semantics while making nested
-    // references such as &matrix[row][column] observable to the caller.
-    std::function<bool(Value&, size_t)> writeNested =
-        [&](Value& container, size_t level) -> bool {
-        if (level >= target.arrayIndices.size() || container.getType() != Value::Type::Array) {
-            return false;
-        }
-        const int index = target.arrayIndices[level];
-        if (index < 0) return false;
-        const size_t arrayIndex = static_cast<size_t>(index);
+    const Value copy = value; // value が書き込み先の配列の要素を指している場合に備える
+    Value* container = root;
+    for (size_t level = 0; level < target.arrayIndices.size(); ++level) {
+        auto& elements = container->asArrayMutable();
+        const size_t arrayIndex = static_cast<size_t>(target.arrayIndices[level]);
+        if (arrayIndex >= elements.size()) elements.resize(arrayIndex + 1);
         if (level + 1 == target.arrayIndices.size()) {
-            container.arraySet(arrayIndex, value);
-            return true;
+            elements[arrayIndex] = copy;
+            return;
         }
-        Value child = container.arrayGet(arrayIndex);
-        if (!writeNested(child, level + 1)) return false;
-        container.arraySet(arrayIndex, child);
-        return true;
-    };
-
-    if (!writeNested(root, 0)) return;
-    if (target.isLocal) {
-        if (target.localScopeIndex < localScopes_.size()) {
-            localScopes_[target.localScopeIndex][target.varName] = root;
-        }
-    } else {
-        variables_[target.varName] = root;
+        container = &elements[arrayIndex];
     }
 }
 
@@ -1815,6 +2836,286 @@ Value VM::callBuiltin(const std::string& name, const std::vector<Value>& args) {
         return it->second(args);
     }
     return Value();
+}
+
+// ---- スレッド（GIL）----
+
+void VM::swapExecState(ExecState& state) {
+    std::swap(localScopes_, state.localScopes);
+    std::swap(recursion_depth_, state.recursionDepth);
+    std::swap(execution_start_time_, state.executionStart);
+    std::swap(embeddedHistory_, state.embeddedHistory);
+    std::swap(pendingReferenceArguments_, state.pendingReferenceArguments);
+    std::swap(ctl_, state.ctl);
+    std::swap(ctlValue_, state.ctlValue);
+    std::swap(tickBudget_, state.tickBudget);
+    std::swap(lastSelectedIndex_, state.lastSelectedIndex);
+    std::swap(lastOutputNum_, state.lastOutputNum);
+    std::swap(reMatchStrings_, state.reMatchStrings);
+    std::swap(reMatchPositions_, state.reMatchPositions);
+    std::swap(reMatchLengths_, state.reMatchLengths);
+    std::swap(lastError_, state.lastError);
+    std::swap(lastErrorDesc_, state.lastErrorDesc);
+}
+
+void VM::acquireHost() {
+    std::unique_lock<std::mutex> lock(gilMutex_);
+    if (hostDepth_ > 0 && hostThread_ == std::this_thread::get_id()) {
+        ++hostDepth_;
+        return;
+    }
+    ++hostWaiting_;
+    yieldRequested_.store(true, std::memory_order_relaxed);
+    gilCv_.wait(lock, [this] { return !gilHeld_; });
+    --hostWaiting_;
+    if (hostWaiting_ == 0) yieldRequested_.store(false, std::memory_order_relaxed);
+    gilHeld_ = true;
+    hostThread_ = std::this_thread::get_id();
+    hostDepth_ = 1;
+}
+
+void VM::releaseHost() {
+    std::unique_lock<std::mutex> lock(gilMutex_);
+    if (hostDepth_ > 1) {
+        --hostDepth_;
+        return;
+    }
+    hostDepth_ = 0;
+    hostThread_ = std::thread::id();
+    gilHeld_ = false;
+    lock.unlock();
+    gilCv_.notify_all();
+}
+
+void VM::workerAcquire(Worker* worker) {
+    {
+        std::unique_lock<std::mutex> lock(gilMutex_);
+        const std::uint64_t ticket = nextTicket_++;
+        ++workersWaiting_;
+        gilCv_.wait(lock, [&] { return !gilHeld_ && hostWaiting_ == 0 && servingTicket_ == ticket; });
+        ++servingTicket_;
+        --workersWaiting_;
+        gilHeld_ = true;
+    }
+    // ここからは実行権を持つ。自分の実行状態を VM に載せる。
+    swapExecState(worker->state);
+    activeWorker_ = worker;
+}
+
+void VM::workerRelease(Worker* worker) {
+    // 実行状態を退避し、ホストの状態を VM に戻してから実行権を手放す。
+    activeWorker_ = nullptr;
+    swapExecState(worker->state);
+    {
+        std::lock_guard<std::mutex> lock(gilMutex_);
+        gilHeld_ = false;
+    }
+    gilCv_.notify_all();
+}
+
+void VM::workerYield() {
+    Worker* worker = activeWorker_;
+    if (!worker) return;
+    workerRelease(worker);
+    workerAcquire(worker);
+}
+
+void VM::waitReleased(std::int64_t ms, const std::function<bool()>& pred) {
+    using clock = std::chrono::steady_clock;
+    const bool bounded = ms >= 0;
+    const auto deadline = clock::now() + std::chrono::milliseconds(bounded ? ms : 0);
+    Worker* worker = activeWorker_;
+    const bool isHost = worker == nullptr;
+
+    // 実行権を手放す。
+    int savedDepth = 0;
+    if (isHost) {
+        std::lock_guard<std::mutex> lock(gilMutex_);
+        savedDepth = hostDepth_;
+        hostDepth_ = 0;
+        hostThread_ = std::thread::id();
+        gilHeld_ = false;
+    } else {
+        workerRelease(worker);
+    }
+    gilCv_.notify_all();
+
+    {
+        std::unique_lock<std::mutex> lock(gilMutex_);
+        auto done = [&] {
+            if (pred && pred()) return true;
+            if (!isHost && worker->stopRequested.load(std::memory_order_relaxed)) return true;
+            return false;
+        };
+        if (bounded) gilCv_.wait_until(lock, deadline, done);
+        else gilCv_.wait(lock, done);
+    }
+
+    // 実行権を取り直す。
+    if (isHost) {
+        std::unique_lock<std::mutex> lock(gilMutex_);
+        ++hostWaiting_;
+        yieldRequested_.store(true, std::memory_order_relaxed);
+        gilCv_.wait(lock, [this] { return !gilHeld_; });
+        --hostWaiting_;
+        if (hostWaiting_ == 0) yieldRequested_.store(false, std::memory_order_relaxed);
+        gilHeld_ = true;
+        hostThread_ = std::this_thread::get_id();
+        hostDepth_ = savedDepth;
+    } else {
+        workerAcquire(worker);
+    }
+}
+
+void VM::workerMain(Worker* worker) {
+    workerAcquire(worker);
+    Value result;
+    int status = 1;
+    try {
+        result = execute(worker->functionName, worker->args);
+    } catch (const std::exception& error) {
+        std::cerr << "[VM] worker thread " << worker->id << " failed: " << error.what() << std::endl;
+        status = 3;
+    } catch (...) {
+        status = 3;
+    }
+    if (status == 1 && (ctl_ == CtlStop || worker->stopRequested.load(std::memory_order_relaxed))) {
+        status = 2;
+    }
+    ctl_ = CtlNone;
+    ctlValue_ = Value();
+    while (!localScopes_.empty()) popLocalScope();
+    recursion_depth_ = 0;
+    pendingReferenceArguments_.clear();
+
+    // 終了記録は実行権を持ったまま書く（THREADSTATE などと競合しない）。
+    worker->result = (status == 1) ? std::move(result) : Value();
+    worker->args.clear();
+    worker->status = status;
+    worker->finished = true;
+    finishedOrder_.push_back(worker->id);
+    workerRelease(worker);
+}
+
+void* VM::workerEntry(void* context) {
+    // 記録が THREADCLOSE で捨てられても、スレッドが終わるまで実体を保つ。
+    auto* holder = static_cast<std::pair<VM*, std::shared_ptr<Worker>>*>(context);
+    VM* vm = holder->first;
+    std::shared_ptr<Worker> worker = std::move(holder->second);
+    delete holder;
+    vm->workerMain(worker.get());
+    return nullptr;
+}
+
+int VM::startWorker(const std::string& functionName, std::vector<Value>&& args) {
+    if (unloading_) return -3;
+    pruneFinishedWorkers();
+    int live = 0;
+    for (const auto& entry : workers_) {
+        if (!entry.second->finished) ++live;
+    }
+    if (live >= 32) return -2;
+    if (!hasFunction(functionName)) return -1;
+
+    auto worker = std::make_shared<Worker>();
+    worker->id = nextWorkerId_++;
+    worker->functionName = functionName;
+    worker->args = std::move(args);
+
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0) return -4;
+    pthread_attr_setstacksize(&attributes, 64u * 1024u * 1024u);
+    auto* holder = new std::pair<VM*, std::shared_ptr<Worker>>(this, worker);
+    const int rc = pthread_create(&worker->thread, &attributes, &VM::workerEntry, holder);
+    pthread_attr_destroy(&attributes);
+    if (rc != 0) {
+        delete holder;
+        return -4;
+    }
+    worker->started = true;
+    workers_[worker->id] = worker;
+    return worker->id;
+}
+
+void VM::joinWorkerThread(Worker& worker) {
+    if (!worker.started) return;
+    pthread_join(worker.thread, nullptr);
+    worker.started = false;
+}
+
+void VM::pruneFinishedWorkers() {
+    // 捨てるよう頼まれた終了済みスレッドと、256 件を超えた古い終了記録を消す。
+    for (auto it = workers_.begin(); it != workers_.end();) {
+        Worker* worker = it->second.get();
+        if (worker->finished && worker->closeWhenFinished) {
+            joinWorkerThread(*worker);
+            finishedOrder_.erase(std::remove(finishedOrder_.begin(), finishedOrder_.end(), worker->id),
+                                 finishedOrder_.end());
+            it = workers_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    while (finishedOrder_.size() > 256) {
+        const int id = finishedOrder_.front();
+        finishedOrder_.erase(finishedOrder_.begin());
+        const auto found = workers_.find(id);
+        if (found != workers_.end() && found->second->finished) {
+            joinWorkerThread(*found->second);
+            workers_.erase(found);
+        }
+    }
+}
+
+void VM::stopAllWorkers(int timeoutMs) {
+    // 待っている間に表が書き換わっても安全なよう、対象を写し取ってから待つ。
+    std::vector<std::shared_ptr<Worker>> running;
+    for (auto& entry : workers_) {
+        if (!entry.second->finished) running.push_back(entry.second);
+    }
+    if (!running.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(gilMutex_);
+            for (auto& worker : running) worker->stopRequested.store(true, std::memory_order_relaxed);
+        }
+        gilCv_.notify_all();
+        waitReleased(timeoutMs, [&running] {
+            for (const auto& worker : running) {
+                if (!worker->finished) return false;
+            }
+            return true;
+        });
+    }
+    for (auto& entry : workers_) {
+        Worker* worker = entry.second.get();
+        if (!worker->started) continue;
+        if (worker->finished) {
+            joinWorkerThread(*worker);
+        } else {
+            // 止まらないスレッドは見捨てて進む（システム関数の実行中など）。
+            std::cerr << "[VM] worker thread " << worker->id << " did not stop in time" << std::endl;
+            pthread_detach(worker->thread);
+            worker->started = false;
+        }
+    }
+}
+
+VM::~VM() {
+    if (workers_.empty()) return;
+    acquireHost();
+    unloading_ = true;
+    stopAllWorkers(5000);
+    bool abandoned = false;
+    for (const auto& entry : workers_) {
+        if (!entry.second->finished) abandoned = true;
+    }
+    if (abandoned) {
+        // 見捨てたスレッドは実行権を取り戻せないまま眠らせる（VM のメンバへ触れさせない）。
+        // 実行権は返さず、記録も解放しない。
+        for (auto& entry : workers_) new std::shared_ptr<Worker>(entry.second);
+        return;
+    }
+    releaseHost();
 }
 
 std::string VM::saoriModuleKey(std::string name) const {
@@ -2010,6 +3311,7 @@ bool preserveOfficialSave(const SavedVariableFile& file, const std::string& oldC
 } // namespace
 
 std::string VM::defaultVariablePath() const {
+    if (!configuredSavePath_.empty()) return configuredSavePath_;
     if (ghostRootPath_.empty()) return {};
     return (std::filesystem::path(ghostRootPath_) / "yaya_variable.cfg").lexically_normal().string();
 }
@@ -2039,7 +3341,15 @@ std::string VM::saveSetting(const std::string& name, const char* fallback) const
 }
 
 void VM::configureDefaultPersistence(bool autoSave, bool encodedSave, std::string saveCharset,
-                                     std::string oldSaveCharset) {
+                                     std::string oldSaveCharset, std::string preferredDefaultSavePath) {
+    // Older Ourin releases always put the default save beside the dictionaries.
+    // Keep that file as the migration source when the module selects a different path.
+    const auto previous = (std::filesystem::path(ghostRootPath_) / "yaya_variable.cfg").lexically_normal();
+    configuredSavePath_ = std::move(preferredDefaultSavePath);
+    legacyDefaultSavePath_.clear();
+    if (!configuredSavePath_.empty() && !ghostRootPath_.empty() && previous != configuredSavePath_) {
+        legacyDefaultSavePath_ = previous.string();
+    }
     hasSaveConfiguration_ = true;
     settings_["save.auto"] = Value(autoSave ? "on" : "off");
     settings_["save.encode"] = Value(encodedSave ? "on" : "off");
@@ -2061,12 +3371,12 @@ bool VM::saveVariableFile(const std::string& name) {
         const auto current = readVariableFile(full, preferEncoded, oldCharset);
         if (!current && (variableFilePresent(full) || variableFilePresent(full + ".ays"))) return false;
 
-        const bool official = current ? current->format != SavedVariableFormat::ourinJSON
-                                      : restoredOfficialSave_ || preferEncoded;
-        const bool encoded = official && (preferEncoded ||
-                             (current && current->format == SavedVariableFormat::officialEncoded));
-        const auto target = encoded ? full + ".ays" : full;
-        const bool replacing = current && current->path == target;
+        const bool official = !current || current->format != SavedVariableFormat::ourinJSON;
+        const bool currentIsOfficial = current && current->format != SavedVariableFormat::ourinJSON;
+        bool encoded = official && (preferEncoded ||
+                       (current && current->format == SavedVariableFormat::officialEncoded));
+        auto target = encoded ? full + ".ays" : full;
+        bool replacing = current && current->path == target;
         const std::set<std::string> excluded(tempVarNames_.begin(), tempVarNames_.end());
         yaya::OfficialSavedVariables saved;
         for (const auto& [key, value] : variables_) {
@@ -2076,12 +3386,23 @@ bool VM::saveVariableFile(const std::string& name) {
                 attributes == savedVariableAttributes_.end() ? "," : attributes->second.delimiter,
                 attributes == savedVariableAttributes_.end() ? "" : attributes->second.callbacks});
         }
-        const auto bytes = official ? yaya::encodeOfficialVariables(saved, encoded, saveSetting("charset.save", "UTF-8"))
-                                    : std::optional(encodeOurinVariables(saved));
+        auto bytes = official ? yaya::encodeOfficialVariables(saved, encoded, saveSetting("charset.save", "UTF-8"))
+                              : std::optional(encodeOurinVariables(saved));
+        if (!bytes && official) {
+            // 公式形式で表せない値（保存文字コードの CP932 と往復できない「〜」や絵文字、
+            // 公式形式の名前規則に合わない変数名）があっても、変数全体を失わないよう
+            // 無損失の Ourin 形式で保存する。読込時は同じパスの Ourin 形式が優先される。
+            // 元の公式セーブは置き換える前に .ourin-original へ退避する。
+            bytes = encodeOurinVariables(saved);
+            encoded = false;
+            target = full;
+            replacing = current && current->path == target;
+            if (currentIsOfficial && !preserveOfficialSave(*current, oldCharset)) return false;
+        }
         if (!bytes) return false;
         if (replacing) {
             if (*bytes == current->bytes) return true;
-            if (official && !preserveOfficialSave(*current, oldCharset)) return false;
+            if (currentIsOfficial && !preserveOfficialSave(*current, oldCharset)) return false;
             const auto latest = readVariableBytes(target);
             if (!latest || *latest != current->bytes) return false;
         }
@@ -2097,7 +3418,20 @@ bool VM::restoreVariableFile(const std::string& name) {
     const bool migrating = name == "aya5_variable.cfg" || name == "aya_variable.cfg";
     try {
         const auto preferEncoded = saveSetting("save.encode", "off") == "on";
-        auto saved = readVariableFile(full, preferEncoded, saveSetting("charset.save.old", "Shift_JIS"));
+        auto source = full;
+        if (name.empty() && !legacyDefaultSavePath_.empty() &&
+            !variableFilePresent(full) && !variableFilePresent(full + ".ays")) {
+            source = legacyDefaultSavePath_;
+        }
+        auto saved = readVariableFile(source, preferEncoded, saveSetting("charset.save.old", "Shift_JIS"));
+        if (source != full) {
+            for (const auto& path : {source, source + ".ays"}) {
+                if (variableFilePresent(path)) {
+                    migrationSources_.insert(path);
+                    if (!saved) defaultSaveBlocked_ = true;
+                }
+            }
+        }
         if (migrating) {
             if (variableFilePresent(full)) migrationSources_.insert(full);
             if (variableFilePresent(full + ".ays")) migrationSources_.insert(full + ".ays");
@@ -2109,7 +3443,6 @@ bool VM::restoreVariableFile(const std::string& name) {
             }
         }
         if (!saved) return false;
-        if (saved->format != SavedVariableFormat::ourinJSON) restoredOfficialSave_ = true;
         if (saved->format == SavedVariableFormat::officialEncoded) settings_["save.encode"] = Value("on");
         for (auto& [key, entry] : saved->records) {
             variables_[key] = std::move(entry.value);
@@ -2139,9 +3472,13 @@ void VM::registerBuiltins() {
         }
 
         // Otherwise, treat as integer max value
-        int max = args[0].asInt();
+        const std::int64_t max = args[0].asInt64();
         if (max <= 0) return Value(0);
-        std::uniform_int_distribution<> dis(0, max - 1);
+        if (max > std::numeric_limits<int>::max()) {
+            std::uniform_int_distribution<std::int64_t> wide(0, max - 1);
+            return Value(wide(yaya_rng::engine()));
+        }
+        std::uniform_int_distribution<> dis(0, static_cast<int>(max) - 1);
         return Value(dis(yaya_rng::engine()));
     };
     
@@ -2258,19 +3595,15 @@ void VM::registerBuiltins() {
         // snippet in a temporary function and execute its body in the current VM
         // context. This keeps YAYA idioms like EVAL('"text %(var)"') working.
         try {
-            Lexer lexer("__eval_expr__ {\n" + firstArg + "\n}");
-            Parser parser(lexer.tokenize());
-            auto functions = parser.parse();
-
+            const auto fn = parseSnippet(firstArg);
             Value result;
-            for (const auto& fn : functions) {
-                if (fn && fn->name == "__eval_expr__") {
-                    try {
-                        result = executeBlock(fn->body);
-                    } catch (const ReturnException& ret) {
-                        result = ret.value;
-                    }
-                    break;
+            if (fn) {
+                result = executeBlock(fn->body);
+                if (ctl_ == CtlReturn) {
+                    // EVAL した断片の中の return は、断片の値として返す。
+                    result = std::move(ctlValue_);
+                    ctlValue_ = Value();
+                    ctl_ = CtlNone;
                 }
             }
             return result;
@@ -2338,6 +3671,9 @@ void VM::registerBuiltins() {
         if (args[0].getType() == Value::Type::Array) {
             return Value(static_cast<int>(args[0].arraySize()));
         }
+        if (args[0].getType() == Value::Type::String) {
+            return Value(static_cast<int64_t>(splitPseudoArray(args[0].asString(), ",").size()));
+        }
         return Value(0);
     };
     
@@ -2352,7 +3688,7 @@ void VM::registerBuiltins() {
     // TOINT(value) - Convert to integer
     builtins_["TOINT"] = [](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(0);
-        return Value(args[0].asInt());
+        return Value(args[0].asInt64());   // YAYA の整数は 64bit
     };
     
     // TOSTR(value) - Convert to string
@@ -2429,8 +3765,7 @@ void VM::registerBuiltins() {
 
         // Debug logging for troubleshooting infinite loops
         static int call_count = 0;
-        call_count++;
-        if (call_count <= 20 || call_count % 10 == 0) {
+        if (yayaTraceEnabled() && (++call_count <= 20 || call_count % 10 == 0)) {
             std::string hay_preview = haystack.length() > 50 ?
                 haystack.substr(0, 47) + "..." : haystack;
             std::cerr << "[STRSTR #" << call_count << "] "
@@ -2702,7 +4037,7 @@ void VM::registerBuiltins() {
                 // If max splits reached, add remainder and stop
                 if (maxSplits > 0 && splitCount >= maxSplits - 1) {
                     result.push_back(Value(str.substr(pos)));
-                    if (split_call_count <= 5 || split_call_count % 10 == 0) {
+                    if (yayaTraceEnabled() && (split_call_count <= 5 || split_call_count % 10 == 0)) {
                         std::cerr << "[SPLIT #" << split_call_count << "] "
                                   << "str=\"" << str << "\", delim=\"" << delim << "\", maxSplits=" << maxSplits
                                   << " => [" << result.size() << " elements, early return]" << std::endl;
@@ -2714,7 +4049,7 @@ void VM::registerBuiltins() {
             result.push_back(Value(str.substr(pos)));
         }
 
-        if (split_call_count <= 5 || split_call_count % 10 == 0) {
+        if (yayaTraceEnabled() && (split_call_count <= 5 || split_call_count % 10 == 0)) {
             std::cerr << "[SPLIT #" << split_call_count << "] "
                       << "str=\"" << str << "\", delim=\"" << delim << "\", maxSplits=" << maxSplits
                       << " => [" << result.size() << " elements]" << std::endl;
@@ -2911,38 +4246,39 @@ void VM::registerBuiltins() {
     // BITWISE_AND(a, b) - Bitwise AND
     builtins_["BITWISE_AND"] = [](const std::vector<Value>& args) -> Value {
         if (args.size() < 2) return Value(0);
-        return Value(args[0].asInt() & args[1].asInt());
+        return Value(args[0].asInt64() & args[1].asInt64());
     };
     
     // BITWISE_OR(a, b) - Bitwise OR
     builtins_["BITWISE_OR"] = [](const std::vector<Value>& args) -> Value {
         if (args.size() < 2) return Value(0);
-        return Value(args[0].asInt() | args[1].asInt());
+        return Value(args[0].asInt64() | args[1].asInt64());
     };
     
     // BITWISE_XOR(a, b) - Bitwise XOR
     builtins_["BITWISE_XOR"] = [](const std::vector<Value>& args) -> Value {
         if (args.size() < 2) return Value(0);
-        return Value(args[0].asInt() ^ args[1].asInt());
+        return Value(args[0].asInt64() ^ args[1].asInt64());
     };
     
     // BITWISE_NOT(a) - Bitwise NOT
     builtins_["BITWISE_NOT"] = [](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(0);
-        return Value(~args[0].asInt());
+        return Value(~args[0].asInt64());
     };
     
     // BITWISE_SHIFT(value, shift) - Bitwise shift (positive = left, negative = right)
     builtins_["BITWISE_SHIFT"] = [](const std::vector<Value>& args) -> Value {
         if (args.size() < 2) return Value(0);
-        int value = args[0].asInt();
-        int shift = args[1].asInt();
-        
-        if (shift >= 0) {
-            return Value(value << shift);
-        } else {
-            return Value(value >> (-shift));
+        // 64bit。シフト量が幅以上なら、左シフトは 0、右シフトは符号で埋めた値（本家と同じ）。
+        const std::int64_t value = args[0].asInt64();
+        const std::int64_t shift = args[1].asInt64();
+        if (shift > 0) {
+            if (shift >= 64) return Value(static_cast<std::int64_t>(0));
+            return Value(static_cast<std::int64_t>(static_cast<std::uint64_t>(value) << shift));
         }
+        const int rightShift = (shift <= -64) ? 63 : static_cast<int>(-shift);
+        return Value(value >> rightShift);
     };
     
     // ===== Hex/Binary Conversions =====
@@ -2964,7 +4300,7 @@ void VM::registerBuiltins() {
         std::string str = args[0].asString();
         
         try {
-            return Value(static_cast<int>(std::stoul(str, nullptr, 16)));
+            return Value(static_cast<std::int64_t>(std::stoull(str, nullptr, 16)));
         } catch (...) {
             return Value(0);
         }
@@ -2989,7 +4325,7 @@ void VM::registerBuiltins() {
         std::string str = args[0].asString();
         
         try {
-            return Value(static_cast<int>(std::stoul(str, nullptr, 2)));
+            return Value(static_cast<std::int64_t>(std::stoull(str, nullptr, 2)));
         } catch (...) {
             return Value(0);
         }
@@ -3004,6 +4340,7 @@ void VM::registerBuiltins() {
         auto it = variables_.find(varName);
         if (it != variables_.end()) {
             variables_.erase(it);
+            ++globalsGen_; // 構文木が覚えている格納場所ポインタを無効にする
             savedVariableAttributes_.erase(varName);
             return Value(1);
         }
@@ -3035,14 +4372,22 @@ void VM::registerBuiltins() {
         std::string prefix;
         if (!args.empty() && args[0].getType() == Value::Type::String) prefix = args[0].asString();
         std::vector<Value> result;
-        auto collect = [&](const std::map<std::string, Value>& vars) {
-            for (const auto& pair : vars) {
+        if (prefix.empty() || prefix[0] != '_') {
+            for (const auto& pair : variables_) {
                 if (pair.first.compare(0, prefix.size(), prefix) == 0) result.push_back(Value(pair.first));
             }
-        };
-        if (prefix.empty() || prefix[0] != '_') collect(variables_);
+        }
         if (prefix.empty() || prefix[0] == '_') {
-            for (const auto& scope : localScopes_) collect(scope);
+            for (const auto& scope : localScopes_) {
+                // 従来（名前順の map）と同じ並びにするため、名前で整列してから返す。
+                std::vector<std::string> names;
+                for (const auto& item : scope.values.items()) {
+                    const std::string& name = yaya_names::lookup(item.id);
+                    if (name.compare(0, prefix.size(), prefix) == 0) names.push_back(name);
+                }
+                std::sort(names.begin(), names.end());
+                for (auto& name : names) result.push_back(Value(std::move(name)));
+            }
         }
         return Value(result);
     };
@@ -3072,7 +4417,7 @@ void VM::registerBuiltins() {
     // GETSECCOUNT() - Get seconds since epoch
     builtins_["GETSECCOUNT"] = [](const std::vector<Value>& args) -> Value {
         (void)args;
-        return Value(static_cast<int>(std::time(nullptr)));
+        return Value(static_cast<std::int64_t>(std::time(nullptr)));
     };
     
     // GETENV(varname) - Get environment variable
@@ -4091,6 +5436,7 @@ void VM::registerBuiltins() {
         if (!callback_) { lastError_ = 1; return Value(0); }
         std::string path = args[0].asString();
         std::string encoding = (args.size() >= 2) ? args[1].asString() : "";
+        if (hasLiveWorkers()) { lastError_ = 1; return Value(0); }
         bool ok = callback_->dicLoad(path, encoding);
         if (!ok) lastError_ = 1;
         return Value(ok ? 1 : 0);
@@ -4100,6 +5446,8 @@ void VM::registerBuiltins() {
     builtins_["DICUNLOAD"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty()) { lastError_ = 1; return Value(0); }
         if (!callback_) { lastError_ = 1; return Value(0); }
+        // 動作中のスレッドが実行している関数の定義を消すと壊れるので、その間は受け付けない。
+        if (hasLiveWorkers()) { lastError_ = 1; return Value(0); }
         bool ok = callback_->dicUnload(args[0].asString());
         if (!ok) lastError_ = 1;
         return Value(ok ? 1 : 0);
@@ -4135,13 +5483,28 @@ void VM::registerBuiltins() {
     };
     
     // SLEEP(milliseconds) - Sleep
-    builtins_["SLEEP"] = [](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value(0);
-        int ms = args[0].asInt();
-        if (ms > 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    // 本家と同じく成功 0・失敗 -1。ワーカースレッドでは実行権を手放して待ち、
+    // 中断（THREADSTOP / unload）を求められたら早く戻る。
+    builtins_["SLEEP"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !(args[0].isInt() || args[0].isReal())) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value(-1);
         }
-        return Value(1);
+        const std::int64_t ms = args[0].asInt64();
+        if (ms <= 0) {
+            lastError_ = 9;
+            return Value(-1);
+        }
+        if (activeWorker_ != nullptr) {
+            waitReleased(ms, nullptr);
+            if (activeWorker_ != nullptr &&
+                activeWorker_->stopRequested.load(std::memory_order_relaxed)) {
+                ctl_ = CtlStop;
+            }
+            return Value(0);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        return Value(0);
     };
     
     // GETMEMINFO() - memoryload,totalphys,availphys,totalvirtual,availvirtual
@@ -4336,13 +5699,13 @@ void VM::registerBuiltins() {
         return Value(-1);
     };
     
-    // GETDELIM() - 現在の配列区切り文字を返す
+    // Legacy no-argument GETDELIM (variable arguments are handled in executeNode).
     builtins_["GETDELIM"] = [this](const std::vector<Value>& args) -> Value {
         (void)args;
         return Value(arrayDelimiter_);
     };
 
-    // SETDELIM(delim) - 配列区切り文字を設定する（SPLIT の区切り省略時に使用）
+    // Legacy SETDELIM(delimiter), used by the no-delimiter SPLIT extension.
     builtins_["SETDELIM"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(0);
         arrayDelimiter_ = args[0].asString();
@@ -4710,6 +6073,359 @@ void VM::registerBuiltins() {
     builtins_["CVAUTO"] = builtins_["TOAUTO"];
     builtins_["CVAUTOEX"] = builtins_["TOAUTOEX"];
     
+
+    // ===== ハッシュ型（YAYA Tc600 系）=====
+    // キーの規則は Value::hashKey（整数と整数表記の文字列は同じキー、VOID と空文字列は同じキー）。
+
+    // IHASH([key, value, ...]) - ハッシュを作る。同じキーは先に書いたほうが残る。
+    builtins_["IHASH"] = [](const std::vector<Value>& args) -> Value {
+        Value::Dict dict;
+        for (size_t i = 0; i < args.size(); i += 2) {
+            dict.emplace(Value::hashKey(args[i]), i + 1 < args.size() ? args[i + 1] : Value());
+        }
+        return Value(std::move(dict));
+    };
+
+    builtins_["HASH_KEYS"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !args[0].isDict()) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value();
+        }
+        Value::Array keys;
+        const auto& dict = args[0].asDict();
+        keys.reserve(dict.size());
+        for (const std::string* key : Value::sortedHashKeys(dict)) {
+            keys.push_back(Value::hashKeyValue(*key));
+        }
+        return Value(std::move(keys));
+    };
+
+    builtins_["HASH_VALUES"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !args[0].isDict()) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value();
+        }
+        Value::Array values;
+        const auto& dict = args[0].asDict();
+        values.reserve(dict.size());
+        for (const std::string* key : Value::sortedHashKeys(dict)) {
+            values.push_back(dict.find(*key)->second);
+        }
+        return Value(std::move(values));
+    };
+
+    // HASH_EXIST(key, hash)
+    builtins_["HASH_EXIST"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.size() < 2) {
+            lastError_ = 8;
+            return Value();
+        }
+        if (args[0].isDict() || args[0].isArray() || !args[1].isDict()) {
+            lastError_ = 9;
+            return Value();
+        }
+        return Value(args[1].dictFind(args[0]) != nullptr ? 1 : 0);
+    };
+
+    builtins_["HASH_SIZE"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !args[0].isDict()) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value();
+        }
+        return Value(static_cast<std::int64_t>(args[0].asDict().size()));
+    };
+
+    // HASH_SPLIT(str, 要素の区切り, キーと値の区切り) - "a=1,b=2" のような文字列をハッシュにする。
+    // 同じキーは先に出たほうが残る。区切りのない要素は値が VOID、キーが空の要素は捨てる。
+    builtins_["HASH_SPLIT"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.size() < 3) {
+            lastError_ = 8;
+            return Value(Value::Dict());
+        }
+        const std::string target = args[0].asString();
+        const std::string elementSeparator = args[1].asString();
+        const std::string pairSeparator = args[2].asString();
+        if (elementSeparator.empty() || pairSeparator.empty()) {
+            lastError_ = 10;
+            return Value(Value::Dict());
+        }
+        Value::Dict dict;
+        size_t position = 0;
+        while (position < target.size()) {
+            const size_t found = target.find(elementSeparator, position);
+            if (found == position) {
+                position += elementSeparator.size();
+                continue;
+            }
+            const std::string element = target.substr(
+                position, found == std::string::npos ? std::string::npos : found - position);
+            const size_t split = element.find(pairSeparator);
+            if (split == std::string::npos) {
+                dict.emplace(Value::hashKey(Value(element)), Value());
+            } else if (split != 0) {
+                dict.emplace(Value::hashKey(Value(element.substr(0, split))),
+                             Value(element.substr(split + pairSeparator.size())));
+            }
+            if (found == std::string::npos) break;
+            position = found + elementSeparator.size();
+        }
+        return Value(std::move(dict));
+    };
+
+    // PARSEHEADER(str[, conv]) - SHIORI / SSTP / HTTP のようなヘッダ形式を解析する。
+    // start・header・key・value・rawvalue・body を持つハッシュを返す。conv が 0 以外なら
+    // value と header の値を TOAUTOEX と同じ規則で変換する。改行は CRLF でも LF でもよい。
+    builtins_["PARSEHEADER"] = [this, autoConvert](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !args[0].isString()) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value();
+        }
+        const bool convert = args.size() >= 2 && args[1].asInt64() != 0;
+        const std::string& text = args[0].rawString();
+        const size_t length = text.size();
+
+        std::string start;
+        std::string body;
+        Value::Dict header;
+        Value::Array keys;
+        Value::Array values;
+        Value::Array rawValues;
+
+        size_t position = 0;
+        bool first = true;
+        while (position < length) {
+            size_t end = text.find('\n', position);
+            size_t next;
+            if (end == std::string::npos) {
+                end = length;
+                next = length;
+            } else {
+                next = end + 1;
+            }
+            if (end > position && text[end - 1] == '\r') --end;
+            if (end == position) {
+                // 空行でヘッダ終わり
+                body.assign(text, next, length - next);
+                break;
+            }
+            size_t colon = std::string::npos;
+            for (size_t i = position; i < end; ++i) {
+                if (text[i] == ':') {
+                    colon = i;
+                    break;
+                }
+                if (text[i] == ' ' || text[i] == '\t') break;
+            }
+            if (colon == std::string::npos || colon == position) {
+                if (first) start.assign(text, position, end - position);
+            } else {
+                size_t valueStart = colon + 1;
+                if (valueStart < end && (text[valueStart] == ' ' || text[valueStart] == '\t')) ++valueStart;
+                Value key(text.substr(position, colon - position));
+                Value raw(text.substr(valueStart, end - valueStart));
+                Value converted = convert ? autoConvert(raw, true) : raw;
+                header[Value::hashKey(key)] = converted;   // 同じキーは後勝ち
+                keys.push_back(std::move(key));
+                rawValues.push_back(std::move(raw));
+                values.push_back(std::move(converted));
+            }
+            first = false;
+            position = next;
+        }
+
+        Value::Dict result;
+        result.emplace("start", Value(std::move(start)));
+        result.emplace("header", Value(std::move(header)));
+        result.emplace("key", Value(std::move(keys)));
+        result.emplace("value", Value(std::move(values)));
+        result.emplace("rawvalue", Value(std::move(rawValues)));
+        result.emplace("body", Value(std::move(body)));
+        return Value(std::move(result));
+    };
+
+    // ===== 変数 1 個の直列化（Ourin 独自の拡張。固定した本家 Tc608-8 のソースには無い）=====
+
+    // SERIALIZEVAR(name) - 変数の値を、変数ファイルの「値」と同じ書式の文字列にする。
+    // 無い変数・VOID は VOID を返す。
+    builtins_["SERIALIZEVAR"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty()) {
+            lastError_ = 8;
+            return Value();
+        }
+        const std::string name = args[0].asString();
+        if (name.empty()) {
+            lastError_ = 10;
+            return Value();
+        }
+        const Value* slot = nullptr;
+        if (name[0] == '_') {
+            if (!localScopes_.empty()) slot = localScopes_.back().values.find(yaya_names::intern(name));
+        } else {
+            const auto found = variables_.find(name);
+            if (found != variables_.end()) slot = &found->second;
+        }
+        if (slot == nullptr || slot->isVoid()) {
+            lastError_ = 12;
+            return Value();
+        }
+        auto encoded = yaya::encodeOfficialValue(*slot);
+        if (!encoded) {
+            lastError_ = 12;
+            return Value();
+        }
+        return Value(std::move(*encoded));
+    };
+
+    // DESERIALIZEVAR(name, text) - SERIALIZEVAR の文字列を値へ戻して変数に入れる。
+    // 成功 1。書式として読めなければ変数に触れずに 0。
+    builtins_["DESERIALIZEVAR"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.size() < 2) {
+            lastError_ = 8;
+            return Value(0);
+        }
+        if (!args[0].isString() || !args[1].isString()) {
+            lastError_ = 9;
+            return Value(0);
+        }
+        const std::string& name = args[0].rawString();
+        if (name.empty()) {
+            lastError_ = 10;
+            return Value(0);
+        }
+        auto decoded = yaya::decodeOfficialValue(args[1].rawString());
+        if (!decoded) {
+            lastError_ = 26;
+            return Value(0);
+        }
+        if (name[0] == '_') {
+            if (localScopes_.empty()) {
+                lastError_ = 12;
+                return Value(0);
+            }
+            localScopes_.back().values.slot(yaya_names::intern(name)) = std::move(*decoded);
+        } else {
+            const bool created = variables_.find(name) == variables_.end();
+            variables_[name] = std::move(*decoded);
+            if (created) ++globalsGen_;
+        }
+        return Value(1);
+    };
+
+    // ===== スレッド（Ourin 独自の拡張。固定した本家 Tc608-8 のソースには無い。1 スレッドずつ実行する GIL 方式）=====
+    // 辞書の関数を同時に実行できるのは 1 スレッドだけで、ワーカーは文の切れ目で
+    // ホスト（request の処理）へ実行権を譲る。
+
+    // THREADSTART(関数名[, 引数...]) - スレッドの ID（1 以上）。
+    // -1 関数がない / -2 同時に動かせる数（32）を超えた / -3 終了処理中 / -4 作れない
+    builtins_["THREADSTART"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !args[0].isString()) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value(-1);
+        }
+        std::vector<Value> workerArgs(args.begin() + 1, args.end());
+        const int id = startWorker(args[0].rawString(), std::move(workerArgs));
+        if (id < 0) lastError_ = 13;
+        return Value(id);
+    };
+
+    // THREADSTATE(ID) - -1 ID がない / 0 実行中 / 1 正常終了 / 2 中断された / 3 エラー終了
+    builtins_["THREADSTATE"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !(args[0].isInt() || args[0].isReal())) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value(-1);
+        }
+        const auto found = workers_.find(args[0].asInt());
+        if (found == workers_.end()) return Value(-1);
+        return Value(found->second->finished ? found->second->status : 0);
+    };
+
+    // THREADSTOP(ID) - 中断を求める（終わるのは待たない）。1 求めた / 0 すでに終わっている / -1 ID がない
+    builtins_["THREADSTOP"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !(args[0].isInt() || args[0].isReal())) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value(-1);
+        }
+        const auto found = workers_.find(args[0].asInt());
+        if (found == workers_.end()) return Value(-1);
+        if (found->second->finished) return Value(0);
+        {
+            std::lock_guard<std::mutex> lock(gilMutex_);
+            found->second->stopRequested.store(true, std::memory_order_relaxed);
+        }
+        gilCv_.notify_all();
+        return Value(1);
+    };
+
+    // THREADJOIN(ID[, ミリ秒]) - 終わるのを待つ。1 終わった / 0 時間切れ / -1 ID がない / -2 自分自身
+    // 待っている間は実行権を手放すので、ほかのスレッドが動ける。
+    builtins_["THREADJOIN"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !(args[0].isInt() || args[0].isReal())) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value(-1);
+        }
+        std::int64_t timeout = -1;
+        if (args.size() >= 2) {
+            if (!(args[1].isInt() || args[1].isReal())) {
+                lastError_ = 9;
+                return Value(-1);
+            }
+            timeout = std::max<std::int64_t>(0, args[1].asInt64());
+        }
+        const auto found = workers_.find(args[0].asInt());
+        if (found == workers_.end()) return Value(-1);
+        const std::shared_ptr<Worker> target = found->second;
+        if (target.get() == activeWorker_) return Value(-2);
+        if (target->finished) return Value(1);
+        waitReleased(timeout, [target] { return target->finished.load(); });
+        if (activeWorker_ != nullptr &&
+            activeWorker_->stopRequested.load(std::memory_order_relaxed)) {
+            ctl_ = CtlStop;
+        }
+        return Value(target->finished ? 1 : 0);
+    };
+
+    // THREADRESULT(ID) - 正常に終わったスレッドの関数の返り値。それ以外は VOID。
+    builtins_["THREADRESULT"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !(args[0].isInt() || args[0].isReal())) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value();
+        }
+        const auto found = workers_.find(args[0].asInt());
+        if (found == workers_.end() || !found->second->finished || found->second->status != 1) {
+            return Value();
+        }
+        return found->second->result;
+    };
+
+    // THREADCLOSE(ID) - 記録を捨てる。0 捨てた / 1 中断を求めた（終わったら捨てる） / -1 ID がない
+    builtins_["THREADCLOSE"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || !(args[0].isInt() || args[0].isReal())) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value(-1);
+        }
+        const auto found = workers_.find(args[0].asInt());
+        if (found == workers_.end()) return Value(-1);
+        const std::shared_ptr<Worker> target = found->second;
+        target->closeWhenFinished = true;
+        if (!target->finished) {
+            {
+                std::lock_guard<std::mutex> lock(gilMutex_);
+                target->stopRequested.store(true, std::memory_order_relaxed);
+            }
+            gilCv_.notify_all();
+            return Value(1);
+        }
+        pruneFinishedWorkers();
+        return Value(0);
+    };
+
+    // DIRECTSSTP(hwnd, request[, charset]) - Windows のウィンドウメッセージで本体へ SSTP を
+    // 直接送る関数。Ourin にはウィンドウハンドルが無いので、本家が送信できないときと同じ -1 を返す。
+    builtins_["DIRECTSSTP"] = [this](const std::vector<Value>& args) -> Value {
+        lastError_ = args.size() < 2 ? 8 : 13;
+        return Value(-1);
+    };
+
     // ===== Advanced/Undocumented Functions =====
     
     // ISGLOBALDEFINE(name) - Check if a runtime global define exists (Phase 10).
@@ -4824,8 +6540,8 @@ std::string VM::interpolateString(const std::string& str) {
 
     // Nested interpolation can occur while evaluating an embedded expression.
     // Preserve the caller's history while the nested expression is evaluated.
-    const auto previousHistory = embeddedHistory_;
-    embeddedHistory_.clear();
+    std::vector<std::string> previousHistory;
+    previousHistory.swap(embeddedHistory_);
 
     // List of SSP/baseware variables that should NOT be interpolated by YAYA.
     static const std::unordered_set<std::string> ssp_vars = {
@@ -4844,13 +6560,12 @@ std::string VM::interpolateString(const std::string& str) {
     auto evaluateEmbeddedExpression = [this](const std::string& expression) -> std::optional<Value> {
         try {
             // public な parse() は関数定義を要求するため、合成関数で包んで本体を実行する。
-            Lexer lexer("__interp__{\n" + expression + "\n}");
-            Parser parser(lexer.tokenize());
-            auto funcs = parser.parse();
-            if (funcs.empty() || !funcs[0]) return std::nullopt;
+            // 同じ式を評価のたびに字句解析・構文解析し直さないよう、結果を覚えておく。
+            const auto fn = parseSnippet(expression);
+            if (!fn) return std::nullopt;
 
             Value value;
-            for (const auto& stmt : funcs[0]->body) {
+            for (const auto& stmt : fn->body) {
                 value = executeNode(stmt);
             }
             return value;
@@ -4965,6 +6680,31 @@ std::string VM::interpolateString(const std::string& str) {
         pos = end + 1;
     }
 
-    embeddedHistory_ = previousHistory;
+    embeddedHistory_ = std::move(previousHistory);
     return result;
+}
+
+// 文字列埋め込み %(...) と EVAL に渡された断片を、合成関数として構文解析する。
+// 同じ断片は何度も評価されるので結果を覚えておく（長い断片と件数には上限を設ける）。
+std::shared_ptr<AST::FunctionNode> VM::parseSnippet(const std::string& source) {
+    const bool cacheable = source.size() <= 512;
+    if (cacheable) {
+        const auto cached = snippetCache_.find(source);
+        if (cached != snippetCache_.end()) return cached->second;
+    }
+    Lexer lexer("__snippet__{\n" + source + "\n}");
+    Parser parser(lexer.tokenize());
+    auto functions = parser.parse();
+    std::shared_ptr<AST::FunctionNode> found;
+    for (const auto& fn : functions) {
+        if (fn && fn->name == "__snippet__") {
+            found = fn;
+            break;
+        }
+    }
+    if (cacheable && found) {
+        if (snippetCache_.size() >= 8192) snippetCache_.clear();
+        snippetCache_.emplace(source, found);
+    }
+    return found;
 }

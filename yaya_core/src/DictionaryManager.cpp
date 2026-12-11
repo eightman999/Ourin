@@ -152,6 +152,11 @@ std::string stripConfigComments(std::string_view line, bool& inBlockComment) {
     return result;
 }
 
+bool configPathWithin(const std::filesystem::path& root, const std::filesystem::path& path) {
+    const auto relative = path.lexically_relative(root);
+    return !relative.empty() && *relative.begin() != "..";
+}
+
 class VariablePersistenceConfig {
 public:
     explicit VariablePersistenceConfig(std::filesystem::path root) : root_(std::move(root)) {}
@@ -197,13 +202,10 @@ public:
 
 private:
     std::filesystem::path containedPath(const std::filesystem::path& candidate) const {
-        const auto lexical = candidate.lexically_normal().lexically_relative(root_);
-        if (lexical.empty() || *lexical.begin() == "..") return {};
+        if (!configPathWithin(root_, candidate.lexically_normal())) return {};
         std::error_code error;
         const auto canonical = std::filesystem::canonical(candidate, error);
-        if (error) return {};
-        const auto relative = canonical.lexically_relative(root_);
-        if (relative.empty() || *relative.begin() == "..") return {};
+        if (error || !configPathWithin(root_, canonical)) return {};
         return canonical;
     }
 
@@ -267,17 +269,41 @@ private:
     std::set<std::filesystem::path> activeDirectories_;
 };
 
-void configureVariablePersistence(VM& vm, const std::string& ghostRoot) {
+bool applyPersistenceConfig(VM& vm, const std::filesystem::path& root, const std::filesystem::path& file,
+                            std::string preferredSavePath = {}) {
+    VariablePersistenceConfig options(root);
+    if (!options.read(file, file.parent_path())) return false;
+    vm.configureDefaultPersistence(options.autoSave, options.encodedSave,
+                                   std::move(options.saveCharset), std::move(options.oldSaveCharset),
+                                   std::move(preferredSavePath));
+    return true;
+}
+
+void configureVariablePersistence(VM& vm, const std::string& ghostRoot,
+                                  const std::optional<DictionaryManager::PersistenceConfiguration>& source) {
     std::error_code error;
-    const auto root = std::filesystem::canonical(ghostRoot, error);
+    const auto runtimeRoot = std::filesystem::canonical(ghostRoot, error);
     if (error) return;
-    for (const char* filename : {"yaya.txt", "aya5.txt", "aya.txt"}) {
-        const auto path = root / filename;
-        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) continue;
-        VariablePersistenceConfig options(root);
-        if (!options.read(path, root)) continue;
-        vm.configureDefaultPersistence(options.autoSave, options.encodedSave, options.saveCharset, options.oldSaveCharset);
+    if (source) {
+        const std::filesystem::path candidate(source->path);
+        const std::filesystem::path boundary(source->root);
+        if (!candidate.is_absolute() || !candidate.has_filename() || !boundary.is_absolute() ||
+            source->path.find('\0') != std::string::npos || source->root.find('\0') != std::string::npos) return;
+        const auto root = std::filesystem::canonical(boundary, error);
+        if (error || !configPathWithin(root, runtimeRoot)) return;
+        const auto directory = std::filesystem::canonical(candidate.parent_path(), error);
+        if (error || !configPathWithin(root, directory)) return;
+        const auto module = source->moduleBasename.empty() ? candidate.stem().string() : source->moduleBasename;
+        if (module.empty() || module == "." || module == ".." || module.find_first_of("/\\:") != std::string::npos ||
+            module.find('\0') != std::string::npos) return;
+        const auto save = directory / (module + "_variable.cfg");
+        applyPersistenceConfig(vm, root, directory / candidate.filename(), save.string());
         return;
+    }
+    for (const char* filename : {"yaya.txt", "aya5.txt", "aya.txt"}) {
+        const auto path = runtimeRoot / filename;
+        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error))) continue;
+        if (applyPersistenceConfig(vm, runtimeRoot, path)) return;
     }
 }
 
@@ -402,6 +428,112 @@ std::string DictionaryManager::preprocessDirectives(const std::string& content) 
         }
     };
 
+    // ---- #ifdef / #ifndef / #elifdef / #elifndef / #else / #endif（YAYA Tc600 系）----
+    // 無効な区間の行は読み捨てる（行番号がずれないよう、空行として残す）。
+    enum class CondState { Active, Waiting, Done };
+    struct Cond {
+        CondState state;
+        bool elseFound = false;
+    };
+    std::vector<Cond> conds;
+
+    auto isDefined = [&](const std::string& symbol) -> bool {
+        static const char* const systemDefines[] = {
+            "__AYA_SYSTEM_YAYA6__", "__AYA_SYSTEM_FILE__", "__AYA_SYSTEM_LINE__", "__AYA_SYSTEM_FUNC__",
+        };
+        for (const char* systemDefine : systemDefines) {
+            if (symbol == systemDefine) return true;
+        }
+        // __AYA_SYSTEM_SYSFUNC_関数名__ : そのシステム関数があるか
+        static const std::string prefix = "__AYA_SYSTEM_SYSFUNC_";
+        static const std::string suffix = "__";
+        if (symbol.size() > prefix.size() + suffix.size() &&
+            symbol.compare(0, prefix.size(), prefix) == 0 &&
+            symbol.compare(symbol.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            const std::string function =
+                symbol.substr(prefix.size(), symbol.size() - prefix.size() - suffix.size());
+            return vm_ && vm_->hasBuiltinFunction(function);
+        }
+        for (const auto& def : fileDefines) {
+            if (def.first == symbol) return true;
+        }
+        for (const auto& def : preprocessorGlobalDefines_) {
+            if (def.first == symbol) return true;
+        }
+        return false;
+    };
+
+    // 条件付きの前処理行なら true（行は消費済み）。line は行頭の空白を除いたもの。
+    auto handleConditional = [&](const std::string& trimmed) -> bool {
+        const bool skipping = !conds.empty() && conds.back().state != CondState::Active;
+        if (trimmed.empty() || trimmed[0] != '#') return skipping;
+
+        std::string directive = trimmed;
+        const size_t comment = directive.find("//");
+        if (comment != std::string::npos) directive.erase(comment);
+        while (!directive.empty() && (directive.back() == '\r' || directive.back() == ' ' ||
+                                      directive.back() == '\t')) directive.pop_back();
+        std::string pname = directive;
+        std::string arg;
+        const size_t separator = directive.find_first_of(" \t");
+        if (separator != std::string::npos) {
+            pname = directive.substr(0, separator);
+            const size_t argStart = directive.find_first_not_of(" \t", separator);
+            if (argStart != std::string::npos) arg = directive.substr(argStart);
+        }
+
+        const bool isIf = pname == "#ifdef" || pname == "#ifndef";
+        const bool isElif = pname == "#elifdef" || pname == "#elifndef";
+        const bool isElse = pname == "#else";
+        const bool isEndif = pname == "#endif";
+        if (!isIf && !isElif && !isElse && !isEndif) {
+            if (skipping) return true;
+            if (pname == "#error" || pname == "#warning") {
+                std::cerr << "[DictionaryManager] " << pname << (arg.empty() ? "" : " : ") << arg << std::endl;
+                return true;
+            }
+            return false;   // #define / #globaldefine など
+        }
+
+        bool cond = false;
+        if (isIf || isElif) {
+            if (arg.empty() || arg.find_first_of(" \t") != std::string::npos) {
+                std::cerr << "[DictionaryManager] ERROR: malformed " << pname << std::endl;
+            } else {
+                cond = isDefined(arg);
+                if (pname == "#ifndef" || pname == "#elifndef") cond = !cond;
+            }
+        }
+        if (isIf) {
+            if (skipping) conds.push_back({CondState::Done});
+            else conds.push_back({cond ? CondState::Active : CondState::Waiting});
+            return true;
+        }
+        if (conds.empty()) {
+            std::cerr << "[DictionaryManager] ERROR: " << pname << " without #ifdef" << std::endl;
+            return true;
+        }
+        if (isEndif) {
+            conds.pop_back();
+            return true;
+        }
+        Cond& top = conds.back();
+        if (top.elseFound) {
+            std::cerr << "[DictionaryManager] ERROR: " << pname << " after #else" << std::endl;
+            return true;
+        }
+        if (isElse) {
+            top.elseFound = true;
+            cond = true;
+        }
+        if (top.state == CondState::Waiting) {
+            if (cond) top.state = CondState::Active;
+        } else {
+            top.state = CondState::Done;
+        }
+        return true;
+    };
+
     std::string out;
     out.reserve(content.size());
     size_t lineStart = 0;
@@ -410,6 +542,16 @@ std::string DictionaryManager::preprocessDirectives(const std::string& content) 
         std::string line = (lineEnd == std::string::npos)
             ? content.substr(lineStart)
             : content.substr(lineStart, lineEnd - lineStart);
+
+        if (!conds.empty() || line.find('#') != std::string::npos) {
+            const size_t first = line.find_first_not_of(" \t");
+            if (handleConditional(first == std::string::npos ? std::string() : line.substr(first))) {
+                if (lineEnd == std::string::npos) break;
+                out += '\n';
+                lineStart = lineEnd + 1;
+                continue;
+            }
+        }
 
         std::string name, value;
         if (parseDirective(line, "#globaldefine", name, value)) {
@@ -430,6 +572,9 @@ std::string DictionaryManager::preprocessDirectives(const std::string& content) 
         if (lineEnd == std::string::npos) break;
         out += '\n';
         lineStart = lineEnd + 1;
+    }
+    if (!conds.empty()) {
+        std::cerr << "[DictionaryManager] ERROR: unterminated #ifdef/#ifndef" << std::endl;
     }
     return out;
 }
@@ -494,7 +639,8 @@ bool DictionaryManager::load(const std::vector<std::string>& dicPaths,
 }
 
 bool DictionaryManager::load(const std::vector<DicEntry>& dicEntries,
-                             const std::string& defaultEncoding) {
+                             const std::string& defaultEncoding,
+                             const std::optional<PersistenceConfiguration>& persistenceConfig) {
     auto load_start = std::chrono::steady_clock::now();
     // std::cerr << "[DictionaryManager] Starting load of " << dicEntries.size() << " dictionaries" << std::endl;
 
@@ -562,14 +708,19 @@ bool DictionaryManager::load(const std::vector<DicEntry>& dicEntries,
     // Restore before the framework's load handler. Partial dictionary loads
     // still work as before without replacing their saved profile on unload.
     if (!ghostRoot_.empty() && !dicEntries.empty() && fail_count == 0) {
-        configureVariablePersistence(*vm_, ghostRoot_);
+        configureVariablePersistence(*vm_, ghostRoot_, persistenceConfig);
     }
     // 全辞書が読めなかった場合のみ失敗扱い（一部失敗は継続）
     return success_count > 0 || dicEntries.empty();
 }
 
 void DictionaryManager::unload() {
-    if (vm_) vm_->saveDefaultVariablesAutomatically();
+    if (vm_) {
+        // THREADSTART のスレッドを止めてから変数を保存する（最大 5 秒待つ）。THREAD* は Ourin 独自の拡張。
+        VM::HostLock lock(*vm_);
+        vm_->stopAllWorkers(5000);
+        vm_->saveDefaultVariablesAutomatically();
+    }
     vm_.reset();
     loadedDicFiles_.clear();
 }
@@ -581,7 +732,11 @@ Value DictionaryManager::executeValue(const std::string& functionName,
         return Value();
     }
 
-    std::cerr << "[DictionaryManager::execute] Function: " << functionName << ", args: " << args.size() << std::endl;
+    const bool trace = yayaTraceEnabled();
+    if (trace) std::cerr << "[DictionaryManager::execute] Function: " << functionName << ", args: " << args.size() << std::endl;
+
+    // ワーカースレッドが動いていれば、文の切れ目で実行権を譲ってもらう。
+    VM::HostLock lock(*vm_);
 
     // Set SHIORI references
     vm_->setReferences(args);
@@ -593,9 +748,9 @@ Value DictionaryManager::executeValue(const std::string& functionName,
     }
 
     // Execute the function
-    std::cerr << "[DictionaryManager::execute] Calling vm_->execute()..." << std::endl;
+    if (trace) std::cerr << "[DictionaryManager::execute] Calling vm_->execute()..." << std::endl;
     Value result = vm_->execute(functionName, valueArgs);
-    std::cerr << "[DictionaryManager::execute] VM execution complete" << std::endl;
+    if (trace) std::cerr << "[DictionaryManager::execute] VM execution complete" << std::endl;
     return result;
 }
 
@@ -603,7 +758,7 @@ std::string DictionaryManager::execute(const std::string& functionName,
                                        const std::vector<std::string>& args) {
     Value result = executeValue(functionName, args);
     std::string resultStr = result.asString();
-    std::cerr << "[DictionaryManager::execute] Result length: " << resultStr.length() << std::endl;
+    if (yayaTraceEnabled()) std::cerr << "[DictionaryManager::execute] Result length: " << resultStr.length() << std::endl;
     return resultStr;
 }
 
@@ -657,5 +812,6 @@ bool DictionaryManager::appendRuntimeDic(const std::string& code) {
 
 bool DictionaryManager::hasFunction(const std::string& functionName) const {
     if (!vm_) return false;
+    VM::HostLock lock(*vm_);
     return vm_->hasFunction(functionName);
 }

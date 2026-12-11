@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <optional>
 #include "VM.hpp"
 
 class DictionaryManager {
@@ -19,12 +20,19 @@ public:
         std::string encoding;  // may be empty
     };
 
+    struct PersistenceConfiguration {
+        std::string path;
+        std::string root;
+        std::string moduleBasename;
+    };
+
     // Load with a single global encoding (legacy/compat).
     bool load(const std::vector<std::string>& dicPaths,
               const std::string& encoding);
     // Load with per-file encoding metadata. Entries with empty encoding fall back to defaultEncoding.
     bool load(const std::vector<DicEntry>& dicEntries,
-              const std::string& defaultEncoding);
+              const std::string& defaultEncoding,
+              const std::optional<PersistenceConfiguration>& persistenceConfig = std::nullopt);
     void unload();
     /// Execute a function while preserving the YAYA return type.
     ///

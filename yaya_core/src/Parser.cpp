@@ -1495,8 +1495,9 @@ std::shared_ptr<AST::Node> Parser::parsePrimary() {
 
         consume(TokenType::RightBrace, "Expected '}' after block literal");
 
-        // Create an array literal from the block
-        return std::make_shared<AST::CallNode>("__array_literal__", elements);
+        // Create an array literal from the block. カンマ演算子と違い、項が配列でも
+        // 展開しない（この形式は Ourin の拡張で、入れ子の配列を作るために使われる）。
+        return std::make_shared<AST::CallNode>("__block_literal__", elements);
     }
     
     // Parenthesized expression or array literal; allow postfix indexing after ')'

@@ -87,6 +87,82 @@ struct YayaBuiltinCompatibilityTests {
         #expect(value == "3:pq|3|0")
     }
 
+    @Test(arguments: ["|", "::", "・"])
+    func variableDelimiterControlsPseudoArrayOperations(separator: String) throws {
+        let value = try evaluate("""
+        Test {
+            Target = '\(separator)桜\(separator)\(separator)鈴\(separator)'
+            SETDELIM(Target, '\(separator)' + '')
+            _walk = ''
+            foreach Target; _piece {
+                _walk += '[' + _piece + ']'
+            }
+            _slice = Target[0, 3, '\(separator)']
+            Target[1] = '風'
+            Target[5] = '空'
+            _copy = Target
+            _same = '同\(separator)同'
+            SETDELIM(_same, '\(separator)')
+            GETDELIM(Target) + ':' + ARRAYSIZE(Target) + ':' + Target[1] + ':' + Target[5] + ':' + _walk + ':' + _slice + ':' + GETDELIM(_copy) + ':' + ANY(_same)
+        }
+        """)
+        #expect(value == "\(separator):6:風:空:[][桜][][鈴][]:\(separator)桜\(separator)\(separator)鈴:,:同")
+    }
+
+    @Test
+    func delimiterScopeAndLegacySplitRemainIndependent() throws {
+        let value = try evaluate("""
+        Test {
+            SETDELIM('@')
+            _parts = SPLIT('a@b')
+            SETDELIM(_value, ':')
+            _value = 'a:b'
+            _nested = Nested()
+            SETDELIM(_value, 7)
+            SETDELIM(_value, '')
+            SETDELIM(_value[0], '?')
+            GETDELIM() + _parts[1] + '|' + _nested + '|' + GETDELIM(_value) + _value[1] + '|[' + GETDELIM(_missing) + '][' + GETDELIM('literal') + ']'
+        }
+        Nested {
+            _value = 'a!b'
+            SETDELIM(_value, '!')
+            GETDELIM(_value) + _value[1]
+        }
+        """)
+        #expect(value == "@b|!b|:b|[][]")
+    }
+
+    @Test
+    func restoredOfficialDelimiterIsUsedAndSavedAfterMutation() throws {
+        let core = try YayaCoreLineHarness(name: "PersistedDelimiter", dictionary: """
+        ProbeRead {
+            RESTOREVAR('native.cfg')
+            GETDELIM(Segments) + ':' + ARRAYSIZE(Segments) + ':' + Segments[1]
+        }
+        ProbeWrite {
+            Segments = '一・二・三'
+            SETDELIM(Segments, '・')
+            SAVEVAR('native.cfg')
+            GETDELIM(Segments) + ':' + ARRAYSIZE(Segments) + ':' + Segments[1]
+        }
+        """)
+        defer { core.close() }
+        let file = core.ghostRoot.appendingPathComponent("native.cfg")
+        let initial = "//savefile_charset,UTF-8\nSegments,\"桜::鈴\",\"::\",\n"
+        try initial.write(to: file, atomically: true, encoding: .utf8)
+        let loaded = try core.load()
+        try #require(loaded["ok"] as? Bool == true)
+        let original = try core.request(id: "ProbeRead")
+        #expect(original["value"] as? String == ":::2:鈴")
+        let updated = try core.request(id: "ProbeWrite")
+        #expect(updated["value"] as? String == "・:3:二")
+        let reopened = try core.request(id: "ProbeRead")
+        #expect(reopened["value"] as? String == "・:3:二")
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("Segments,\"一・二・三\",\"・\","))
+        let backup = core.ghostRoot.appendingPathComponent("native.cfg.ourin-original")
+        #expect(try String(contentsOf: backup, encoding: .utf8) == initial)
+    }
+
     private func evaluate(_ dictionary: String) throws -> String {
         let core = try YayaCoreLineHarness(name: "Builtin", dictionary: dictionary)
         defer { core.close() }

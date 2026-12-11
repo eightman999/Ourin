@@ -229,12 +229,95 @@ struct YayaEmily4RegressionTests {
             }
             try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
         }
-        let explicitData = try Data(contentsOf: explicit)
-        let explicitValues = try #require(JSONSerialization.jsonObject(with: explicitData) as? [String: [String: Any]])
-        #expect(explicitValues["counter"]?["v"] as? Int == 1)
-        let savedData = try Data(contentsOf: defaultFile)
-        let savedValues = try #require(JSONSerialization.jsonObject(with: savedData) as? [String: [String: Any]])
-        #expect(savedValues["counter"]?["v"] as? Int == 6)
+        for (file, value) in [(explicit, 1), (defaultFile, 6)] {
+            let saved = try String(contentsOf: file, encoding: .utf8)
+            #expect(saved.hasPrefix("//savefile_charset,UTF-8"))
+            #expect(saved.split(whereSeparator: \.isNewline).contains("counter,\(value),\",\","))
+        }
+    }
+
+    /// Shift_JIS の保存設定でも、CP932 と往復できない文字（IME の「〜」U+301C や絵文字）を
+    /// 含む変数があるとき、変数ファイル全体を失わずに保存・復元する。
+    @Test(arguments: ["さくら〜", "smile\u{1F600}"])
+    func unrepresentableShiftJISValuesDoNotDropTheSaveFile(text: String) throws {
+        let executable = try #require(Self.locateYayaCore())
+        let master = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: master, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: master) }
+        try "charset,Shift_JIS\ndic,probe.dic\n".write(to: master.appendingPathComponent("yaya.txt"),
+                                                      atomically: true, encoding: .utf8)
+        try """
+        Store {
+            counter = 5
+            uname = _argv[0]
+            'ok'
+        }
+        Read {
+            counter + '|' + uname
+        }
+        """.write(to: master.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
+        let dics = [["path": "probe.dic", "encoding": "UTF-8"]]
+        for step in ["store", "read"] {
+            let session = try YayaCoreSession(exe: executable)
+            defer { session.finish() }
+            let load = session.exchange(["cmd": "load", "ghost_root": master.path, "dic_entries": dics])
+            try #require(load?["ok"] as? Bool == true)
+            if step == "store" {
+                #expect(session.exchange(["cmd": "request", "id": "Store", "ref": [text]])?["value"] as? String == "ok")
+            } else {
+                #expect(session.exchange(["cmd": "request", "id": "Read"])?["value"] as? String == "5|\(text)")
+            }
+            try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
+        }
+    }
+
+    @Test(arguments: ["legacy", "preferred", "absent"])
+    func relocatedDictionariesProtectUnreadableSaveFiles(invalidAt: String) throws {
+        let executable = try #require(Self.locateYayaCore())
+        let master = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dictionaries = master.appendingPathComponent("dictionaries")
+        try FileManager.default.createDirectory(at: dictionaries, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: master) }
+        let config = master.appendingPathComponent("character.txt")
+        try "basepath,dictionaries\ndic,probe.dic\n".write(to: config, atomically: true, encoding: .utf8)
+        try #"""
+        load {
+            if ISVAR('count') == 0 { count = 0 }
+            count += 1
+        }
+        Probe {
+            "%(count)"
+        }
+        """#.write(to: dictionaries.appendingPathComponent("probe.dic"), atomically: true, encoding: .utf8)
+        let legacy = dictionaries.appendingPathComponent("yaya_variable.cfg")
+        let preferred = master.appendingPathComponent("character_variable.cfg")
+        let invalid = Data("unknown save format".utf8)
+        let oldJSON = Data(#"{"count":{"t":"i","v":41}}"#.utf8)
+        if invalidAt == "legacy" { try invalid.write(to: legacy) }
+        if invalidAt == "preferred" {
+            try oldJSON.write(to: legacy)
+            try invalid.write(to: preferred)
+        }
+        let session = try YayaCoreSession(exe: executable)
+        defer { session.finish() }
+        let response = session.exchange(["cmd": "load", "ghost_root": dictionaries.path,
+            "dic_entries": [["path": "probe.dic", "encoding": "UTF-8"]],
+            "persistence_config": ["root": master.path, "path": config.path, "module_basename": "character"]])
+        try #require(response?["ok"] as? Bool == true)
+        #expect(session.exchange(["cmd": "request", "id": "Probe"])?["value"] as? String == "1")
+        try #require(session.exchange(["cmd": "unload"])?["ok"] as? Bool == true)
+        switch invalidAt {
+        case "legacy":
+            #expect(try Data(contentsOf: legacy) == invalid)
+            #expect(!FileManager.default.fileExists(atPath: preferred.path))
+        case "preferred":
+            #expect(try Data(contentsOf: legacy) == oldJSON)
+            #expect(try Data(contentsOf: preferred) == invalid)
+        default:
+            #expect(!FileManager.default.fileExists(atPath: legacy.path))
+            let updated = try String(contentsOf: preferred, encoding: .utf8)
+            #expect(updated.contains(#"count,1,",","#))
+        }
     }
 
     @Test(arguments: ["yaya_variable.cfg", "yaya_variable.cfg.ays", "aya_variable.cfg", "aya5_variable.cfg"])

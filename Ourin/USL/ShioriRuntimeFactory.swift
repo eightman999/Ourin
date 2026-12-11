@@ -159,6 +159,7 @@ final class NativeShioriRuntime: GhostShioriRuntime {
             ghostURL: context.ghostURL, ghostRoot: context.ghostRoot, moduleName: context.moduleName,
             nativeModuleOverride: context.nativeModuleOverride,
             dictionaryBase: context.dictionaryBase,
+            dictionaryConfig: context.dictionaryConfig,
             dictionaryEntries: context.dictionaryEntries, dictionaryEncoding: context.dictionaryEncoding,
             communication: options)
         guard let loaded = loaderFactory(effectiveContext) else {

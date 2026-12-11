@@ -1381,10 +1381,12 @@ struct ShioriLoaderTests {
         #expect(Self.runYayaCore(exe: exe, requests: [loadReq, request]) == "6,-3,6,1,5,6")
     }
 
-    /// 配列要素の連結代入 `arr[i] ,= value`（文字列要素は文字列連結）が、
-    /// 対象要素のみに反映されることを検証する。
+    /// 配列要素の連結代入 `arr[i] ,= value` は、本家 YAYA と同じく `(arr[i], value)` を
+    /// その位置へ展開する（要素の直後へ挿入し、後ろの要素は一つずれる）。
+    /// 公式 YAYA Tc608-8 の実測: `('a','b','c')` の `[1] ,= 'X'` は `a,b,X,c`、
+    /// `[1] ,= ('p','q')` は `a,b,p,q,c`、範囲外の `[5] ,= 'X'` は空要素で埋めて 7 要素。
     @Test
-    func yayaCoreArrayElementConcatAssignmentAppliesToElementOnly() throws {
+    func yayaCoreArrayElementConcatAssignmentInsertsAfterTheElement() throws {
         guard let exe = Self.locateYayaCore() else {
             print("[skip] yaya_core not found; skipping C++ parser integration test")
             return
@@ -1395,9 +1397,19 @@ struct ShioriLoaderTests {
 
         let dic = """
         ArrElemConcat {
-            _arr = { 'a' -- 'b' -- 'c' }
+            _arr = ('a', 'b', 'c')
             _arr[1] ,= 'X'
-            _arr[0] + _arr[1] + _arr[2]
+            ARRAYSIZE(_arr) + ':' + _arr[0] + '|' + _arr[1] + '|' + _arr[2] + '|' + _arr[3]
+        }
+        ArrElemConcatArray {
+            _arr = ('a', 'b', 'c')
+            _arr[1] ,= ('p', 'q')
+            ARRAYSIZE(_arr) + ':' + _arr[0] + '|' + _arr[1] + '|' + _arr[2] + '|' + _arr[3] + '|' + _arr[4]
+        }
+        ArrElemConcatBeyondEnd {
+            _arr = ('a', 'b', 'c')
+            _arr[5] ,= 'X'
+            ARRAYSIZE(_arr) + ':' + _arr[2] + '|' + _arr[3] + '|' + _arr[5] + '|' + _arr[6]
         }
         """
         try dic.write(to: ghost.appendingPathComponent("t.dic"), atomically: true, encoding: .utf8)
@@ -1405,12 +1417,13 @@ struct ShioriLoaderTests {
         let entries: [[String: String]] = [["path": "t.dic", "encoding": "UTF-8"]]
         let loadReq: [String: Any] = ["cmd": "load", "ghost_root": ghost.path,
                                       "encoding": "UTF-8", "dic_entries": entries]
-        let request: [String: Any] = [
-            "cmd": "request", "method": "GET", "id": "ArrElemConcat",
-            "ref": [], "headers": ["Charset": "UTF-8"]
-        ]
+        func req(_ id: String) -> [String: Any] {
+            return ["cmd": "request", "method": "GET", "id": id, "ref": [], "headers": ["Charset": "UTF-8"]]
+        }
 
-        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, request]) == "abXc")
+        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, req("ArrElemConcat")]) == "4:a|b|X|c")
+        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, req("ArrElemConcatArray")]) == "5:a|b|p|q|c")
+        #expect(Self.runYayaCore(exe: exe, requests: [loadReq, req("ArrElemConcatBeyondEnd")]) == "7:c|||X")
     }
 
     /// 範囲/スライス左辺値 `arr[a, b] = IARRAY` が、両端を含む閉区間を削除することを

@@ -83,7 +83,8 @@ final class YayaBackend: ShioriBackend {
         }
 
         let ok = adapter.load(ghostRoot: ghostMasterURL, dicEntries: collector.entries,
-                              encoding: collector.globalCharset ?? "auto")
+                              encoding: collector.globalCharset ?? "auto",
+                              persistenceConfig: .init(file: yayaTxtURL, ghost: ghostURL, moduleBasename: "yaya"))
         if !ok {
             //NSLog("[Ourin.YayaBackend] YayaAdapter.load failed")
             return nil
@@ -211,7 +212,8 @@ func prepareYayaDictionaries(_ context: ShioriRuntimeLoadContext) -> ShioriRunti
     let module = context.moduleName.replacingOccurrences(of: "\\", with: "/") as NSString
     guard kind == .yaya || module.pathExtension.lowercased() == "dll" else { return context }
 
-    let configName = (module.lastPathComponent as NSString).deletingPathExtension + ".txt"
+    let moduleBasename = (module.lastPathComponent as NSString).deletingPathExtension
+    let configName = moduleBasename + ".txt"
     let moduleDirectory = ShioriEnginePlugins.dictionaryDirectory(for: context)
     let config = moduleDirectory.flatMap { yayaPath(configName, relativeTo: $0, within: context.ghostURL) }
     let configText = config.flatMap { try? Data(contentsOf: $0) }.flatMap(LegacyDescriptor.decode)
@@ -241,13 +243,18 @@ func prepareYayaDictionaries(_ context: ShioriRuntimeLoadContext) -> ShioriRunti
     }
 
     let runtimeDirectory = collector.runtimeDirectory ?? directory
+    let dictionaryConfig = text.map { _ in
+        ShioriRuntimeLoadContext.DictionaryConfiguration(
+            file: configURL, moduleBasename: preferredConfig == nil ? "yaya" : moduleBasename)
+    }
     let entries = collector.entries.map { entry in
         let file = directory.appendingPathComponent(entry.path)
         return DicEntry(path: yayaRelativePath(from: runtimeDirectory, to: file), encoding: entry.encoding,
                         sourceConfig: entry.sourceConfig, sourceLine: entry.sourceLine)
     }
     return ShioriRuntimeLoadContext(ghostURL: context.ghostURL, ghostRoot: context.ghostRoot,
-                                    moduleName: context.moduleName, dictionaryBase: runtimeDirectory,
+                                    moduleName: context.moduleName, nativeModuleOverride: context.nativeModuleOverride,
+                                    dictionaryBase: runtimeDirectory, dictionaryConfig: dictionaryConfig,
                                     dictionaryEntries: entries, dictionaryEncoding: collector.globalCharset ?? "auto",
                                     communication: context.communication)
 }

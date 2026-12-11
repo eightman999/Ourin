@@ -1,5 +1,7 @@
 #pragma once
 
+#include <pthread.h>
+
 #include "AST.hpp"
 #include "Value.hpp"
 #include <map>
@@ -10,7 +12,76 @@
 #include <set>
 #include <nlohmann/json.hpp>
 #include <random>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
 #include "RandomEngine.hpp"
+
+// 変数名の intern。ローカル変数は名前 ID をキーにした小さな表で持つ。
+namespace yaya_names {
+int intern(std::string_view name);
+const std::string& lookup(int id);
+}
+
+/// 関数ローカル変数の表。関数あたりの変数は少数なので、ID の線形探索が
+/// 文字列キーの木構造より速い。要素の追加で他要素へのポインタは無効になる。
+class LocalMap {
+public:
+    struct Item {
+        int id;
+        Value value;
+    };
+
+    Value* find(int id) noexcept {
+        for (auto& item : items_) {
+            if (item.id == id) return &item.value;
+        }
+        return nullptr;
+    }
+    const Value* find(int id) const noexcept {
+        for (const auto& item : items_) {
+            if (item.id == id) return &item.value;
+        }
+        return nullptr;
+    }
+    Value& slot(int id) {
+        if (Value* found = find(id)) return *found;
+        items_.push_back(Item{id, Value()});
+        return items_.back().value;
+    }
+    /// hint は前回この名前が見つかった位置。同じ関数の局所変数は毎回同じ順に作られるので、
+    /// ほとんどの場合は 1 回の比較で見つかる。
+    Value* find(int id, std::uint32_t& hint) noexcept {
+        if (hint < items_.size() && items_[hint].id == id) return &items_[hint].value;
+        for (std::size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].id == id) {
+                hint = static_cast<std::uint32_t>(i);
+                return &items_[i].value;
+            }
+        }
+        return nullptr;
+    }
+    Value& slot(int id, std::uint32_t& hint) {
+        if (Value* found = find(id, hint)) return *found;
+        hint = static_cast<std::uint32_t>(items_.size());
+        items_.push_back(Item{id, Value()});
+        return items_.back().value;
+    }
+    bool contains(int id) const noexcept { return find(id) != nullptr; }
+    const std::vector<Item>& items() const noexcept { return items_; }
+    std::vector<Item>& storage() noexcept { return items_; }
+
+private:
+    std::vector<Item> items_;
+};
+
+/// 関数呼び出しごとの追跡ログを stderr に出すか（環境変数 OURIN_YAYA_TRACE=1）。
+/// 既定では出さない。毎フレーム request が来るゴーストではログ出力そのものが負荷になる。
+bool yayaTraceEnabled();
 
 // Callback interface for VM to request operations from host
 class VMCallback {
@@ -41,7 +112,26 @@ public:
 class VM {
 public:
     VM();
-    
+    ~VM();
+
+    // ホスト（SHIORI request を処理するスレッド）が VM に触れる間保持するロック。
+    // THREADSTART で起動したワーカーは文の切れ目でこのロックを譲る。
+    class HostLock {
+    public:
+        explicit HostLock(VM& vm) : vm_(vm) { vm_.acquireHost(); }
+        ~HostLock() { vm_.releaseHost(); }
+        HostLock(const HostLock&) = delete;
+        HostLock& operator=(const HostLock&) = delete;
+    private:
+        VM& vm_;
+    };
+
+    /// 動作中のワーカースレッドへ中断を求め、最大 timeoutMs 待つ（unload 用）。
+    void stopAllWorkers(int timeoutMs);
+
+    /// システム関数（組込関数）があるか。#ifdef __AYA_SYSTEM_SYSFUNC_名前__ の判定に使う。
+    bool hasBuiltinFunction(const std::string& name) const { return builtins_.find(name) != builtins_.end(); }
+
     // Set callback for host operations
     void setCallback(VMCallback* callback) { callback_ = callback; }
 
@@ -89,7 +179,7 @@ public:
     std::string getGhostRootPath() const { return ghostRootPath_; }
 
     void configureDefaultPersistence(bool autoSave, bool encodedSave, std::string saveCharset,
-                                     std::string oldSaveCharset);
+                                     std::string oldSaveCharset, std::string preferredDefaultSavePath = {});
     void saveDefaultVariablesAutomatically();
 
     // 辞書ロード時プリプロセッサ (#globaldefine) からの登録口。
@@ -111,11 +201,27 @@ private:
     // Variable storage (global variables)
     std::map<std::string, Value> variables_;
 
-    // Local variable scope stack (for variables starting with '_')
-    std::vector<std::map<std::string, Value>> localScopes_;
+    // グローバル変数が削除されるたびに進む世代番号。構文木に覚えさせた
+    // 格納場所ポインタ（AST::VarCache）はこの番号が変わると無効になる。
+    std::uint32_t globalsGen_ = 1;
+    // 関数表が変わるたびに進む世代番号（AST::CallCache の無効化用）。
+    std::uint32_t functionsGen_ = 1;
 
-    // SETDELIM/GETDELIM で設定する配列⇔文字列の既定区切り文字（SPLIT の区切り省略時に使用）
+    // Local variable scope stack (for variables starting with '_')
+    struct LocalVariables {
+        LocalMap values;
+        std::map<std::string, std::string> delimiters;
+        const std::string* functionName = nullptr;   // 診断用（タイムアウト時の呼び出し経路）
+    };
+    std::vector<LocalVariables> localScopes_;
+    // 関数呼び出しごとの確保を避けるため、使い終えたローカル表の領域を再利用する。
+    std::vector<std::vector<LocalMap::Item>> localStoragePool_;
+
+    // Ourin's original one-argument SETDELIM extension.
     std::string arrayDelimiter_ = ",";
+    const std::string* configuredDelimiter(const std::string& name) const;
+    std::string variableDelimiter(const std::string& name) const;
+    void setVariableDelimiter(const std::string& name, const std::string& delimiter);
 
     // FCHARSET で設定するテキストファイルの既定文字コード。
     // 0=Shift_JIS/CP932、1=UTF-8、127=OS既定（macOSではUTF-8として扱う）。
@@ -134,8 +240,9 @@ private:
     };
     std::map<std::string, SavedVariableAttributes> savedVariableAttributes_;
     std::set<std::string> migrationSources_;
+    std::string configuredSavePath_;
+    std::string legacyDefaultSavePath_;
     bool hasSaveConfiguration_ = false;
-    bool restoredOfficialSave_ = false;
     bool defaultSaveBlocked_ = false;
     std::string defaultVariablePath() const;
     std::string variableFilePath(const std::string& name) const;
@@ -186,27 +293,6 @@ private:
     std::chrono::steady_clock::time_point execution_start_time_;
     static constexpr int MAX_EXECUTION_TIME_MS = 120000; // 120秒（load()初期化用）
 
-    // Early return exception for control flow
-    struct ReturnException {
-        Value value;
-        explicit ReturnException(const Value& v) : value(v) {}
-    };
-
-    // Loop control-flow exceptions (caught by While/For/Foreach loops)
-    struct BreakException { Value output; };
-    struct ContinueException {};
-
-    // Execution helpers
-    Value executeNode(std::shared_ptr<AST::Node> node);
-    Value executeBlock(const std::vector<std::shared_ptr<AST::Node>>& statements);
-    // Execute a single function declaration body honoring its type modifier (array/sequential/void).
-    // Used both for direct calls and overload concatenation.
-    Value executeFunctionDecl(const FunctionDecl& decl);
-    Value evaluateBinaryOp(const std::string& op, const Value& left, const Value& right);
-    Value evaluateUnaryOp(const std::string& op, const Value& operand);
-    Value callBuiltin(const std::string& name, const std::vector<Value>& args);
-    std::string interpolateString(const std::string& str);
-
     // YAYA 前置 '&'（参照渡し）の解決用ヘルパ。
     // ノードが UnaryOpNode("&", operand) で、operand が変数または配列要素参照なら
     // その格納位置を表す RefTarget を返す（配列添字はこの時点で評価する）。
@@ -230,7 +316,130 @@ private:
     // 関数終了時に更新済みの `_argv[index]` を呼び出し元の格納場所へ書き戻す。
     std::vector<std::vector<ReferenceArgument>> pendingReferenceArguments_;
 
-    std::optional<RefTarget> tryResolveReference(std::shared_ptr<AST::Node> node);
+    // return / break / continue は例外ではなく状態で伝える（例外は 1 回あたり
+    // マイクロ秒単位のコストがあり、関数呼び出しの多い辞書で支配的になる）。
+    // Stop は THREADSTOP・unload・実行時間超過による打ち切りで、関数境界でも消えない。
+    enum Control : int { CtlNone = 0, CtlReturn, CtlBreak, CtlContinue, CtlStop };
+    int ctl_ = CtlNone;
+    Value ctlValue_;          // return の値、または break で持ち出す出力
+    int tickBudget_ = 0;      // slowTick() までの残り文数
+    bool intFailHard_ = false; // tryEvalInt が型違いで失敗したか（未定義・void は含めない）
+
+    using BuiltinFn = std::function<Value(const std::vector<Value>&)>;
+
+    // Execution helpers
+    Value executeNode(const std::shared_ptr<AST::Node>& node) { return exec(node.get()); }
+    Value exec(const AST::Node* node);
+    Value executeBlock(const std::vector<std::shared_ptr<AST::Node>>& statements);
+    // Execute a single function declaration body honoring its type modifier (array/sequential/void).
+    // Used both for direct calls and overload concatenation.
+    Value executeFunctionDecl(const FunctionDecl& decl);
+    Value evaluateBinaryOp(const std::string& op, const Value& left, const Value& right);
+    Value evaluateUnaryOp(const std::string& op, const Value& operand);
+    Value callBuiltin(const std::string& name, const std::vector<Value>& args);
+    std::string interpolateString(const std::string& str);
+
+    Value binaryOp(int opcode, const Value& left, const Value& right);
+    Value execCall(const AST::CallNode* call, bool wantResult);
+    Value execAssignFamily(const AST::CallNode* call, int kind, bool wantResult);
+    Value execArrayAccess(const AST::ArrayAccessNode* access);
+    bool execBool(const AST::Node* node);
+    /// 副作用なしの整数式として評価できたら true。失敗時は何も変更しない。
+    bool tryEvalInt(const AST::Node* node, std::int64_t& out);
+    /// 副作用なしで値の場所を得る（定数・値のある変数・整数添字の配列要素）。
+    const Value* peek(const AST::Node* node);
+    void prepareLiteral(const AST::LiteralNode* literal);
+    Value* findSlot(const std::string& name, AST::VarCache& cache);
+    Value& makeSlot(const std::string& name, AST::VarCache& cache);
+    void resolveCall(const std::string& name, AST::CallCache& cache);
+    Value callUser(const std::string& functionName, std::vector<FunctionDecl>& decls,
+                   std::vector<Value>&& args);
+    void pushLocalScope();
+    void popLocalScope();
+    void tick() {
+        if (--tickBudget_ <= 0 ||
+            (activeWorker_ != nullptr && yieldRequested_.load(std::memory_order_relaxed))) {
+            slowTick();
+        }
+    }
+    void slowTick();
+
+    // 文字列埋め込み %(...) と EVAL の構文解析結果キャッシュ。
+    std::unordered_map<std::string, std::shared_ptr<AST::FunctionNode>> snippetCache_;
+    std::shared_ptr<AST::FunctionNode> parseSnippet(const std::string& source);
+
+    // ---- スレッド（THREADSTART 系）----
+    // 辞書の関数を同時に実行できるのは 1 スレッドだけ（GIL 方式）。実行権を持つ
+    // スレッドの実行状態が VM のメンバに載っており、譲るときに退避・復元する。
+    struct ExecState {
+        std::vector<LocalVariables> localScopes;
+        int recursionDepth = 0;
+        std::chrono::steady_clock::time_point executionStart;
+        std::vector<std::string> embeddedHistory;
+        std::vector<std::vector<ReferenceArgument>> pendingReferenceArguments;
+        int ctl = CtlNone;
+        Value ctlValue;
+        int tickBudget = 0;
+        int lastSelectedIndex = -1;
+        int lastOutputNum = 0;
+        std::vector<Value> reMatchStrings;
+        std::vector<Value> reMatchPositions;
+        std::vector<Value> reMatchLengths;
+        int lastError = 0;
+        std::string lastErrorDesc;
+    };
+    struct Worker {
+        int id = 0;
+        std::string functionName;
+        std::vector<Value> args;
+        // 再帰下降の評価器が深く積むので、既定（macOS は 512KB）より大きいスタックで起こす。
+        pthread_t thread{};
+        bool started = false;
+        ExecState state;
+        std::atomic<bool> stopRequested{false};
+        // -1 相当は表に無いこと。0: 実行中 / 1: 正常終了 / 2: 中断 / 3: エラー終了
+        int status = 0;
+        std::atomic<bool> finished{false};
+        bool closeWhenFinished = false;
+        Value result;
+    };
+    void swapExecState(ExecState& state);
+    void acquireHost();
+    void releaseHost();
+    void workerAcquire(Worker* worker);
+    void workerRelease(Worker* worker);
+    void workerYield();
+    void workerMain(Worker* worker);
+    /// 実行権を手放して最大 ms 待つ（SLEEP / THREADJOIN）。pred が真になれば早く戻る。
+    void waitReleased(std::int64_t ms, const std::function<bool()>& pred);
+    void pruneFinishedWorkers();
+    bool hasLiveWorkers() const {
+        for (const auto& entry : workers_) {
+            if (!entry.second->finished) return true;
+        }
+        return false;
+    }
+    static void* workerEntry(void* context);
+    int startWorker(const std::string& functionName, std::vector<Value>&& args);
+    void joinWorkerThread(Worker& worker);
+
+    std::mutex gilMutex_;
+    std::condition_variable gilCv_;
+    bool gilHeld_ = false;
+    int hostWaiting_ = 0;
+    int hostDepth_ = 0;
+    std::thread::id hostThread_;
+    std::uint64_t nextTicket_ = 0;
+    std::uint64_t servingTicket_ = 0;
+    std::atomic<int> workersWaiting_{0};  // GIL の外（実行ループ）からも読むため atomic
+    std::atomic<bool> yieldRequested_{false};
+    Worker* activeWorker_ = nullptr;      // 実行権を持つワーカー（ホストなら nullptr）
+    std::map<int, std::shared_ptr<Worker>> workers_;
+    std::vector<int> finishedOrder_;
+    int nextWorkerId_ = 1;
+    bool unloading_ = false;
+
+    std::optional<RefTarget> tryResolveReference(const AST::Node* node);
     Value readReference(const RefTarget& target);
     void writeReference(const RefTarget& target, const Value& value);
     

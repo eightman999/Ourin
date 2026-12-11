@@ -1,15 +1,15 @@
 {
-  "checked_on": "2026-12-02",
+  "checked_on": "2026-12-06",
   "yaya": {
     "repository": "https://github.com/YAYA-shiori/yaya-shiori",
-    "tag": "Tc608-6",
-    "revision": "ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5",
-    "url": "https://codeload.github.com/YAYA-shiori/yaya-shiori/tar.gz/ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5",
-    "sha256": "0b51880153fec7ba710a528271ab13f2526a12b5dd5ebfc926569f3e893de84f",
-    "published_at": "2026-11-21T09:23:34Z",
+    "tag": "Tc608-8",
+    "revision": "985f90e8d014a55bb8c1a86ab085e4a25fd05ada",
+    "url": "https://codeload.github.com/YAYA-shiori/yaya-shiori/tar.gz/985f90e8d014a55bb8c1a86ab085e4a25fd05ada",
+    "sha256": "9796d84e4b30ab5f40b29cee21b67bed648f1bfe1a9a7cb38e65b49b4879e869",
+    "published_at": "2026-12-05T05:25:31Z",
     "draft": false,
     "prerelease": false,
-    "release_url": "https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6",
+    "release_url": "https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-8",
     "license": "BSD-3-Clause OR original AYA5 ghost-use license"
   },
   "dependencies": {
@@ -29,9 +29,9 @@
     },
     "sqlite": {
       "repository": "https://github.com/ponapalt/sqlite-amalgamation-new",
-      "revision": "e2136f72067a87576548c99477083e234fd748a4",
-      "url": "https://codeload.github.com/ponapalt/sqlite-amalgamation-new/tar.gz/e2136f72067a87576548c99477083e234fd748a4",
-      "sha256": "8b6ee893315ea3a791de521a97bf033dfcbd0eac31aaa43bd6791b5720f538ab",
+      "revision": "1677460c35c8924d21d61ee7a3b8f2f095864dbc",
+      "url": "https://codeload.github.com/ponapalt/sqlite-amalgamation-new/tar.gz/1677460c35c8924d21d61ee7a3b8f2f095864dbc",
+      "sha256": "c475a80412ca5fcd0265bc8b9c4916d29166daafe78cba0669f12acb689d1607",
       "license": "Public domain (SQLite); BSD-3-Clause (mirror notices)"
     },
     "gumbo": {

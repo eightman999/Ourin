@@ -21,17 +21,20 @@ final class ShioriRuntimeCache {
 
     static func key(for context: ShioriRuntimeLoadContext) -> String {
         let c = context.communication
-        return [
+        let components: [String] = [
             context.ghostURL.standardizedFileURL.path,
             context.ghostRoot.standardizedFileURL.path,
             context.nativeModuleOverride ? context.moduleName : context.moduleName.lowercased(),
             context.nativeModuleOverride ? "native-override" : "automatic",
             context.dictionaryBase?.standardizedFileURL.path ?? "",
+            context.dictionaryConfig?.file.standardizedFileURL.path ?? "",
+            context.dictionaryConfig?.moduleBasename ?? "",
             c.version ?? "",
             c.encoding ?? "",
             c.forceEncoding ?? "",
             c.escapeUnknown ? "escape" : "plain"
-        ].joined(separator: "\u{1f}")
+        ]
+        return components.joined(separator: "\u{1f}")
     }
 
     func store(runtime: GhostShioriRuntime, context: ShioriRuntimeLoadContext) {

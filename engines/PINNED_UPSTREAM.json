@@ -1,8 +1,8 @@
 {
   "yaya": {
     "repository": "https://github.com/YAYA-shiori/yaya-shiori",
-    "tag": "Tc608-6",
-    "revision": "ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5",
+    "tag": "Tc608-8",
+    "revision": "985f90e8d014a55bb8c1a86ab085e4a25fd05ada",
     "manifest": "engines/yaya/UPSTREAM.json",
     "license": "BSD-3-Clause OR original AYA5 ghost-use license",
     "darwin_artifact": "libyaya.dylib",

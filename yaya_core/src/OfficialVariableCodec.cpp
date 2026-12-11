@@ -29,6 +29,19 @@ constexpr size_t maxFileSize = 16 * 1024 * 1024;
 constexpr size_t maxDepth = 64;
 constexpr size_t maxFieldCount = 65536;
 
+// SERIALIZEVAR / DESERIALIZEVAR は巨大な配列（数十万要素）も 1 行にする。変数ファイル
+// 向けの上限はファイルを読むときの防御なので、値単体の変換では緩める。
+constexpr size_t relaxedFileSize = 512 * 1024 * 1024;
+constexpr size_t relaxedFieldCount = 64 * 1024 * 1024;
+thread_local bool relaxedLimits = false;
+size_t fileSizeLimit() { return relaxedLimits ? relaxedFileSize : maxFileSize; }
+size_t fieldCountLimit() { return relaxedLimits ? relaxedFieldCount : maxFieldCount; }
+struct RelaxedLimitScope {
+    bool saved;
+    RelaxedLimitScope() : saved(relaxedLimits) { relaxedLimits = true; }
+    ~RelaxedLimitScope() { relaxedLimits = saved; }
+};
+
 enum class Charset { UTF8, CP932 };
 
 std::optional<Charset> parseCharset(std::string_view charset) {
@@ -129,7 +142,7 @@ std::optional<std::vector<std::string_view>> splitOutside(std::string_view text,
                 if (braceDepth == 0) return std::nullopt;
                 --braceDepth;
             } else if (ch == separator && braceDepth == 0) {
-                if (parts.size() >= maxFieldCount - 1) return std::nullopt;
+                if (parts.size() >= fieldCountLimit() - 1) return std::nullopt;
                 parts.push_back(text.substr(start, i - start));
                 start = i + 1;
             }
@@ -226,7 +239,14 @@ std::optional<Value> decodeCollection(const std::vector<std::string_view>& parts
             const auto fields = splitOutside(parts[i], '=');
             if (!fields || fields->size() != 2) return std::nullopt;
             // The upstream map permits typed keys. Value::Dictionary only represents strings.
-            auto key = unquote(trim((*fields)[0]));
+            // 本家は整数キーを引用符なしで書く。文字列キーと同じ表へ正規化して受け取る。
+            const auto keyToken = trim((*fields)[0]);
+            std::optional<std::string> key;
+            if (!keyToken.empty() && keyToken.front() == '"') {
+                key = unquote(keyToken);
+            } else if (const auto scalar = decodeScalar(keyToken)) {
+                key = Value::hashKey(*scalar);
+            }
             auto value = decodeElement(trim((*fields)[1]), depth);
             if (!key || !value || !values.emplace(std::move(*key), std::move(*value)).second) return std::nullopt;
         }
@@ -290,7 +310,7 @@ bool decodeRecord(std::string_view row, OfficialSavedVariables& values) {
 }
 
 bool appendQuoted(std::string& output, std::string_view text) {
-    if (text.size() >= maxFileSize) return false;
+    if (text.size() >= fileSizeLimit()) return false;
     const size_t start = output.size();
     output += '"';
     for (unsigned char ch : text) {
@@ -302,7 +322,7 @@ bool appendQuoted(std::string& output, std::string_view text) {
         } else {
             output += static_cast<char>(ch);
         }
-        if (output.size() > maxFileSize) return false;
+        if (output.size() > fileSizeLimit()) return false;
     }
     output += '"';
     // These escape spellings are reserved by YAYA. Reject text that its reader would change.
@@ -370,7 +390,7 @@ bool appendValue(std::string& output, const Value& value, bool nested, size_t de
             break;
         case Value::Type::Array: {
             const auto& items = value.asArray();
-            if (depth > maxDepth || items.size() > maxFieldCount) return false;
+            if (depth > maxDepth || items.size() > fieldCountLimit()) return false;
             if (nested) output += "IARRAY{";
             if (items.empty()) output += "IARRAY";
             for (size_t i = 0; i < items.size(); ++i) {
@@ -383,7 +403,7 @@ bool appendValue(std::string& output, const Value& value, bool nested, size_t de
         }
         case Value::Type::Dictionary: {
             const auto& items = value.asDict();
-            if (depth > maxDepth || items.size() > maxFieldCount) return false;
+            if (depth > maxDepth || items.size() > fieldCountLimit()) return false;
             if (nested) output += "IHASH{";
             if (items.empty()) output += "IHASH=IHASH";
             for (auto item = items.begin(); item != items.end(); ++item) {
@@ -397,7 +417,7 @@ bool appendValue(std::string& output, const Value& value, bool nested, size_t de
             break;
         }
     }
-    return output.size() <= maxFileSize;
+    return output.size() <= fileSizeLimit();
 }
 
 } // namespace
@@ -473,6 +493,22 @@ std::optional<std::string> encodeOfficialVariables(
     }
     if (encoded) transformBytes(*bytes, true);
     return bytes;
+}
+
+std::optional<std::string> encodeOfficialValue(const Value& value) {
+    RelaxedLimitScope relaxed;
+    std::string output;
+    if (!appendValue(output, value, false, 1)) return std::nullopt;
+    return output;
+}
+
+std::optional<Value> decodeOfficialValue(std::string_view text) {
+    RelaxedLimitScope relaxed;
+    if (text.size() > fileSizeLimit()) return std::nullopt;
+    const auto trimmed = trim(text);
+    if (trimmed.empty()) return std::nullopt;
+    if (trimmed == "IVOID") return Value();
+    return decodeRootValue(trimmed);
 }
 
 } // namespace yaya

@@ -2,10 +2,23 @@ import Foundation
 
 /// Codable request sent to yaya_core helper.
 struct YayaRequest: Codable {
+    struct PersistenceConfiguration: Codable {
+        let path: String
+        let root: String
+        let module_basename: String
+
+        init(file: URL, ghost: URL, moduleBasename: String) {
+            path = file.standardizedFileURL.path
+            root = ghost.standardizedFileURL.path
+            module_basename = moduleBasename
+        }
+    }
+
     let cmd: String
     let ghost_root: String?
     /// Keep the caller's directory spelling in the dictionary's load callback.
     let load_directory: String?
+    let persistence_config: PersistenceConfiguration?
     let dic: [String]?
     /// Structured dic entries with per-file encoding: [["path":..,"encoding":..], ...].
     /// Takes precedence over `dic` when present (transition compatibility).
@@ -24,13 +37,15 @@ struct YayaRequest: Codable {
     init(cmd: String, ghost_root: String? = nil, dic: [String]? = nil, dic_entries: [[String: String]]? = nil,
          encoding: String? = nil, env: [String:String]? = nil, method: String? = nil,
          id: String? = nil, headers: [String:String]? = nil, ref: [String]? = nil,
-         messagePath: String? = nil, raw: String? = nil, loadDirectory: String? = nil) {
+         messagePath: String? = nil, raw: String? = nil, loadDirectory: String? = nil,
+         persistenceConfig: PersistenceConfiguration? = nil) {
         self.cmd = cmd; self.ghost_root = ghost_root; self.dic = dic; self.dic_entries = dic_entries
         self.encoding = encoding; self.env = env; self.method = method; self.id = id
         self.headers = headers; self.ref = ref
         self.message_path = messagePath
         self.raw = raw
         self.load_directory = loadDirectory
+        self.persistence_config = persistenceConfig
     }
 }
 
@@ -41,6 +56,11 @@ final class YayaAdapter: GhostShioriRuntime {
     private var outPipe = Pipe()
     private var errPipe = Pipe()
     private let ioQueue = DispatchQueue(label: "yaya.adapter.io")
+    private static let hostOperationMarker = Data("\"host_op\"".utf8)
+    /// helper の標準出力から読んだ未処理バイト列（`ioQueue` 専用）。
+    private var readBuffer = Data()
+    private var readBufferStart = 0
+    private var readChunk = [UInt8](repeating: 0, count: 64 * 1024)
     private let recoveryLock = NSLock()
     private let executableURL: URL
     private var lastLoadContext: ShioriRuntimeLoadContext?
@@ -77,6 +97,9 @@ final class YayaAdapter: GhostShioriRuntime {
         inPipe = Pipe()
         outPipe = Pipe()
         errPipe = Pipe()
+        // 前の世代の helper が残した読みかけは、新しい helper の応答ではない。
+        readBuffer.removeAll(keepingCapacity: true)
+        readBufferStart = 0
         let url = executableURL
         proc.executableURL = url
         proc.standardInput = inPipe
@@ -131,16 +154,50 @@ final class YayaAdapter: GhostShioriRuntime {
     }
 
     /// Read a single line from helper.
+    ///
+    /// 1バイトずつ読むと、100KB 級の応答（1フレーム分のスクリプト）で read が
+    /// 10万回走る。まとめて読み、改行より後ろは次の行のために残す。
+    /// `ioQueue` 上からだけ呼ばれる。
     private func readLine() throws -> Data? {
-        var buf = Data()
-        let h = outPipe.fileHandleForReading
+        let fd = outPipe.fileHandleForReading.fileDescriptor
         while true {
-            let d = h.readData(ofLength: 1)
-            if d.isEmpty { break }
-            if d == Data([0x0a]) { break }
-            buf.append(d)
+            let scanStart = readBufferStart
+            // Data の firstIndex(of:) は 1 バイトずつの添字アクセスになり遅いので memchr で探す。
+            let newlineIndex: Int? = readBuffer.withUnsafeBytes { raw -> Int? in
+                guard let base = raw.baseAddress, raw.count > scanStart,
+                      let hit = memchr(base + scanStart, 0x0a, raw.count - scanStart) else { return nil }
+                return base.distance(to: UnsafeRawPointer(hit))
+            }
+            if let newline = newlineIndex {
+                let line = readBuffer.subdata(in: readBufferStart..<newline)
+                readBufferStart = newline + 1
+                if readBufferStart >= readBuffer.count {
+                    readBuffer.removeAll(keepingCapacity: true)
+                    readBufferStart = 0
+                }
+                return line.isEmpty ? nil : line
+            }
+            if readBufferStart > 0 {
+                readBuffer.removeSubrange(0..<readBufferStart)
+                readBufferStart = 0
+            }
+            let count = readChunk.withUnsafeMutableBytes { raw -> Int in
+                while true {
+                    let n = Darwin.read(fd, raw.baseAddress, raw.count)
+                    if n < 0, errno == EINTR { continue }
+                    return n
+                }
+            }
+            guard count > 0 else {
+                // EOF または読み取り失敗。途中までの行は従来どおり返す。
+                let rest = readBuffer
+                readBuffer.removeAll(keepingCapacity: true)
+                return rest.isEmpty ? nil : rest
+            }
+            readChunk.withUnsafeBytes { raw in
+                readBuffer.append(raw.bindMemory(to: UInt8.self).baseAddress!, count: count)
+            }
         }
-        return buf.isEmpty ? nil : buf
     }
 
     /// Send request and decode response.
@@ -154,7 +211,9 @@ final class YayaAdapter: GhostShioriRuntime {
                 return nil
             }
 
-            if let jsonAny = try? JSONSerialization.jsonObject(with: line),
+            // 通常の応答は host_op を含まない。大きな応答を二度解析しないよう先に確かめる。
+            if line.range(of: Self.hostOperationMarker) != nil,
+               let jsonAny = try? JSONSerialization.jsonObject(with: line),
                let jsonObj = jsonAny as? [String: Any],
                let hostOp = jsonObj["host_op"] as? String {
                 try handleHostOperation(hostOp, payload: jsonObj)
@@ -221,7 +280,8 @@ final class YayaAdapter: GhostShioriRuntime {
     /// Load dictionaries for a ghost and perform capability handshake.
     /// - Parameter encoding: yaya.txt の charset 指定（"Shift_JIS" 等）。"auto" は自動判定（UTF-8妥当→UTF-8、それ以外はCP932変換）。
     @discardableResult
-    func load(ghostRoot: URL, dicEntries: [DicEntry], encoding: String = "auto", shioriHandshake: Bool = true) -> Bool {
+    func load(ghostRoot: URL, dicEntries: [DicEntry], encoding: String = "auto", shioriHandshake: Bool = true,
+              persistenceConfig: YayaRequest.PersistenceConfiguration? = nil) -> Bool {
         isLoaded = false
         guard proc.isRunning else {
             NSLog("[YayaAdapter] load() rejected because yaya_core is not running")
@@ -269,7 +329,8 @@ final class YayaAdapter: GhostShioriRuntime {
         let req = YayaRequest(cmd: "load", ghost_root: physicalRoot, dic: dicEntries.map { $0.path },
                               dic_entries: structured, encoding: encoding,
                               env: ["LANG":"ja_JP.UTF-8"], method: nil, id: nil,
-                              headers: ["Charset":"UTF-8"], ref: nil, loadDirectory: ghostRoot.path)
+                              headers: ["Charset":"UTF-8"], ref: nil, loadDirectory: ghostRoot.path,
+                              persistenceConfig: persistenceConfig)
 
         // 辞書ロードはタイムアウト付きで実行する。
         // ヘルパー側のパース不具合（無限ループ等）でロードが返らなくても、
@@ -321,15 +382,18 @@ final class YayaAdapter: GhostShioriRuntime {
         // YAYA の LOADLIB 等には辞書の実行時基準からの相対パスが渡る（例: `saori\foo.dll`）。
         // ゴースト固有の SAORI を baseware 既定の saori/ より先に探す。
         saoriManager.addSearchPath(root, prioritized: true)
-        let loaded = load(
-            ghostRoot: root,
-            dicEntries: context.dictionaryEntries,
-            encoding: context.dictionaryEncoding
-        )
+        let loaded = loadDictionaries(context)
         if loaded {
             lastLoadContext = context
         }
         return loaded
+    }
+
+    private func loadDictionaries(_ context: ShioriRuntimeLoadContext) -> Bool {
+        load(ghostRoot: context.yayaRoot, dicEntries: context.dictionaryEntries, encoding: context.dictionaryEncoding,
+             persistenceConfig: context.dictionaryConfig.map {
+                 .init(file: $0.file, ghost: context.ghostURL, moduleBasename: $0.moduleBasename)
+             })
     }
 
     /// ヘルパープロセスを即座に停止する（タイムアウト時の後始末用）。
@@ -365,11 +429,7 @@ final class YayaAdapter: GhostShioriRuntime {
             return false
         }
         guard launchHelper() else { return false }
-        let restored = load(
-            ghostRoot: context.yayaRoot,
-            dicEntries: context.dictionaryEntries,
-            encoding: context.dictionaryEncoding
-        )
+        let restored = loadDictionaries(context)
         if !restored {
             forceTerminate()
         }
@@ -419,8 +479,9 @@ final class YayaAdapter: GhostShioriRuntime {
         saoriManager.addSearchPath(root, prioritized: true)
         var collector = DicCollector()
         let configURL = root.appendingPathComponent(configName)
-        if let content = (try? String(contentsOf: configURL, encoding: .utf8))
-            ?? (try? String(contentsOf: configURL, encoding: .shiftJIS)) {
+        let content = (try? String(contentsOf: configURL, encoding: .utf8))
+            ?? (try? String(contentsOf: configURL, encoding: .shiftJIS))
+        if let content {
             collectDicEntries(content: content, baseURL: root, sourceName: configName, collector: &collector, visited: [])
         } else {
             let contents = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
@@ -432,7 +493,10 @@ final class YayaAdapter: GhostShioriRuntime {
             ghostRoot: root,
             dicEntries: collector.entries,
             encoding: collector.globalCharset ?? "auto",
-            shioriHandshake: false
+            shioriHandshake: false,
+            persistenceConfig: content.map { _ in
+                .init(file: configURL, ghost: root, moduleBasename: configURL.deletingPathExtension().lastPathComponent)
+            }
         )
     }
 

@@ -1,8 +1,8 @@
 # SHIORIエンジンプラグイン
 
-2026-12-02。SHIORIの追加実装と、その実行環境をまとめて導入するための `.plugin` パッケージです。Finderでは1項目として表示され、展開せずにOurinへ導入できます。
+2026-12-06。SHIORIの追加実装と、その実行環境をまとめて導入するための `.plugin` パッケージです。Finderでは1項目として表示され、展開せずにOurinへ導入できます。
 
-追加パッケージは**実行用19個と開発用サンプル5個**です。公式YAYA Tc608-6、同版のAYA5互換、作者原本の文5.8.0.240、tkytkを含みます。
+追加パッケージは**実行用19個と開発用サンプル5個**です。公式YAYA Tc608-8、同版のAYA5互換、作者原本の文5.8.0.240、tkytkを含みます。
 
 ## Ourin・栞・MAKOTO・SAORIの役割
 
@@ -28,8 +28,8 @@ SAORIは主にSHIORIから必要時に呼ぶ補助機能です。Ourin本体か�
 
 | パッケージ | 内容 |
 |---|---|
-| YAYA Tc608-6 | 公式版と固定の5依存から生成。Universal 2、macOS 13以降、複数インスタンス対応のPOSIX ABI。 [公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6) |
-| AYA5互換（YAYA Tc608-6） | 同じ公式YAYAを使い `aya.txt` と `aya5.txt` を探索。Universal 2、macOS 13以降。 |
+| YAYA Tc608-8 | 公式版と固定の5依存から生成。Universal 2、macOS 13以降、複数インスタンス対応のPOSIX ABI。 [公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-8) |
+| AYA5互換（YAYA Tc608-8） | 同じ公式YAYAを使い `aya.txt` と `aya5.txt` を探索。Universal 2、macOS 13以降。 |
 | 文 5.8（原本） | 作者配布5.8.0.240のPOSIXソースから生成。1ゴースト1子プロセス、CP932対応、Universal 2、macOS 13以降。 [ビルドと試験](../engines/aya5-original/README.md) |
 | Pasta 0.6.5 | `pasta.dll` を公式PastaのSHIORI 3 ABIへ接続。隔離したSHIOLINK子プロセス、arm64またはx86_64、macOS 13以降。 [ビルドと試験](../engines/pasta/README.md) |
 | Minato 0.5.0 | `minato.dll` を固定版のパーサー・VMへ接続。隔離したSHIOLINK子プロセス、arm64またはx86_64、macOS 13以降。Windows専用SAORIを呼ぶ場合はエラーを返す。 [ビルドと試験](../engines/minato/README.md) |

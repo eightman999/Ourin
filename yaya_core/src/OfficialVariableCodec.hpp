@@ -25,4 +25,9 @@ std::optional<OfficialSavedVariables> decodeOfficialVariables(
 std::optional<std::string> encodeOfficialVariables(
     const OfficialSavedVariables& values, bool encoded, std::string_view charset);
 
+// SERIALIZEVAR / DESERIALIZEVAR: 変数 1 個ぶんの値を、変数ファイルと同じ書式の
+// 文字列へ直す・戻す。表現できない値や壊れた文字列は nullopt。
+std::optional<std::string> encodeOfficialValue(const Value& value);
+std::optional<Value> decodeOfficialValue(std::string_view text);
+
 } // namespace yaya

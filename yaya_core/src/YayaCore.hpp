@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <thread>
 #include <nlohmann/json.hpp>
 #include "DictionaryManager.hpp"
 #include "MessageManager.hpp"
@@ -24,6 +25,8 @@ public:
 private:
     DictionaryManager dictManager;
     MessageManager messageManager;
+    // load / request / unload を処理するスレッド。ホストとの往復はここからだけ行う。
+    std::thread::id mainThread_ = std::this_thread::get_id();
     std::string requestHostOperation(const std::string& type, const nlohmann::json& params);
     nlohmann::json handlePluginOperation(const std::string& op, const nlohmann::json& params);
 };

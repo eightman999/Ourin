@@ -7,6 +7,8 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <optional>
+#include <thread>
 
 using json = nlohmann::json;
 
@@ -44,6 +46,12 @@ YayaCore::YayaCore() {
 
 // Request operation from host (Swift) via stdout/stdin
 std::string YayaCore::requestHostOperation(const std::string& type, const json& params) {
+    // ホストとの往復は request を処理しているスレッドだけが行える。THREADSTART のワーカーが
+    // 勝手に stdout / stdin を使うと、応答の行と混ざってプロトコルが壊れる。
+    if (std::this_thread::get_id() != mainThread_) {
+        std::cerr << "[YayaCore] host operation '" << type << "' is not available on a worker thread" << std::endl;
+        return "{}";
+    }
     json request;
     request["host_op"] = type;
     request["params"] = params;
@@ -179,8 +187,12 @@ std::string YayaCore::processCommand(const std::string &line) {
             std::string ghostRoot = req.value("ghost_root", "");
             std::string encoding = req.value("encoding", "auto");
 
-            // Anchor relative paths (DICLOAD / SAVEVAR / DICUNLOAD) under the ghost root.
-            dictManager.setGhostRoot(ghostRoot);
+            std::optional<DictionaryManager::PersistenceConfiguration> persistenceConfig;
+            if (const auto config = req.find("persistence_config"); config != req.end() && !config->is_null()) {
+                persistenceConfig = DictionaryManager::PersistenceConfiguration {
+                    config->value("path", ""), config->value("root", ""), config->value("module_basename", "")
+                };
+            }
 
             // Build structured entries. Prefer "dic_entries" (per-dic encoding) over flat "dic".
             std::vector<DictionaryManager::DicEntry> dicEntries;
@@ -210,9 +222,9 @@ std::string YayaCore::processCommand(const std::string &line) {
                 }
             }
 
-            bool ok = dicEntries.empty()
-                ? dictManager.load(std::vector<std::string>{}, encoding)
-                : dictManager.load(dicEntries, encoding);
+            // Keep dictionary and explicit file operations rooted at the effective basepath.
+            dictManager.setGhostRoot(ghostRoot);
+            const bool ok = dictManager.load(dicEntries, encoding, persistenceConfig);
             response["ok"] = ok;
             response["status"] = ok ? 200 : 500;
 
@@ -237,7 +249,8 @@ std::string YayaCore::processCommand(const std::string &line) {
             std::string method = req.value("method", "GET");
             auto headers = req.value("headers", std::map<std::string, std::string>{});
 
-            std::cerr << "[YayaCore] Executing request: method=" << method << ", id=" << id << ", refs=" << refs.size() << std::endl;
+            const bool trace = yayaTraceEnabled();
+            if (trace) std::cerr << "[YayaCore] Executing request: method=" << method << ", id=" << id << ", refs=" << refs.size() << std::endl;
             auto exec_start = std::chrono::steady_clock::now();
 
             // Build raw SHIORI protocol request to pass through YAYA framework's `request` function.
@@ -340,7 +353,7 @@ std::string YayaCore::processCommand(const std::string &line) {
                     }
                     shioriHeaders[key] = val;
                 }
-                std::cerr << "[YayaCore] Used YAYA framework request() dispatcher (status="
+                if (trace) std::cerr << "[YayaCore] Used YAYA framework request() dispatcher (status="
                           << shioriStatus << ", headers=" << shioriHeaders.size() << ")" << std::endl;
 
                 // Some framework scripts can currently evaluate to a malformed empty
@@ -385,7 +398,7 @@ std::string YayaCore::processCommand(const std::string &line) {
                 } else {
                     value = directResult.asString();
                 }
-                std::cerr << "[YayaCore] Direct function call (no YAYA framework)" << std::endl;
+                if (trace) std::cerr << "[YayaCore] Direct function call (no YAYA framework)" << std::endl;
             }
 
             if (isNumericEventControlValue(id, value)) {
@@ -397,9 +410,12 @@ std::string YayaCore::processCommand(const std::string &line) {
 
             auto exec_end = std::chrono::steady_clock::now();
             auto exec_duration = std::chrono::duration_cast<std::chrono::milliseconds>(exec_end - exec_start).count();
-            std::cerr << "[YayaCore] Request completed: id=" << id << ", took " << exec_duration << "ms, result length=" << value.length() << std::endl;
+            // 遅い request だけは常に記録する（原因調査の手がかり）。
+            if (trace || exec_duration >= 1000) {
+                std::cerr << "[YayaCore] Request completed: id=" << id << ", took " << exec_duration << "ms, result length=" << value.length() << std::endl;
+            }
 
-            if (value.length() > 0) {
+            if (trace && value.length() > 0) {
                 std::string preview = value.substr(0, std::min(size_t(200), value.length()));
                 std::cerr << "[YayaCore] Result preview (raw): " << preview << std::endl;
             }
