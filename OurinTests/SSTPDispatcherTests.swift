@@ -200,6 +200,27 @@ struct SSTPDispatcherTests {
     }
 
     @Test
+    func httpBodySecurityOriginCannotSpoofLocalhostForOwnedID() async throws {
+        let fake = FakeSstpRoutingRegistry()
+        fake.matchHandler = { id, _ in id == "owned-a" }
+        var receivedSecurityLevels: [String] = []
+        bridge.liveGhostResolver = { _, _, _, headers in
+            receivedSecurityLevels.append(headers["SecurityLevel"] ?? "")
+            return .init(status: 204, headers: [:], value: nil)
+        }
+        let body = "SEND SSTP/1.4\r\nSecurityOrigin: http://localhost\r\nSender: UnitTest\r\nEvent: OnOwnedTest\r\nID: owned-a\r\nOption: nodescript\r\n\r\n"
+        let routed = SstpHttpServer.injectSecurityHeaders(into: body, origin: "null")
+        let req = SSTPParser.parseRequest(text: routed)
+        // OurinExternalServer.handleRaw と同じく先頭の SecurityOrigin を origin として渡す。
+        let origin = req.headerValue("SecurityOrigin")
+        #expect(origin == "null")
+
+        _ = SSTPDispatcher.dispatchExternal(request: req, origin: origin, bridge: bridge, routingRegistry: fake)
+
+        #expect(receivedSecurityLevels == ["external"])
+    }
+
+    @Test
     func sparseReferencesReachShioriWithoutCollapsingIndexes() async throws {
         var receivedReferences: [String] = []
         var receivedHeaders: [String: String] = [:]
@@ -361,6 +382,71 @@ struct SSTPDispatcherTests {
         #expect(!response.contains("source-secondary"))
         #expect(primaryRuntime.translateRequestCount == 1)
         #expect(secondaryRuntime.translateRequestCount == 1)
+    }
+
+    @Test @MainActor
+    func receiverGhostNameResolvesRunningGhostsWithoutManualRegistration() async throws {
+        // GhostRegistry へ手で登録せず、AppDelegate の起動中ゴーストだけで 512/404/配送が決まる（本番と同じ構成）
+        GhostRegistry.shared.clear()
+        let primary = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-route-primary"))
+        primary.ghostConfig = GhostConfiguration(name: "Route Primary", shiori: "fixture.bundle")
+        let secondary = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-route-secondary"))
+        secondary.ghostConfig = GhostConfiguration(name: "Route Secondary", shiori: "fixture.bundle")
+
+        func makeRequest(receiver: String) -> SSTPRequest {
+            SSTPRequest(
+                method: "SEND",
+                version: "SSTP/1.4",
+                headers: [
+                    "Sender": "UnitTest",
+                    "ReceiverGhostName": receiver,
+                    "Script": "\\h\\s0Routed",
+                    "Option": "nodescript"
+                ]
+            )
+        }
+        // SSTP はバックグラウンドのキューから呼ばれる。メインを空けて、その経路で判定する。
+        func dispatchOffMain(receiver: String) async -> String {
+            let bridge = self.bridge
+            let request = makeRequest(receiver: receiver)
+            return await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: SSTPDispatcher.dispatch(request: request, bridge: bridge))
+                }
+            }
+        }
+
+        let application = NSApplication.shared
+        let previousDelegate = application.delegate
+        let appDelegate = (previousDelegate as? AppDelegate) ?? AppDelegate()
+        let previousPrimary = appDelegate.ghostManager
+        let previousAdditional = appDelegate.additionalGhosts
+        application.delegate = appDelegate
+        defer {
+            appDelegate.ghostManager = previousPrimary
+            appDelegate.additionalGhosts = previousAdditional
+            application.delegate = previousDelegate
+        }
+
+        // 起動中ゴーストが無ければ、ReceiverGhostName 付きは 512
+        appDelegate.ghostManager = nil
+        appDelegate.additionalGhosts = []
+        #expect(!LiveSstpRoutingRegistry.live.hasGhosts())
+        #expect(await dispatchOffMain(receiver: "Route Secondary").contains("SSTP/1.4 512 Invisible"))
+
+        appDelegate.ghostManager = primary
+        appDelegate.additionalGhosts = [secondary]
+        let registry = LiveSstpRoutingRegistry.live
+        #expect(registry.hasGhosts())
+        #expect(registry.allGhostNames() == ["Route Primary", "Route Secondary"])
+        // descript.txt の name もフォルダ名も、大小文字を無視して照合する
+        #expect(registry.contains(ghostName: "route secondary"))
+        #expect(registry.contains(ghostName: "ourin-route-secondary"))
+        #expect(!registry.contains(ghostName: "Route Missing"))
+
+        #expect(await dispatchOffMain(receiver: "Route Secondary").contains("SSTP/1.4 200 OK"))
+        #expect(await dispatchOffMain(receiver: "Route%20Primary").contains("SSTP/1.4 200 OK"))
+        #expect(await dispatchOffMain(receiver: "Route Missing").contains("SSTP/1.4 404 Not Found"))
     }
 
     @Test
@@ -1388,7 +1474,7 @@ struct SSTPDispatcherTests {
             headers: ["Sender": "UnitTest"]
         )
         let resp = SSTPDispatcher.dispatch(request: req, bridge: bridge, routingRegistry: fake)
-        #expect(resp.contains("SSTP/1.4 400"))
+        #expect(resp.contains("SSTP/1.4 501"))
     }
 
     @Test
@@ -1396,10 +1482,9 @@ struct SSTPDispatcherTests {
         let fake = FakeSstpRoutingRegistry()
         let req = SSTPRequest(
             method: "FINE",
-            version: "SSTP/1.4",
+            version: "NoSuchSubcommand",
             headers: [
-                "Sender": "UnitTest",
-                "Reference0": "NoSuchSubcommand"
+                "Sender": "UnitTest"
             ]
         )
         let resp = SSTPDispatcher.dispatch(request: req, bridge: bridge, routingRegistry: fake)
@@ -1412,12 +1497,11 @@ struct SSTPDispatcherTests {
         let fake = FakeSstpRoutingRegistry()
         let req = SSTPRequest(
             method: "FINE",
-            version: "SSTP/1.4",
+            version: "MessageSend",
             headers: [
                 "Sender": "UnitTest",
-                "Reference0": "MessageSend",
-                "Reference1": "MissingGhost",
-                "Reference4": "\\h\\s0Hello"
+                "Reference0": "MissingGhost",
+                "Reference3": "\\h\\s0Hello"
             ]
         )
         let resp = SSTPDispatcher.dispatch(request: req, bridge: bridge, routingRegistry: fake)
@@ -1426,15 +1510,14 @@ struct SSTPDispatcherTests {
     }
 
     @Test
-    func fineMessageSendRejectsMissingReference4() async throws {
+    func fineMessageSendRejectsMissingReference3() async throws {
         let fake = FakeSstpRoutingRegistry()
         let req = SSTPRequest(
             method: "FINE",
-            version: "SSTP/1.4",
+            version: "MessageSend",
             headers: [
                 "Sender": "UnitTest",
-                "Reference0": "MessageSend",
-                "Reference1": "Emily"
+                "Reference0": "Emily"
             ]
         )
         let resp = SSTPDispatcher.dispatch(request: req, bridge: bridge, routingRegistry: fake)
@@ -1442,7 +1525,7 @@ struct SSTPDispatcherTests {
     }
 
     @Test @MainActor
-    func fineMessageSendResolvesGhostByNameAndReturns200() throws {
+    func fineMessageSendResolvesGhostByNameAndReturns200() async throws {
         let fake = FakeSstpRoutingRegistry()
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-sstp-fine-message"))
         manager.ghostConfig = GhostConfiguration(
@@ -1451,24 +1534,29 @@ struct SSTPDispatcherTests {
             keroName: "FineKero"
         )
         let token = EventBridge.shared.register(runtime: nil, ghostManager: manager)
-        defer { EventBridge.shared.unregister(token) }
+        defer {
+            EventBridge.shared.unregister(token)
+            manager.cancelPlaybackForBalloonBreak()
+        }
 
         let req = SSTPRequest(
             method: "FINE",
-            version: "SSTP/1.4",
+            version: "MessageSend",
             headers: [
                 "Sender": "UnitTest",
-                "Reference0": "MessageSend",
-                "Reference1": "FineTarget",
-                "Reference4": "\\h\\s0Hello"
+                "Reference0": "FineTarget",
+                "Reference3": "\\h\\s0Hello"
             ]
         )
         let resp = SSTPDispatcher.dispatch(request: req, bridge: bridge, routingRegistry: fake)
         #expect(resp.contains("SSTP/1.4 200 OK"))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 
     @Test @MainActor
-    func fineMessageSendFallsBackToSakuraNameResolution() throws {
+    func fineMessageSendResolvesSakuraName() async throws {
         let fake = FakeSstpRoutingRegistry()
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-sstp-fine-sakura"))
         manager.ghostConfig = GhostConfiguration(
@@ -1477,37 +1565,61 @@ struct SSTPDispatcherTests {
             keroName: "FineKero2"
         )
         let token = EventBridge.shared.register(runtime: nil, ghostManager: manager)
-        defer { EventBridge.shared.unregister(token) }
+        defer {
+            EventBridge.shared.unregister(token)
+            manager.cancelPlaybackForBalloonBreak()
+        }
 
-        // Reference1 が無い場合、SSP は Reference2（さくら名）で解決する。
+        // Reference0 は name に加えて sakura.name とも照合する。
         let req = SSTPRequest(
             method: "FINE",
-            version: "SSTP/1.4",
+            version: "MessageSend",
             headers: [
                 "Sender": "UnitTest",
-                "Reference0": "MessageSend",
-                "Reference2": "FineSakura2",
-                "Reference3": "FineKero2",
-                "Reference4": "\\h\\s0Hello"
+                "Reference0": "FineSakura2",
+                "Reference1": "FineKero2",
+                "Reference3": "\\h\\s0Hello"
             ]
         )
         let resp = SSTPDispatcher.dispatch(request: req, bridge: bridge, routingRegistry: fake)
         #expect(resp.contains("SSTP/1.4 200 OK"))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 
     @Test @MainActor
-    func fineSetScriptReturns200() throws {
+    func fineSetScriptReturns200() async throws {
         let fake = FakeSstpRoutingRegistry()
+        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-sstp-fine-input"))
+        let application = NSApplication.shared
+        let previousDelegate = application.delegate
+        let appDelegate = (previousDelegate as? AppDelegate) ?? AppDelegate()
+        let previousPrimary = appDelegate.ghostManager
+        application.delegate = appDelegate
+        appDelegate.ghostManager = manager
+        let token = EventBridge.shared.register(runtime: nil, ghostManager: manager)
+        defer {
+            manager.closeInputDialog(id: "OnFineSetScript")
+            EventBridge.shared.unregister(token)
+            appDelegate.ghostManager = previousPrimary
+            application.delegate = previousDelegate
+        }
         let req = SSTPRequest(
             method: "FINE",
-            version: "SSTP/1.4",
+            version: "SetScript",
             headers: [
                 "Sender": "UnitTest",
-                "Reference0": "SetScript",
-                "Reference1": "\\h\\s0Initial"
+                "Reference0": "\\h\\s0Initial"
             ]
         )
         let resp = SSTPDispatcher.dispatch(request: req, bridge: bridge, routingRegistry: fake)
         #expect(resp.contains("SSTP/1.4 200"))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        let dialog = try #require(manager.activeInputDialogs.first { $0.id == "OnFineSetScript" })
+        let field = try #require(dialog.alert.accessoryView as? NSTextField)
+        #expect(field.stringValue == "\\h\\s0Initial")
     }
 }

@@ -87,9 +87,14 @@ json YayaCore::fileOperation(const std::string& op, const json& params) {
 }
 
 json YayaCore::executeCommand(const std::string& command, bool wait) {
+    return executeCommandWithArguments(command, wait, "");
+}
+
+json YayaCore::executeCommandWithArguments(const std::string& command, bool wait, const std::string& arguments) {
     json req;
     req["command"] = command;
     req["wait"] = wait;
+    req["arguments"] = arguments;
     
     std::string response = requestHostOperation("execute", req);
     try {
@@ -184,6 +189,7 @@ std::string YayaCore::processCommand(const std::string &line) {
                 response["error"] = "message_path required";
             }
         } else if (cmd == "load") {
+            // host_execute は互換のため受け付けるが、EXECUTE は常にホストへ委ねる。
             std::string ghostRoot = req.value("ghost_root", "");
             std::string encoding = req.value("encoding", "auto");
 
@@ -193,6 +199,11 @@ std::string YayaCore::processCommand(const std::string &line) {
                     config->value("path", ""), config->value("root", ""), config->value("module_basename", "")
                 };
             }
+            // 変数の保存先の旧来の指定（persistence_config があればそちらが優先）。
+            dictManager.setSaveFilePath(req.value("save_file", std::string()));
+            // YAYA の設定の fncdepth（無指定なら本家と同じ 32）。
+            dictManager.setMaxFunctionDepth(req.contains("fncdepth") && req["fncdepth"].is_number_integer()
+                                                ? req["fncdepth"].get<int>() : VM::DEFAULT_FUNCTION_DEPTH);
 
             // Build structured entries. Prefer "dic_entries" (per-dic encoding) over flat "dic".
             std::vector<DictionaryManager::DicEntry> dicEntries;
@@ -233,6 +244,12 @@ std::string YayaCore::processCommand(const std::string &line) {
                 const auto& loadedFiles = dictManager.getLoadedDicFiles();
                 response["loaded_dics"] = loadedFiles;
 
+                // yaya.txt などの保存設定が無いときだけ、既定の変数ファイルを復元して unload で保存する。
+                // 設定があれば DictionaryManager::load が本家 Tc608-8 の規則（save.auto 等）で扱う。
+                // 一部の辞書が読めなかったロードでは、保存済みの変数を上書きしないよう何もしない。
+                if (!persistenceConfig && loadedFiles.size() == dicEntries.size()) {
+                    dictManager.execute(VM::kUnconfiguredPersistenceRestore, {});
+                }
                 // Call YAYA framework's `load` function if it exists (sets SHIORI3FW.Path etc.)
                 if (dictManager.hasFunction("load")) {
                     std::string ghostPath = req.value("load_directory", ghostRoot);
@@ -241,6 +258,36 @@ std::string YayaCore::processCommand(const std::string &line) {
                     }
                     std::cerr << "[YayaCore] Calling YAYA framework load() with path: " << ghostPath << std::endl;
                     dictManager.execute("load", {ghostPath});
+                }
+            }
+        } else if (cmd == "plugin_request") {
+            // PLUGIN has its own framework and response headers. Preserve the
+            // complete wire text; never route through SHIORI fallback dispatch.
+            const std::string wire = req.value("wire", "");
+            const auto firstEnd = wire.find("\r\n");
+            const std::string first = wire.substr(0, firstEnd);
+            const bool validFirst = first == "GET PLUGIN/2.0" || first == "NOTIFY PLUGIN/2.0" ||
+                                    first == "GET PLUGIN/2.0M" || first == "NOTIFY PLUGIN/2.0M";
+            if (!validFirst || wire.size() > 1024 * 1024 || wire.find('\0') != std::string::npos ||
+                wire.find("\r\n\r\n") == std::string::npos) {
+                response = {{"ok", false}, {"status", 400}, {"error", "invalid PLUGIN request framing"}};
+            } else if (!dictManager.hasFunction("request")) {
+                response = {{"ok", false}, {"status", 501}, {"error", "PLUGIN request framework missing"}};
+            } else {
+                const std::string raw = dictManager.execute("request", {wire});
+                const auto space = raw.find(' ');
+                const std::string protocol = raw.substr(0, space);
+                int status = 0;
+                if (space != std::string::npos) {
+                    const std::string code = raw.substr(space + 1, 3);
+                    if (code.size() == 3 && std::all_of(code.begin(), code.end(), [](unsigned char c) { return std::isdigit(c); }))
+                        status = std::stoi(code);
+                }
+                if ((protocol != "PLUGIN/2.0" && protocol != "PLUGIN/2.0M") || status < 100 || status > 599 ||
+                    raw.size() > 1024 * 1024 || raw.find("\r\n\r\n") == std::string::npos) {
+                    response = {{"ok", false}, {"status", 502}, {"error", "invalid PLUGIN framework response"}};
+                } else {
+                    response = {{"ok", true}, {"status", status}, {"wire", raw}};
                 }
             }
         } else if (cmd == "request") {

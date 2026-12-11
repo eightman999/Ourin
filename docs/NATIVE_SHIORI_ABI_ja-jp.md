@@ -4,6 +4,19 @@
 
 更新: 2026-10-30。開発版の実装契約。公開済みバイナリの対応を示すものではありません。
 
+## macOS用モジュールの選択
+
+`descript.txt` でWindows用の `shiori` を維持したまま、macOS用モジュールを明示できます。
+
+```text
+shiori,yaya.dll
+shiori.macos,native/libyaya.dylib
+```
+
+空でない `shiori.macos` を通常起動・再ロードの両方で優先します。パスは `ghost/master` からの相対指定で、Windowsの `\` 区切りも受け付けます。`yaya` などの名前でも明示選択したファイルをNative経路で読み、同梱helperへ置換しません。空欄は従来の `shiori` へ戻り、指定ファイルが無い場合はロード失敗になります。`ghost/master` の外を指すパス（絶対パス・`..`・ゴーストの外へのシンボリックリンク）は拒否します。辞書ディレクトリは選択したモジュールの親フォルダです。選択したモジュールは下記のABI契約に従う必要があります。
+
+同梱互換エンジンや導入済みSHIORIエンジンプラグインを自動選択する場合は `shiori.macos` を追加せず、元の `shiori` を使います。[追加栞の手順と制約](ADDITIONAL_SHIORI_ja-jp.md)と[SHIORIエンジンプラグイン](SHIORI_ENGINE_PLUGINS_ja-jp.md)を参照してください。
+
 ## 宣言
 
 macOS の `.bundle` / `.plugin` は `Contents/Info.plist`、単体ライブラリはファイル名に `.plist` を追加した隣接ファイル（例: `engine.dylib.plist`）に `OurinShioriABI` を指定します。
@@ -26,6 +39,8 @@ macOS の `.bundle` / `.plugin` は `Contents/Info.plist`、単体ライブラ�
 
 宣言がない場合は、`shiori_request`を持つOurin独自ABIと、専用prefixで区別できるKAGARI/Aosoraを扱います。YAYAのmulti APIは`yaya`と明示します。無印の`request`は署名を推測せず拒否し、不明な宣言値もロードエラーになります。
 
+`aosora` は `aosora_load` / `aosora_request` / `aosora_unload` 専用です。インスタンスIDも64bitで、ロード失敗は0です。入力と応答の所有権は `ukagaka-*` と同じです。[任意導入・実ゴースト検証](compatibility-corpus/aosora.md)を参照。通常配布には同梱しません。
+
 ## シンボルと所有権
 
 `ourin` / `ukagaka-*`は`loadu`を優先し、`shiori_loadu`、`loadu`、`shiori_load`、`load`の順に探索します。要求は`shiori_request` / `request`、終了は`shiori_unloadu` / `unloadu` / `shiori_unload` / `unload`です。この3契約ではload/unloadを省略可能ですが、存在するloadが失敗するとロード全体を失敗にします。
@@ -39,9 +54,7 @@ macOS の `.bundle` / `.plugin` は `Contents/Info.plist`、単体ライブラ�
 
 ## 辞書ディレクトリとプロセス
 
-実行ライブラリの保存場所と `load` のディレクトリは別値です。ゴースト起動時は `ghostRoot` と元の `shiori` 相対パスから辞書ディレクトリを決め、UTF-8・末尾 `/` 付きで渡します。`loadu` が無い `load` にもUTF-8を渡す契約です。旧ACP/Shift_JISパス専用モジュールは変換wrapperが必要です。KAGARI の instance ID 付き ABI は `OurinShioriABI` = `kagari` で明示する。
-
-単体ロードAPIで `loadDirectory` を省略するとライブラリの親ディレクトリです。
+実行ライブラリの保存場所と `load` のディレクトリは別値です。明示した `shiori.macos` では、選択したモジュールの親を辞書ディレクトリにします。導入済みプラグインでは、ゴーストの `ghostRoot` と元の `shiori` 相対パスから辞書ディレクトリを決め、プラグインの導入先は使いません。実在するパスは大文字小文字を区別せず解決します。ディレクトリはUTF-8・末尾 `/` 付きで渡し、`loadu` が無い `load` にもUTF-8を渡します。旧ACP/Shift_JISパス専用モジュールは変換wrapperが必要です。単体ロードAPIで `loadDirectory` を省略するとライブラリの親ディレクトリです。
 
 アプリ内とXPCサービスは同一の `NativeShioriModule` を使います。既定のXPC隔離で接続やロードに失敗しても、アプリ内ロードへ自動的に切り替えません。SHIORI/2.xの変換は既存adapterが担当します。ABI対応だけで個々の栞や辞書の互換性が確認できたことにはなりません。
 

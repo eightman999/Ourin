@@ -298,7 +298,7 @@ extension GhostManager {
             item.enabled = entry.canDispatchRequests
             return item
         }
-        items.append(OwnerDrawMenuItem(type: .submenu(items: pluginItems, action: nil), caption: "プラグイン(P)"))
+        items.append(OwnerDrawMenuItem(type: .submenu(items: pluginItems, action: nil), caption: NSLocalizedString("プラグイン(P)", comment: "Owner-draw menu")))
     }
 
     private func defaultMenuItems() -> [OwnerDrawMenuItem] {
@@ -310,7 +310,7 @@ extension GhostManager {
                 let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? name
                 return OwnerDrawMenuItem(type: .button(action: "switch_ghost:\(safe)"), caption: name)
             }
-            items.append(OwnerDrawMenuItem(type: .submenu(items: ghostItems, action: nil), caption: "ゴースト(G)"))
+            items.append(OwnerDrawMenuItem(type: .submenu(items: ghostItems, action: nil), caption: NSLocalizedString("ゴースト(G)", comment: "Owner-draw menu")))
         }
 
         let shellRoot = ghostURL.appendingPathComponent("shell", isDirectory: true)
@@ -321,7 +321,7 @@ extension GhostManager {
                     let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? name
                     return OwnerDrawMenuItem(type: .button(action: "switch_shell:\(safe)"), caption: name)
                 }
-                items.append(OwnerDrawMenuItem(type: .submenu(items: shellItems, action: nil), caption: "シェル(S)"))
+                items.append(OwnerDrawMenuItem(type: .submenu(items: shellItems, action: nil), caption: NSLocalizedString("シェル(S)", comment: "Owner-draw menu")))
             }
         }
 
@@ -331,7 +331,7 @@ extension GhostManager {
                 let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? name
                 return OwnerDrawMenuItem(type: .button(action: "switch_balloon:\(safe)"), caption: name)
             }
-            items.append(OwnerDrawMenuItem(type: .submenu(items: balloonItems, action: nil), caption: "バルーン(B)"))
+            items.append(OwnerDrawMenuItem(type: .submenu(items: balloonItems, action: nil), caption: NSLocalizedString("バルーン(B)", comment: "Owner-draw menu")))
         }
 
         let scope = currentScope
@@ -342,17 +342,17 @@ extension GhostManager {
                 let prefix = enabled ? "✓ " : ""
                 return OwnerDrawMenuItem(type: .button(action: "dressup_bindgroup:\(scope):\(entry.bindGroupID)"), caption: "\(prefix)\(entry.category) / \(entry.part)")
             }
-            items.append(OwnerDrawMenuItem(type: .submenu(items: dressupItems, action: nil), caption: "着せ替え(D)"))
+            items.append(OwnerDrawMenuItem(type: .submenu(items: dressupItems, action: nil), caption: NSLocalizedString("着せ替え(D)", comment: "Owner-draw menu")))
         }
 
         items.append(OwnerDrawMenuItem(type: .separator, caption: ""))
-        items.append(OwnerDrawMenuItem(type: .button(action: "menu_ghost_info"), caption: "情報(I)"))
-        items.append(OwnerDrawMenuItem(type: .button(action: "menu_communicate"), caption: "話しかける(T)"))
+        items.append(OwnerDrawMenuItem(type: .button(action: "menu_ghost_info"), caption: NSLocalizedString("情報(I)", comment: "Owner-draw menu")))
+        items.append(OwnerDrawMenuItem(type: .button(action: "menu_communicate"), caption: NSLocalizedString("話しかける(T)", comment: "Owner-draw menu")))
         items.append(OwnerDrawMenuItem(type: .separator, caption: ""))
-        items.append(OwnerDrawMenuItem(type: .button(action: "menu_reload"), caption: "再読み込み(R)"))
-        items.append(OwnerDrawMenuItem(type: .button(action: "menu_settings"), caption: "設定(O)"))
+        items.append(OwnerDrawMenuItem(type: .button(action: "menu_reload"), caption: NSLocalizedString("再読み込み(R)", comment: "Owner-draw menu")))
+        items.append(OwnerDrawMenuItem(type: .button(action: "menu_settings"), caption: NSLocalizedString("設定(O)", comment: "Owner-draw menu")))
         items.append(OwnerDrawMenuItem(type: .separator, caption: ""))
-        items.append(OwnerDrawMenuItem(type: .button(action: "menu_quit"), caption: "終了(Q)"))
+        items.append(OwnerDrawMenuItem(type: .button(action: "menu_quit"), caption: NSLocalizedString("終了(Q)", comment: "Owner-draw menu")))
 
         return items
     }
@@ -1287,13 +1287,19 @@ extension GhostManager {
             self.captureStickyWindowOffsets(masterScope: masterScope)
             
             // Add observer for master window movement
+            // 同じ親窓の購読が重ならないよう、前回分を外してから登録し直す。
+            if let previous = self.stickyWindowObservers.removeValue(forKey: masterScope) {
+                NotificationCenter.default.removeObserver(previous)
+            }
             if let masterWindow = self.characterWindows[masterScope] {
-                NotificationCenter.default.addObserver(
-                    self,
-                    selector: #selector(self.stickyMasterWindowMoved(_:)),
-                    name: NSWindow.didMoveNotification,
-                    object: masterWindow
-                )
+                // queue: nil なので、従来のセレクタ購読と同じく通知を投げたスレッド上で同期的に呼ばれる。
+                self.stickyWindowObservers[masterScope] = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didMoveNotification,
+                    object: masterWindow,
+                    queue: nil
+                ) { [weak self] notification in
+                    self?.stickyMasterWindowMoved(notification)
+                }
                 Log.info("[GhostManager] Sticky window relationships established")
             }
         }
@@ -1348,18 +1354,21 @@ extension GhostManager {
         CGPoint(x: masterOrigin.x + offset.x, y: masterOrigin.y + offset.y)
     }
     
+    /// sticky 窓の親窓移動の observer をすべて解除する（block observer は `removeObserver(self)` では外れない）。
+    func removeStickyWindowObservers() {
+        for observer in stickyWindowObservers.values {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        stickyWindowObservers.removeAll()
+    }
+
     /// Reset sticky window relationships
     func resetStickyWindow() {
         Log.debug("[GhostManager] Resetting sticky window relationships")
         DispatchQueue.main.async {
-            // Remove all observers
-            for window in self.characterWindows.values {
-                NotificationCenter.default.removeObserver(
-                    self,
-                    name: NSWindow.didMoveNotification,
-                    object: window
-                )
-            }
+            // sticky 用の observer だけを外す。窓位置の保存・バルーン追従
+            // （characterWindowDidChangeFrame）の didMove 購読は残す。
+            self.removeStickyWindowObservers()
             
             // Clear relationships
             self.stickyWindowRelationships.removeAll()

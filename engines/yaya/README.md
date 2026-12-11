@@ -10,13 +10,13 @@ python3 engines/yaya/package.py --destination /absolute/engine-stage
 
 `build/engines/yaya/libyaya.dylib` と `build/engines/aya/libaya5compat.dylib` はmacOS 13以降を対象とするUniversal2です。`--arch arm64` / `--arch x86_64` と `--output` / `--cache` も指定できます。既存Apple Command Line Toolsを標準でコマンド単位選択します。別toolchainは `--developer-dir` で指定します。Xcodeの利用規約への同意やsystem設定の変更は行いません。
 
-公式C++ interpreterを独立したSHIORIエンジンプラグインとしてビルドします。公式POSIX Makefileと5つのサブモジュールを使い、リビジョンと取得アーカイブのSHA-256を `UPSTREAM.json` へ固定します。キャッシュはハッシュで識別し、内容が一致する旧形式のキャッシュも利用できます。ソースはCP932/CRLFを保持し、公式MakefileのUTF-8変換でコンパイルします。標準ライブラリ以外の動的依存はmacOSのlibiconvです。
+Ourin独自の `yaya_core` を更新・置換するものではなく、公式C++ interpreterを独立したSHIORIエンジンプラグインとしてビルドします。公式POSIX Makefileと5つのサブモジュールを使い、リビジョンと取得アーカイブのSHA-256を `UPSTREAM.json` へ固定します。キャッシュはハッシュで識別し、内容が一致する旧形式のキャッシュも利用できます。ソースはCP932/CRLFを保持し、公式MakefileのUTF-8変換でコンパイルします。標準ライブラリ以外の動的依存はmacOSのlibiconvです。
 
 ## 移植境界とABI
 
 `multi_loadu(char*, long) -> long`、`multi_request(long, char*, long*) -> char*`、`multi_unload(long) -> int` を使い、ABIは `yaya` と明示します。正のC long instance IDごとにVMを保持し、load/request入力はengineへ所有権を渡します。応答はhostがfreeします。旧single APIで複数ghostを同じVMへ上書きしません。
 
-POSIXの正常なrequest経路では、受領バッファを文字列へコピーした直後に解放します。無効なmulti IDの入力も同じ境界で回収します。バージョン応答には公式の `GETSETTING(0)` を使います。AYA5構成のファイル名探索は[AYA5互換variant](../aya/README.md)を参照してください。
+POSIXの正常なrequest経路では、受領バッファを文字列へコピーした直後に解放します。無効なmulti IDの入力も同じ境界で回収します。parser、VM、組み込み関数は変更せず、バージョン応答には公式の `GETSETTING(0)` を使います。AYA5構成のファイル名探索は[AYA5互換variant](../aya/README.md)を参照してください。
 
 `LICENSE`（BSD-3-Clause）、AYA5原本のghost用途ライセンス、各依存の全文・noticeを出力の `licenses/` へ保持します。原本Windows DLLや配布ghostをパッケージへ含めません。`BUILD.json` は実compiler・CPU・最低OS指定・移植差分・成果物hashを記録します。
 

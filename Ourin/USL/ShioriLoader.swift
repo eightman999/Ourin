@@ -141,6 +141,8 @@ struct DicEntry: Equatable {
 final class DicCollector {
     var entries: [DicEntry] = []
     var globalCharset: String? = nil
+    /// YAYA の `fncdepth`（関数の呼び出しの深さの上限。0 は無制限）。最初の指定を使う。
+    var functionDepth: Int? = nil
     var runtimeDirectory: URL?
     let ghostBoundary: URL?
     private let containedPaths: Bool
@@ -256,6 +258,7 @@ func prepareYayaDictionaries(_ context: ShioriRuntimeLoadContext) -> ShioriRunti
                                     moduleName: context.moduleName, nativeModuleOverride: context.nativeModuleOverride,
                                     dictionaryBase: runtimeDirectory, dictionaryConfig: dictionaryConfig,
                                     dictionaryEntries: entries, dictionaryEncoding: collector.globalCharset ?? "auto",
+                                    functionDepthLimit: collector.functionDepth,
                                     communication: context.communication)
 }
 
@@ -319,6 +322,15 @@ func collectDicEntries(content: String, baseURL: URL, sourceName: String,
         guard !lineWithoutComment.isEmpty else { continue }
 
         let lower = lineWithoutComment.lowercased()
+
+        // "fncdepth, N": 関数の呼び出しの深さの上限（yaya_core へ渡す）。
+        if lower.hasPrefix("fncdepth,") {
+            let value = String(lineWithoutComment.dropFirst("fncdepth,".count)).trimmingCharacters(in: .whitespaces)
+            if collector.functionDepth == nil, let depth = Int(value) {
+                collector.functionDepth = depth
+            }
+            continue
+        }
 
         if lower.hasPrefix("basepath,"), let boundary = collector.ghostBoundary {
             let value = lineWithoutComment.dropFirst("basepath,".count).trimmingCharacters(in: .whitespaces)

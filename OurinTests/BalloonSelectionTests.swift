@@ -76,6 +76,19 @@ struct BalloonSelectionTests {
         }
     }
 
+    @Test(arguments: ["base", "ghost"])
+    func startupPreservesPublishedRelativeBalloonPaths(root: String) throws {
+        try withFixture { manager, base in
+            let parent = root == "base" ? base : manager.ghostURL
+            let legacy = try writeBalloon(name: "Legacy Relative", directory: parent.appendingPathComponent("legacy/style"))
+            var config = GhostConfiguration(name: "fixture")
+            config.recommendedBalloonPath = "legacy/style"
+            manager.ghostConfig = config
+            #expect(manager.loadStartupBalloon())
+            #expect(manager.activeBalloonDirectoryURL?.resolvingSymlinksInPath().path == legacy.resolvingSymlinksInPath().path)
+        }
+    }
+
     @Test func explicitChoicePersistsAcrossManagersAndOverridesRecommendedDefaults() throws {
         try withFixture { manager, base in
             let custom = try writeBalloon(name: "My Balloon", directory: base.appendingPathComponent("balloon/custom"))

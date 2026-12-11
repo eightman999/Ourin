@@ -14,6 +14,17 @@
     "darwin_artifact": "libaya5compat.dylib",
     "ourin_shiori_abi": "yaya"
   },
+  "kawari": {
+    "repository": "https://github.com/ukatech/kawari",
+    "revision": "4de74aeaf99d372aa660378e1b974ed754283da8",
+    "license": "LICENSE",
+    "submodules": [
+      "build/src/uka_regexp"
+    ],
+    "darwin_artifact": "build/engines/kawari/libkawari_shiori.dylib",
+    "ourin_shiori_abi": "ukagaka-long",
+    "manifest": "engines/kawari/UPSTREAM.json"
+  },
   "kagari_shiori": {
     "repository": "https://github.com/Tatakinov/kagari_shiori",
     "revision": "ba87ccbd850c787aeeea7d31bed293d64bc09f01",

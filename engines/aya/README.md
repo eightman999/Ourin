@@ -8,7 +8,7 @@
 python3 engines/aya/build.py
 ```
 
-出力 `build/engines/aya/libaya5compat.dylib` は公式YAYAと同じ固定ソースと5つの依存ライブラリから生成します。`GETSETTING(0)` は公式の **Tc608-8** を返します。
+出力 `build/engines/aya/libaya5compat.dylib` は公式YAYAと同じ固定ソースと5つの依存ライブラリから生成します。`GETSETTING(0)` は公式の **Tc608-8** を返します。出力ファイル名や画面表示をAYA5互換とするために、version値をAYA5へ偽装しません。
 
 POSIXの設定探索だけを追加し、`aya5.txt`（なければ `aya.txt`）と元のAYA5 DLL名を認識します。設定・辞書・変数保存ファイルの名前をghost側で書き換える必要はありません。`aya5_variable.cfg` / `aya_variable.cfg` の保存は実YAYAの機能です。独自に改名したDLLを複数置いた辞書や、複数の設定候補がある場合の探索は別途確認が必要です。
 

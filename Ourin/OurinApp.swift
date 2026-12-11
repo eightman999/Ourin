@@ -56,6 +56,9 @@ struct OurinApp: App {
                 Button("About Ourin") {
                     appDelegate.showAboutWindow()
                 }
+                Button(NSLocalizedString("アップデートを確認…", comment: "App update menu")) {
+                    AppUpdater.shared.checkForUpdates(userInitiated: true)
+                }
             }
         }
 
@@ -126,6 +129,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
     /// 本番（SwiftUI）とテスト（AppKit直接delegate）の両構成で同じ実体を返す。
     static func resolve() -> AppDelegate? {
+        guard Thread.isMainThread else {
+            return DispatchQueue.main.sync { resolve() }
+        }
         if let direct = NSApp.delegate as? AppDelegate {
             return direct
         }
@@ -191,6 +197,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         return DispatchQueue.main.sync { self.resolveGhostManager(headers: headers) }
     }
 
+    /// SSTP のルーティング事前判定（ReceiverGhostName の 512/404、EXECUTE GetNames 系）に使う、
+    /// 起動中ゴースト（プライマリ＋追加、プライマリが先頭）の名前。
+    /// `name` は descript.txt の name（`ghostConfig` 未ロード中はフォルダ名）、`folderName` はインストールフォルダ名。
+    /// 宛先は `resolveGhostManager` と同じく name / フォルダ名のどちらでも指定できる。
+    /// `ghostManager` / `additionalGhosts` を読むため、メインスレッドで呼ぶこと
+    /// （バックグラウンドの SSTP キューからは `LiveSstpRoutingRegistry` がメインへ同期で戻す）。
+    func runningGhostRoutingNames() -> [(name: String, folderName: String)] {
+        allGhostManagers.map { manager in
+            let folderName = manager.ghostURL.lastPathComponent
+            let configuredName = manager.ghostConfig?.name
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (name: configuredName.isEmpty ? folderName : configuredName, folderName: folderName)
+        }
+    }
+
     /// DevTools のゴースト選択値が、設定名またはインストールフォルダ名に一致するかを判定する。
     /// SSTP の ReceiverGhostName と同じ大小文字・percent encoding 規則を使う。
     static func ghostSelectionMatches(
@@ -216,7 +237,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     ) {
         let work = { [weak self] in
             guard let self else {
-                completion("実行対象: なし（アプリデリゲート未接続）")
+                completion(NSLocalizedString("実行対象: なし（アプリデリゲート未接続）", comment: "DevTools script target missing"))
                 return
             }
 
@@ -224,18 +245,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if let target = self.devToolsGhostManager(named: requestedName) {
                 target.runScript(script)
-                completion("実行対象: \(self.devToolsDisplayName(for: target))")
+                completion(String(format: NSLocalizedString("実行対象: %@", comment: "DevTools script target"), self.devToolsDisplayName(for: target)))
                 return
             }
 
             guard !requestedName.isEmpty else {
-                completion("実行対象: なし（ゴースト未起動）")
+                completion(NSLocalizedString("実行対象: なし（ゴースト未起動）", comment: "DevTools script target missing"))
                 return
             }
 
             guard let item = NarRegistry.shared.installedItems(ofType: "ghost")
                 .first(where: { $0.name.caseInsensitiveCompare(requestedName) == .orderedSame }) else {
-                completion("実行対象: なし（ゴースト \(requestedName) が見つかりません）")
+                completion(String(format: NSLocalizedString("実行対象: なし（ゴースト %@ が見つかりません）", comment: "DevTools script target missing"), requestedName))
                 return
             }
 
@@ -243,11 +264,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 let finish = {
                     guard result.succeeded else {
                         self?.terminateAdditionalGhost(target)
-                        completion("実行対象: なし（ゴースト \(requestedName) の起動に失敗）")
+                        completion(String(format: NSLocalizedString("実行対象: なし（ゴースト %@ の起動に失敗）", comment: "DevTools script target failed"), requestedName))
                         return
                     }
                     target.runScript(script)
-                    completion("実行対象: \(self?.devToolsDisplayName(for: target) ?? requestedName)")
+                    completion(String(format: NSLocalizedString("実行対象: %@", comment: "DevTools script target"), self?.devToolsDisplayName(for: target) ?? requestedName))
                 }
                 if Thread.isMainThread {
                     finish()
@@ -406,6 +427,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
         // 起動時に設定画面を出さない（SSP と同様、設定はメニューから開く）。
         suppressLaunchSettingsWindows()
+
+        // 配布版の自動アップデート確認（設定「自動アップデート確認」、既定オン）。
+        AppUpdater.shared.startAutomaticChecks()
 
         // Register handler for x-ukagaka-link scheme early
         WebHandler.shared.register()

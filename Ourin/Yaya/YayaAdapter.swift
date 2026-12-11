@@ -30,20 +30,29 @@ struct YayaRequest: Codable {
     let headers: [String:String]?
     let ref: [String]?
     let message_path: String?
+    /// YAYA の設定の fncdepth（関数の呼び出しの深さの上限。0 は無制限）。nil なら yaya_core の既定。
+    let fncdepth: Int?
+    let save_file: String?
     /// `raw_request` 用。辞書の `request` へそのまま渡す要求文。
     let raw: String?
+    /// EXECUTE / EXECUTE_WAIT をホスト（`YayaExecutionGate`）へ委ねる。本体の load では常に true。
+    let host_execute: Bool?
 
     // Convenience initializer that keeps existing call sites simple.
     init(cmd: String, ghost_root: String? = nil, dic: [String]? = nil, dic_entries: [[String: String]]? = nil,
          encoding: String? = nil, env: [String:String]? = nil, method: String? = nil,
          id: String? = nil, headers: [String:String]? = nil, ref: [String]? = nil,
-         messagePath: String? = nil, raw: String? = nil, loadDirectory: String? = nil,
+         messagePath: String? = nil, fncdepth: Int? = nil, saveFile: String? = nil, raw: String? = nil,
+         hostExecute: Bool? = nil, loadDirectory: String? = nil,
          persistenceConfig: PersistenceConfiguration? = nil) {
         self.cmd = cmd; self.ghost_root = ghost_root; self.dic = dic; self.dic_entries = dic_entries
         self.encoding = encoding; self.env = env; self.method = method; self.id = id
         self.headers = headers; self.ref = ref
         self.message_path = messagePath
+        self.fncdepth = fncdepth
+        self.save_file = saveFile
         self.raw = raw
+        self.host_execute = hostExecute
         self.load_directory = loadDirectory
         self.persistence_config = persistenceConfig
     }
@@ -71,6 +80,9 @@ final class YayaAdapter: GhostShioriRuntime {
     /// Resource manager for handling SHIORI resource GET requests
     public var resourceManager: ResourceManager?
     private let saoriManager = SaoriManager()
+    /// EXECUTE / EXECUTE_WAIT の確認・許可リスト・実行を担う。
+    var executionGate = YayaExecutionGate.shared
+    private var currentGhostRoot: URL?
 
     /// FMO スナップショット供給クロージャ（READFMO 用）。
     /// AppDelegate が起動時に設定する。`id.key\x01value\r\n` 形式の文字列を返すこと。
@@ -239,6 +251,9 @@ final class YayaAdapter: GhostShioriRuntime {
             let params = req["params"] as? [String: Any] ?? [:]
             let response = handlePluginOperation(operation, params: params)
             try sendJSONObject(response)
+        case "execute":
+            let params = payload["params"] as? [String: Any] ?? [:]
+            try sendJSONObject(executionGate.handle(params: params, ghostRoot: currentGhostRoot))
         case "fmo":
             // READFMO からの同期問い合わせ。現在の FMO スナップショットを返す。
             let req = payload["params"] as? [String: Any] ?? [:]
@@ -280,7 +295,8 @@ final class YayaAdapter: GhostShioriRuntime {
     /// Load dictionaries for a ghost and perform capability handshake.
     /// - Parameter encoding: yaya.txt の charset 指定（"Shift_JIS" 等）。"auto" は自動判定（UTF-8妥当→UTF-8、それ以外はCP932変換）。
     @discardableResult
-    func load(ghostRoot: URL, dicEntries: [DicEntry], encoding: String = "auto", shioriHandshake: Bool = true,
+    func load(ghostRoot: URL, dicEntries: [DicEntry], encoding: String = "auto", functionDepthLimit: Int? = nil,
+              saveFile: String? = nil, shioriHandshake: Bool = true,
               persistenceConfig: YayaRequest.PersistenceConfiguration? = nil) -> Bool {
         isLoaded = false
         guard proc.isRunning else {
@@ -329,8 +345,10 @@ final class YayaAdapter: GhostShioriRuntime {
         let req = YayaRequest(cmd: "load", ghost_root: physicalRoot, dic: dicEntries.map { $0.path },
                               dic_entries: structured, encoding: encoding,
                               env: ["LANG":"ja_JP.UTF-8"], method: nil, id: nil,
-                              headers: ["Charset":"UTF-8"], ref: nil, loadDirectory: ghostRoot.path,
+                              headers: ["Charset":"UTF-8"], ref: nil, fncdepth: functionDepthLimit, saveFile: saveFile,
+                              hostExecute: true, loadDirectory: ghostRoot.path,
                               persistenceConfig: persistenceConfig)
+        currentGhostRoot = ghostRoot
 
         // 辞書ロードはタイムアウト付きで実行する。
         // ヘルパー側のパース不具合（無限ループ等）でロードが返らなくても、
@@ -373,10 +391,29 @@ final class YayaAdapter: GhostShioriRuntime {
         return true
     }
 
+    /// YAYA stores <module>_variable.cfg beside the original module, even with basepath.
+    static func saveFilePath(for context: ShioriRuntimeLoadContext) -> String? {
+        let master = context.ghostURL.appendingPathComponent("ghost/master", isDirectory: true)
+        let module = context.moduleName.replacingOccurrences(of: "\\", with: "/")
+        let url = master.appendingPathComponent(module).standardizedFileURL.deletingPathExtension()
+        let save = URL(fileURLWithPath: url.path + "_variable.cfg").resolvingSymlinksInPath()
+        let package = context.ghostURL.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        guard save.path.hasPrefix(package) else { return nil }
+        return save.path
+    }
+
     @discardableResult
     func load(context: ShioriRuntimeLoadContext) -> Bool {
         saoriManager.discover(under: context.ghostURL)
         let root = context.yayaRoot
+        // 内蔵モジュールの `--async` の結果は、このゴーストへイベントで届ける。
+        let ghostURL = context.ghostURL
+        saoriManager.internalContext = InternalSaoriContext(
+            ghostRoot: context.ghostRoot,
+            deliverEvent: { name, params in
+                EventBridge.shared.notifyCustom(name, params: params, toGhostAt: ghostURL)
+            }
+        )
         saoriManager.addSearchPath(root.appendingPathComponent(".saori", isDirectory: true))
         saoriManager.addSearchPath(root.appendingPathComponent("saori", isDirectory: true))
         // YAYA の LOADLIB 等には辞書の実行時基準からの相対パスが渡る（例: `saori\foo.dll`）。
@@ -389,8 +426,11 @@ final class YayaAdapter: GhostShioriRuntime {
         return loaded
     }
 
+    /// 変数の保存先は persistence_config（yaya.txt の隣・モジュール名）で決めるため、
+    /// 旧来の save_file（`saveFilePath(for:)`）は送らない。
     private func loadDictionaries(_ context: ShioriRuntimeLoadContext) -> Bool {
         load(ghostRoot: context.yayaRoot, dicEntries: context.dictionaryEntries, encoding: context.dictionaryEncoding,
+             functionDepthLimit: context.functionDepthLimit,
              persistenceConfig: context.dictionaryConfig.map {
                  .init(file: $0.file, ghost: context.ghostURL, moduleBasename: $0.moduleBasename)
              })
@@ -561,6 +601,16 @@ final class YayaAdapter: GhostShioriRuntime {
             guard let module = params["module"] as? String, !module.isEmpty else {
                 return ["ok": false, "error": "module parameter required"]
             }
+            // 内蔵モジュール（internal_*）は読み込み不要。名前が正しいかだけ確かめる。
+            if let internalName = SaoriManager.internalModuleName(module) {
+                return InternalSaoriRegistry.shared.module(named: internalName) != nil
+                    ? ["ok": true] : ["ok": false, "error": "unknown module"]
+            }
+            // 互換モジュール（string.dll など）は DLL を読まずに内蔵の機能を用意する。
+            if SaoriManager.compatModuleName(module) != nil {
+                saoriManager.loadCompatModule(named: module)
+                return ["ok": true]
+            }
             do {
                 _ = try saoriManager.loadModule(named: module)
                 return ["ok": true]
@@ -573,6 +623,7 @@ final class YayaAdapter: GhostShioriRuntime {
             guard let module = params["module"] as? String, !module.isEmpty else {
                 return ["ok": false, "error": "module parameter required"]
             }
+            if SaoriManager.internalModuleName(module) != nil { return ["ok": true] }
             saoriManager.unloadModule(named: module)
             return ["ok": true]
 

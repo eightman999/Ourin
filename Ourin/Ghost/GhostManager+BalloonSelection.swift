@@ -152,6 +152,12 @@ extension GhostManager {
             rememberBalloonSelection(selected)
             return true
         }
+        // Preserve the published base/balloon/ghost-relative path resolution.
+        // Explicit and saved user selections remain authoritative above it.
+        if let config = ghostConfig,
+           let base = sharedDirectory?.deletingLastPathComponent() ?? (try? OurinPaths.baseDirectory()),
+           let directory = Self.configuredBalloonDirectory(for: config, ghostURL: ghostURL, baseDirectory: base),
+           activateBalloonDirectory(directory) { return true }
         let settings = [ghostConfig?.recommendedBalloonPath, ghostConfig?.recommendedBalloon,
                         ghostConfig?.defaultBalloonPath, ghostConfig?.balloon]
         for identifier in settings.compactMap({ $0 }) {
@@ -169,17 +175,11 @@ extension GhostManager {
     @discardableResult
     func activateBalloonDirectory(_ directory: URL) -> Bool {
         guard let config = BalloonConfig.load(from: directory.appendingPathComponent("descript.txt").path) else { return false }
-        let previousFontSize = CGFloat(balloonConfig?.fontHeight ?? 12)
-        let previousFontColor = balloonConfig?.fontColor ?? .textColor
         balloonConfig = config
         balloonImageLoader = BalloonImageLoader(balloonPath: directory.path)
         activeBalloonDirectoryURL = directory
         let refresh = {
             for (scope, vm) in self.balloonViewModels {
-                let previousStyle = vm.textStyle
-                if vm.fontSize == previousFontSize { vm.fontSize = CGFloat(config.fontHeight) }
-                if vm.fontColor == previousFontColor { vm.fontColor = config.fontColor }
-                vm.recordTextStyleChange(from: previousStyle)
                 vm.applyBalloonConfigAnchorDefaults(config: config)
                 guard let controller = self.balloonWindows[scope]?.contentViewController as? NSHostingController<BalloonView> else { continue }
                 controller.rootView = BalloonView(

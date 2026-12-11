@@ -7,9 +7,9 @@ import Foundation
 enum ShioriRuntimeKind: String, Codable, Equatable {
     case yaya
     case satori
-    case native
     case shiolink
     case rishu
+    case native
 }
 
 /// descript.txtのshiori.*をワイヤ境界まで保持する通信設定。
@@ -45,11 +45,14 @@ struct ShioriRuntimeLoadContext {
     let ghostURL: URL
     let ghostRoot: URL
     let moduleName: String
+    /// Explicit shiori.macos selection must not be reinterpreted as a helper engine.
     let nativeModuleOverride: Bool
     let dictionaryBase: URL?
     let dictionaryConfig: DictionaryConfiguration?
     let dictionaryEntries: [DicEntry]
     let dictionaryEncoding: String
+    /// YAYA の設定の fncdepth。nil なら yaya_core の既定（本家と同じ 32）。
+    let functionDepthLimit: Int?
     let communication: ShioriCommunicationOptions
 
     init(
@@ -61,6 +64,7 @@ struct ShioriRuntimeLoadContext {
         dictionaryConfig: DictionaryConfiguration? = nil,
         dictionaryEntries: [DicEntry] = [],
         dictionaryEncoding: String = "auto",
+        functionDepthLimit: Int? = nil,
         communication: ShioriCommunicationOptions = .init()
     ) {
         self.ghostURL = ghostURL
@@ -71,6 +75,7 @@ struct ShioriRuntimeLoadContext {
         self.dictionaryConfig = dictionaryConfig
         self.dictionaryEntries = dictionaryEntries
         self.dictionaryEncoding = dictionaryEncoding
+        self.functionDepthLimit = functionDepthLimit
         self.communication = communication
     }
 

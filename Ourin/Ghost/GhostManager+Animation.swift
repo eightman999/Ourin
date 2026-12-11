@@ -391,6 +391,21 @@ extension GhostManager {
         }
     }
 
+    /// 前のシェルの別名を捨て、現在のシェルの surfaces*.txt / alias.txt から別名だけ読み直す。
+    /// シェル切替・surfaces 再読込（同じシェルでも定義が変わった場合）で、サーフェスを切り替える前に呼ぶ。
+    func reloadSurfaceAliases() {
+        surfaceAliases = [:]
+        surfaceNameAliases = [:]
+        surfaceAliasCandidatesByScope = [:]
+        surfaceAliasDefinitionContent = nil
+        guard let shellPath = loadShellPath() else {
+            surfaceAliasDefinitionPath = nil
+            return
+        }
+        surfaceAliasDefinitionPath = shellPath.path
+        cacheSurfaceAliases(SurfaceDefinitionLoader.load(from: shellPath)?.content ?? "")
+    }
+
     /// Load animations from surfaces.txt for current surface
     func loadAnimationsForCurrentSurface(surfaceID requestedSurfaceID: Int? = nil, scope requestedScope: Int? = nil) {
         let ownerScope = requestedScope ?? currentScope
@@ -452,6 +467,7 @@ extension GhostManager {
     func reloadSurfacesDefinition() {
         animationEngine.stopAllAnimations()
         shutdownSerikoLoop()
+        reloadSurfaceAliases()
         loadAnimationsForCurrentSurface()
         EventBridge.shared.notifyCustom("OnSurfacesReloaded", refs: ["shellName": activeShellName])
         Log.debug("[GhostManager] Reloaded surfaces*.txt definitions")

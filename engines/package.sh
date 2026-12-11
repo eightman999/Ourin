@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUTPUT="$ROOT/build/engines/kagari"
+KAWARI="$ROOT/build/engines/kawari"
 DEBESO="$ROOT/build/engines/debeso"
 RISHU="$ROOT/build/engines/rishu"
 ADDITIONAL="$ROOT/build/engines/additional"
@@ -83,7 +84,33 @@ if [[ "$needs_additional_build" == 1 ]]; then
   bash "$ROOT/engines/additional/build.sh" "$ADDITIONAL"
   printf '%s\n' "$additional_fingerprint" > "$ADDITIONAL/.build-inputs"
 fi
-for library in "$OUTPUT/"*.dylib "${additional_libraries[@]}"; do
+# KAWARI is embedded in the app (Frameworks) and is also packaged as a plugin by
+# package-native.py. Both use the same pinned build output.
+kawari_fingerprint="$(python3 - "$ROOT/engines" <<'PY'
+from pathlib import Path
+import hashlib, json, sys
+root = Path(sys.argv[1])
+h = hashlib.sha256()
+h.update(json.dumps(json.loads((root / 'PINNED_UPSTREAM.json').read_text())['kawari'], sort_keys=True).encode())
+for path in sorted((root / 'kawari').rglob('*')):
+    if path.is_file() and path.suffix in {'.sh', '.json', '.patch', '.cpp', '.c', '.h', '.hpp', '.py'}:
+        h.update(str(path.relative_to(root)).encode())
+        h.update(path.read_bytes())
+print(h.hexdigest())
+PY
+)"
+kawari_previous="$(cat "$KAWARI/.build-inputs" 2>/dev/null || true)"
+if [[ "$kawari_fingerprint" != "$kawari_previous" || ! -f "$KAWARI/libkawari_shiori.dylib" || ! -f "$KAWARI/libkawari_shiori.dylib.plist" ]]; then
+  bash "$ROOT/engines/kawari/build.sh" "$KAWARI"
+  printf '%s\n' "$kawari_fingerprint" > "$KAWARI/.build-inputs"
+fi
+embedded_libraries=()
+for library in "$OUTPUT/"*.dylib "$KAWARI/libkawari_shiori.dylib" "${additional_libraries[@]}"; do
+  # Per-architecture intermediates are not embedded; only the Universal2 dylibs are.
+  case "$library" in *.arm64.dylib|*.x86_64.dylib) continue ;; esac
+  embedded_libraries+=("$library")
+done
+for library in "${embedded_libraries[@]}"; do
   engine_architectures="$(lipo -archs "$library")"
   for required_architecture in arm64 x86_64; do
     case " $engine_architectures " in
@@ -101,15 +128,23 @@ NOTICES="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/EngineLicenses"
 METADATA="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/EngineMetadata"
 HELPERS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
 mkdir -p "$DEST" "$NOTICES" "$METADATA" "$HELPERS"
-for library in "$OUTPUT/"*.dylib "${additional_libraries[@]}"; do
+for library in "${embedded_libraries[@]}"; do
   cp "$library" "$DEST/"
   if [[ "${CODE_SIGNING_ALLOWED:-YES}" != NO ]]; then
     codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$DEST/$(basename "$library")"
   fi
 done
-cp "$OUTPUT/"*.plist "$METADATA/"
-for library in "${additional_libraries[@]}"; do cp "$library.plist" "$METADATA/"; done
+for metadata in "$OUTPUT/"*.plist "$KAWARI/libkawari_shiori.dylib.plist"; do
+  cp "$metadata" "$METADATA/"
+  # Remove only obsolete sidecars created by this phase in prior local builds.
+  rm -f "$DEST/$(basename "$metadata")"
+done
+for library in "${additional_libraries[@]}"; do
+  cp "$library.plist" "$METADATA/"
+  rm -f "$DEST/$(basename "$library").plist"
+done
 cp "$OUTPUT/"LICENSE* "$NOTICES/"
+cp "$KAWARI/"LICENSE* "$NOTICES/"
 cp "$ADDITIONAL/"LICENSE* "$NOTICES/"
 cp "$ROOT/engines/PINNED_UPSTREAM.json" "$NOTICES/"
 cp "$OUTPUT/DEPENDENCIES.json" "$OUTPUT/MODULE_DEPENDENCIES.json" "$NOTICES/"

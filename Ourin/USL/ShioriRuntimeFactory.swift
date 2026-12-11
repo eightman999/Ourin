@@ -14,8 +14,13 @@ struct ShioriRuntimeFactory {
         return nativeModule
     }
 
+    static func usesNativeOverride(moduleName: String, configuration: GhostConfiguration?) -> Bool {
+        guard let native = nativeOverride(for: configuration) else { return false }
+        return normalizedModulePath(native) == normalizedModulePath(moduleName)
+    }
+
     static func kind(for moduleName: String) -> ShioriRuntimeKind {
-        let rawName = URL(fileURLWithPath: moduleName.replacingOccurrences(of: "\\", with: "/")).deletingPathExtension().lastPathComponent.lowercased()
+        let rawName = URL(fileURLWithPath: normalizedModulePath(moduleName)).deletingPathExtension().lastPathComponent.lowercased()
         let name = rawName.hasPrefix("lib") ? String(rawName.dropFirst(3)) : rawName
         switch name {
         case "yaya", "yaya_core":
@@ -28,6 +33,64 @@ struct ShioriRuntimeFactory {
             return .rishu
         default:
             return .native
+        }
+    }
+
+    /// 名前で決まらない Windows の DLL は、DLL と同じフォルダの `<DLL名>.txt` が YAYA の設定なら
+    /// YAYA とみなす。YAYA は自分のファイル名から設定ファイル名を決めるため、YAYA を
+    /// aya.dll などの別名で同梱したゴースト（Taromati2 の shiori/aya.dll など）がある。
+    static func kind(for moduleName: String, ghostRoot: URL,
+                     configuration: GhostConfiguration? = nil) -> ShioriRuntimeKind {
+        if usesNativeOverride(moduleName: moduleName, configuration: configuration) { return .native }
+        let byName = kind(for: normalizedModulePath(moduleName))
+        guard byName == .native, moduleName.lowercased().hasSuffix(".dll"),
+              BundledShioriEngine.recognize(moduleName: moduleName, ghostRoot: ghostRoot) == nil else { return byName }
+        return isYayaConfig(at: yayaConfigURL(for: moduleName, ghostRoot: ghostRoot)) ? .yaya : .native
+    }
+
+    /// YAYA の基準フォルダ。SHIORI の load にはモジュール（DLL）のあるフォルダを渡す（UKADOC spec_dll）。
+    static func yayaBaseURL(for moduleName: String, ghostRoot: URL) -> URL {
+        ghostRoot.appendingPathComponent(normalizedModulePath(moduleName)).deletingLastPathComponent()
+    }
+
+    /// YAYA の設定ファイル。yaya.dll なら yaya.txt、aya.dll なら aya.txt。
+    static func yayaConfigURL(for moduleName: String, ghostRoot: URL) -> URL {
+        let module = URL(fileURLWithPath: normalizedModulePath(moduleName))
+        return yayaBaseURL(for: moduleName, ghostRoot: ghostRoot)
+            .appendingPathComponent(module.deletingPathExtension().lastPathComponent + ".txt")
+    }
+
+    /// 辞書を読む指定（dic・dicdir・include）がある設定ファイルを YAYA（AYA 互換）の設定とみなす。
+    /// 値の文字コードは問わないので、キーだけを Latin-1 で読む。
+    static func isYayaConfig(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .isoLatin1) else { return false }
+        return text.components(separatedBy: .newlines).contains { line in
+            let body = line.components(separatedBy: "//")[0]
+            guard let comma = body.firstIndex(of: ",") else { return false }
+            let key = body[..<comma].trimmingCharacters(in: .whitespaces).lowercased()
+            return ["dic", "dicdir", "include"].contains(key)
+        }
+    }
+
+    /// descript.txt の `shiori,shiori\aya.dll` のような Windows 区切りも受け付ける。
+    private static func normalizedModulePath(_ moduleName: String) -> String {
+        moduleName.replacingOccurrences(of: "\\", with: "/")
+    }
+
+    /// ゴーストのフォルダも見て、名前で決まらない YAYA を判定したうえでランタイムを生成する。
+    static func makeRuntime(for moduleName: String, ghostRoot: URL,
+                            configuration: GhostConfiguration? = nil) -> GhostShioriRuntime? {
+        switch kind(for: moduleName, ghostRoot: ghostRoot, configuration: configuration) {
+        case .yaya:
+            return YayaAdapter()
+        case .satori:
+            return SatoriAdapter()
+        case .shiolink:
+            return ShiolinkAdapter()
+        case .rishu:
+            return RishuProxyAdapter()
+        case .native:
+            return NativeShioriRuntime()
         }
     }
 
@@ -47,8 +110,11 @@ struct ShioriRuntimeFactory {
         }
     }
 
+    /// 名前で決まらない DLL は、読み込み入力（辞書の基準・辞書一覧）が YAYA 用に用意されたときだけ YAYA とみなす。
+    /// 判定は makeShioriLoadContext / prepareYayaDictionaries が封じ込めを確かめた結果に従い、ここでは設定を読み直さない。
     private static func makeDefaultRuntime(context: ShioriRuntimeLoadContext) -> GhostShioriRuntime? {
-        if kind(for: context.moduleName) == .native, context.dictionaryBase != nil,
+        if kind(for: context.moduleName) == .native,
+           context.dictionaryBase != nil || !context.dictionaryEntries.isEmpty,
            BundledShioriEngine.recognize(moduleName: context.moduleName, ghostRoot: context.ghostRoot) == nil {
             return YayaAdapter()
         }
@@ -150,7 +216,10 @@ final class NativeShioriRuntime: GhostShioriRuntime {
     func load(context: ShioriRuntimeLoadContext) -> Bool {
         unload()
         var options = context.communication
-        if !context.nativeModuleOverride, options.encoding == nil, options.forceEncoding == nil,
+        // A ghost-provided macOS module is not the plug-in, so the plug-in charset does not apply to it.
+        if !context.nativeModuleOverride,
+           ShioriEnginePlugins.ghostProvidedNativeModule(context: context) == nil,
+           options.encoding == nil, options.forceEncoding == nil,
            let plugin = ShioriEnginePlugins.matching(context: context), plugin.descriptor.kind == "native",
            let charset = plugin.descriptor.charset {
             options.encoding = charset
@@ -161,7 +230,7 @@ final class NativeShioriRuntime: GhostShioriRuntime {
             dictionaryBase: context.dictionaryBase,
             dictionaryConfig: context.dictionaryConfig,
             dictionaryEntries: context.dictionaryEntries, dictionaryEncoding: context.dictionaryEncoding,
-            communication: options)
+            functionDepthLimit: context.functionDepthLimit, communication: options)
         guard let loaded = loaderFactory(effectiveContext) else {
             NSLog("[NativeShioriRuntime] Failed to load %@", context.moduleName)
             return false

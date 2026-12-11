@@ -28,6 +28,7 @@ struct AdditionalShioriEngineTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try dictionary(product, at: master)
         let engine = try #require(BundledShioriEngine.recognize(moduleName: product + ".dll", ghostRoot: master))
+        #expect(engine.shioriABI == "ukagaka-int32")
         let library = try #require(BundledShioriEngine.bundledURL(for: engine))
         func load() throws -> ShioriLoader {
             try #require(ShioriLoader(moduleURL: library,

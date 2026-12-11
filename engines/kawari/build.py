@@ -121,7 +121,9 @@ def main():
                            + ["-output", str(final)], check=True)
         else:
             shutil.copyfile(products[0], final)
-        subprocess.run(["/usr/bin/lipo", str(final), "-verify_arch"] + architectures, check=True)
+        # 現行の lipo は -verify_arch に 1 アーキテクチャずつしか受け付けない。
+        for arch in architectures:
+            subprocess.run(["/usr/bin/lipo", str(final), "-verify_arch", arch], check=True)
         final.with_suffix(".dylib.plist").write_bytes(plistlib.dumps({"OurinShioriABI": "ukagaka-long"}))
         shutil.copyfile(source / "LICENSE", output / "LICENSE.kawari")
         shutil.copyfile(regexp / "LICENSE", output / "LICENSE.uka_regexp")

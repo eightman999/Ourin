@@ -177,8 +177,11 @@ enum SystemNotificationData {
         )
     }
 
-    static func currentLanguageInfo(bundle: Bundle = .main, locale: Locale = .current) -> SystemLanguageInfo {
-        let languageID = (locale.languageCode ?? "").lowercased()
+    /// Report the selected UI localization, with stable English names used by SHIORI dictionaries.
+    /// A supplied locale allows callers to describe a particular language independently of the UI.
+    static func currentLanguageInfo(bundle: Bundle = .main, locale: Locale? = nil) -> SystemLanguageInfo {
+        let languageID = locale.map { ($0.languageCode ?? "").lowercased() }
+            ?? bundle.preferredLocalizations.first(where: { $0 != "Base" }) ?? ""
         let languageName = languageID.isEmpty
             ? ""
             // SHIORI dictionaries use stable language names (Japanese/English),
