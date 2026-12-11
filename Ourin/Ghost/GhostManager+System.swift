@@ -1516,7 +1516,9 @@ extension GhostManager: NSWindowDelegate {
 
     /// Execute an embedded event and inline its script result.
     /// ukadoc: \![embed,event,ref0,ref1,...]
-    func executeEmbeddedEvent(event: String, references: [String], security: ShioriSecurityContext = .local) {
+    /// - Returns: 結果のスクリプトを再生キューへ積んだら true。空・失敗・数値応答なら false。
+    @discardableResult
+    func executeEmbeddedEvent(event: String, references: [String], security: ShioriSecurityContext = .local) -> Bool {
         let headers = security == .local ? [:] : security.shioriHeaders()
         guard let response = shioriRuntime?.request(method: "GET", id: event, headers: headers,
                                                     refs: references, timeout: 4.0),
@@ -1524,16 +1526,17 @@ extension GhostManager: NSWindowDelegate {
               let script = response.value,
               !script.isEmpty else {
             Log.info("[GhostManager] embed event failed or returned empty: \(event)")
-            return
+            return false
         }
 
         guard !Self.shouldIgnoreNumericEventResponse(script, eventID: event) else {
             Log.info("[GhostManager] Ignoring numeric embedded event response: event=\(event) value=\(script.trimmingCharacters(in: .whitespacesAndNewlines))")
-            return
+            return false
         }
 
         let embeddedTokens = sakuraEngine.parse(script: script)
         emitPlaybackTokens(embeddedTokens, security: security)
+        return true
     }
 
     func dispatchLocalEvent(
@@ -6267,8 +6270,11 @@ extension GhostManager: NSWindowDelegate {
         let eventTargetName = resolvedName ?? normalized
         let sourceInfo = currentGhostEventInfo
         guard eventTargetName.caseInsensitiveCompare(sourceInfo.ghostName) != .orderedSame,
-              eventTargetName.caseInsensitiveCompare(sourceInfo.mainName) != .orderedSame else {
-            Log.debug("[GhostManager] Ghost switch ignored: target is already active")
+              eventTargetName.caseInsensitiveCompare(sourceInfo.mainName) != .orderedSame,
+              eventTargetName.caseInsensitiveCompare(ghostURL.lastPathComponent) != .orderedSame else {
+            // SSP は自分自身への切り替えも通常の切り替えとして行う（SHIORI を読み込み直す）。
+            // 設定を変えて起動し直すゴーストがこれを使う。
+            switchGhostToSelf(sourceInfo: sourceInfo, raiseEvent: raiseEvent)
             return
         }
         let targetInfo = ghostEventInfo(named: eventTargetName)
@@ -6324,6 +6330,43 @@ extension GhostManager: NSWindowDelegate {
                   appDelegate.completeGhostSwitch(from: self, to: target) else {
                 self.shutdown()
                 return
+            }
+        }
+    }
+
+    /// 自分自身への切り替え: OnGhostChanging（raise-event 指定時）→ unload → load →
+    /// OnGhostChanged（応答なしなら OnBoot）の順で、同じゴーストを読み込み直す。
+    private func switchGhostToSelf(sourceInfo: GhostEventInfo, raiseEvent: Bool) {
+        guard !isShuttingDown, !didShutdown else { return }
+        if raiseEvent {
+            // 直後に読み込み直すため、応答スクリプトは再生しない。
+            _ = EventBridge.shared.requestScript(
+                .OnGhostChanging,
+                params: EventReferenceTable.params(forEvent: EventID.OnGhostChanging.rawValue, refs: [
+                    "nextGhostName": sourceInfo.mainName,
+                    "changeMode": "manual",
+                    "nextGhostNameSSP": sourceInfo.ghostName,
+                    "nextGhostPath": sourceInfo.path
+                ]),
+                to: self,
+                playResponse: false
+            )
+        }
+        let changeRequest = GhostBootRequest(
+            eventID: .OnGhostChanged,
+            references: [sourceInfo.mainName, "", sourceInfo.ghostName, sourceInfo.path, "", "", "", ""]
+        )
+        let root = ghostURL
+        // 再生中のスクリプトから呼ばれるため、現在の処理を抜けてから入れ替える。
+        DispatchQueue.main.async {
+            guard !self.didShutdown, let appDelegate = AppDelegate.resolve() else { return }
+            if appDelegate.ghostManager === self {
+                // SHIORI をキャッシュへ残さず終了し、変数の保存と unload を済ませてから読み込み直す。
+                self.shutdown()
+                appDelegate.runGhost(at: root, bootRequest: changeRequest)
+            } else if appDelegate.allGhostManagers.contains(where: { $0 === self }) {
+                appDelegate.terminateAdditionalGhost(self)
+                appDelegate.launchAdditionalGhost(at: root, bootRequest: changeRequest)
             }
         }
     }

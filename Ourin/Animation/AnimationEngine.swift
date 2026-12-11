@@ -266,6 +266,25 @@ class AnimationEngine {
     /// while the corresponding animation is active.
     private var animationCollisions: [Int: [Int: [CollisionRegion]]] = [:]
     private var points: [Int: [String: CGPoint]] = [:]
+
+    private struct LoadedSurfaceKey: Equatable {
+        let surfaceID: Int
+        let contentLength: Int
+        let contentHash: Int
+        let resourcePath: String?
+    }
+
+    private struct LoadedSurfaceResult {
+        let key: LoadedSurfaceKey
+        let animations: [Int: AnimationDefinition]
+        let collisions: [CollisionRegion]
+        let animationCollisions: [Int: [CollisionRegion]]
+        let points: [String: CGPoint]
+    }
+
+    /// 直前の `loadAnimations` の結果（定義内容とサーフェスが同じなら再利用する）。
+    private var loadedSurfaceCache: LoadedSurfaceResult?
+    private var didReadCollisionResource = false
     
     // Callbacks
     var onAnimationUpdate: ((Int, AnimationPattern?) -> Void)?
@@ -404,6 +423,8 @@ class AnimationEngine {
             } else {
                 imageURL = resourceDirectory.appendingPathComponent(fileName)
             }
+            // 画像ファイルの中身に依存する結果は、定義が同じでも使い回さない。
+            didReadCollisionResource = true
             guard let data = try? Data(contentsOf: imageURL),
                   let bitmap = NSBitmapImageRep(data: data) else { return nil }
             let inverted = coordinates.dropFirst(4).first.map {
@@ -473,6 +494,30 @@ class AnimationEngine {
         content: String,
         resourceDirectory: URL? = nil
     ) {
+        // 同じ定義・同じサーフェスの読み込みは結果を使い回す。数十スコープが同じサーフェスを
+        // 表示するシェルでは、定義全体の再走査がスコープごとに繰り返されるため。
+        let cacheKey = LoadedSurfaceKey(surfaceID: surfaceID,
+                                        contentLength: content.utf8.count,
+                                        contentHash: content.hashValue,
+                                        resourcePath: resourceDirectory?.path)
+        if let cached = loadedSurfaceCache, cached.key == cacheKey {
+            animations = cached.animations
+            collisions[surfaceID] = cached.collisions
+            animationCollisions[surfaceID] = cached.animationCollisions
+            points[surfaceID] = cached.points
+            return
+        }
+        didReadCollisionResource = false
+        defer {
+            loadedSurfaceCache = didReadCollisionResource ? nil : LoadedSurfaceResult(
+                key: cacheKey,
+                animations: animations,
+                collisions: collisions[surfaceID] ?? [],
+                animationCollisions: animationCollisions[surfaceID] ?? [:],
+                points: points[surfaceID] ?? [:]
+            )
+        }
+
         // アニメーション定義は現在のサーフェスに限定する。前回のサーフェスの定義を
         // 残すと、旧サーフェス用のオーバーレイが新しい表情へ混入する。
         animations.removeAll()

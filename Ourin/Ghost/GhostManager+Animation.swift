@@ -35,6 +35,15 @@ extension GhostManager {
         let lock = NSLock()
         var executors: [Int: SerikoExecutor] = [:]
         var loopTimers: [Int: Timer] = [:]
+        /// スコープごとの「どの定義を実行器へ読み込んだか」。
+        var loadedDefinitions: [Int: SerikoLoadedDefinitions] = [:]
+    }
+
+    /// 実行器が保持している定義の出所。同じなら読み直さない。
+    private struct SerikoLoadedDefinitions: Equatable {
+        let shell: URL
+        let surfaceID: Int
+        let generation: UInt64
     }
 
     private static var serikoStateKey: UInt8 = 0
@@ -95,6 +104,7 @@ extension GhostManager {
         let timers = state.loopTimers
         let executors = state.executors
         state.loopTimers.removeAll()
+        state.loadedDefinitions.removeAll()
         state.lock.unlock()
         for timer in timers.values { timer.invalidate() }
         for (scope, executor) in executors {
@@ -105,6 +115,7 @@ extension GhostManager {
         }
         activeAnimationIDsByScope.removeAll()
         persistentSerikoAnimationIDsByScope.removeAll()
+        removeAllSerikoStampLayers()
     }
 
     /// Stop legacy and command-defined animation sources before a surface
@@ -115,6 +126,11 @@ extension GhostManager {
         serikoLoopTimer?.invalidate()
         serikoLoopTimer = nil
         animationEngine.stopAllAnimations()
+        let state = serikoState
+        state.lock.lock()
+        state.loadedDefinitions[scope] = nil
+        state.lock.unlock()
+        removeSerikoStampLayer(scope: scope)
         stopImportedSurfaceAnimations(scope: scope)
         stopAllAnimAddSurfaceAnimations(scope: scope)
         persistentSerikoAnimationIDsByScope[scope] = nil
@@ -316,10 +332,32 @@ extension GhostManager {
         }
     }
 
+    /// 現在のサーフェスの定義が実行器に無い時だけ読み込む。
+    ///
+    /// 定義の読み込みは実行器の状態（稼働中のアニメーション、runonce の発火済み記録など）を
+    /// 作り直す。`\i` のたびに行うと、`\i[1]\i[2]` と続けた時に先のアニメーションが止まり、
+    /// surfaces*.txt も毎回読み直すことになる。
+    private func loadAnimationsForCurrentSurfaceIfNeeded() {
+        let scope = currentScope
+        guard let shellPath = loadShellPath(), let vm = characterViewModels[scope] else {
+            loadAnimationsForCurrentSurface()
+            return
+        }
+        let current = SerikoLoadedDefinitions(shell: shellPath, surfaceID: vm.currentSurfaceID,
+                                              generation: surfaceDefinitionGeneration)
+        let state = serikoState
+        state.lock.lock()
+        let loaded = state.loadedDefinitions[scope]
+        state.lock.unlock()
+        if loaded != current {
+            loadAnimationsForCurrentSurface()
+        }
+    }
+
     /// Play an animation
     func playAnimation(id: Int, wait: Bool) {
         // Load animations from surfaces.txt if not already loaded
-        loadAnimationsForCurrentSurface()
+        loadAnimationsForCurrentSurfaceIfNeeded()
 
         if serikoExecutor.executeAnimation(id: id) {
             activeAnimationIDsByScope[currentScope, default: []].insert(id)
@@ -402,6 +440,12 @@ extension GhostManager {
         if !serikoExecutor.activeAnimations.isEmpty || serikoExecutor.needsScheduling {
             startSerikoLoopIfNeeded()
         }
+        let state = serikoState
+        let loaded = SerikoLoadedDefinitions(shell: shellPath, surfaceID: surfaceID,
+                                             generation: surfaceDefinitionGeneration)
+        state.lock.lock()
+        state.loadedDefinitions[scope] = loaded
+        state.lock.unlock()
         Log.debug("[GhostManager] Loaded animations for surface \(surfaceID)")
     }
 
@@ -428,6 +472,9 @@ extension GhostManager {
     /// 現在スコープのトーク終了を SERIKO へ通知する。
     /// Executor 側で starttalk の発火履歴が無い animation は無視される。
     func triggerSerikoEndTalkAnimation() {
+        // starttalk の履歴が無ければ endtalk は何も起こさない。スコープを切り替えるたびに
+        // 時計を起こさないよう、ここで打ち切る（1 フレームに数十回スコープを替えるゴースト対策）。
+        guard serikoExecutor.hasTalkHistory else { return }
         let enabled = serikoTalkEnabledForScript
             ?? (UserDefaults.standard.object(forKey: "OurinSerikoTalkEnabled") as? Bool ?? true)
         guard enabled else { return }
@@ -590,6 +637,7 @@ extension GhostManager {
 
     /// Handle \![anim,clear,ID] command
     func handleAnimClear(id: Int) {
+        stopSerikoStamp(id: id, scope: currentScope)
         serikoExecutor.stopAnimation(id: id)
         animationEngine.clearAnimation(id: id)
         if let token = importedSurfaceTokensByOwner["\(currentScope):\(id)"] {
@@ -640,6 +688,7 @@ extension GhostManager {
 
     /// Handle \![anim,stop] command
     func handleAnimStop() {
+        stopAllSerikoStamps(scope: currentScope)
         serikoExecutor.stopAllAnimations(suppressAlwaysAnimations: true)
         stopSerikoLoopIfIdle()
         animationEngine.stopAllAnimations()

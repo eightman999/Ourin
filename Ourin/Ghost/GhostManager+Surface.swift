@@ -298,17 +298,19 @@ extension GhostManager {
         return url.appendingPathExtension("png")
     }
 
-    private static func surfaceImageNames(id: Int, scope: Int) -> [String] {
+    static func surfaceImageNames(id: Int, scope: Int) -> [String] {
         let number = String(id)
-        let prefixes = scope == 1 ? ["surface1", "surface"] : ["surface"]
         // Keep the established unpadded/four-digit priority, then try shorter padding.
         let legacy = [number, String(format: "%04d", id)]
         let shorter = [3, 2].filter { $0 > number.count }.map {
             String(repeating: "0", count: $0 - number.count) + number
         }
-        return [legacy, shorter].flatMap { suffixes in
-            prefixes.flatMap { prefix in suffixes.map { "\(prefix)\($0).png" } }
-        }
+        let suffixes = legacy + shorter
+        // \s[N] は、どのスコープでもまず番号どおりの surfaceN を表示する（SSP と同じ）。
+        // スコープ 1 の surface1N は、番号どおりの画像が無いときだけ試す旧来の補完。
+        let exact = suffixes.map { "surface\($0).png" }
+        let keroFallback = scope == 1 ? suffixes.map { "surface1\($0).png" } : []
+        return exact + keroFallback
     }
 
     // PNA マスクを適用して透過画像を生成
@@ -701,8 +703,20 @@ extension GhostManager {
         }
 
         let previousShell = activeShellName
+        // UKADOC: OnShellChanging / OnShellChanged は [NOTIFY] 表記のない GET イベント。
+        // 応答スクリプトを再生する（切替後の OnShellChanged の応答を優先する）。
+        var changingScript: String?
         if raiseEvent {
-            EventBridge.shared.notify(.OnShellChanging, refs: ["prevShellName": previousShell, "newShellName": trimmed])
+            changingScript = EventBridge.shared.requestScript(
+                .OnShellChanging,
+                params: EventReferenceTable.params(forEvent: EventID.OnShellChanging.rawValue, refs: [
+                    "newShellName": trimmed,
+                    "prevShellName": previousShell,
+                    "newShellPath": shellPath.path
+                ]),
+                to: self,
+                playResponse: false
+            )
         }
         activeShellName = trimmed
         loadDressupConfiguration()
@@ -718,7 +732,22 @@ extension GhostManager {
         currentScope = 1
         updateSurface(id: keroSurface)
         currentScope = previousScope
-        EventBridge.shared.notify(.OnShellChanged, refs: ["prevShellName": previousShell, "newShellName": trimmed])
+        let changedParams = EventReferenceTable.params(forEvent: EventID.OnShellChanged.rawValue, refs: [
+            "shellName": trimmed,
+            "ghostName": ghostConfig?.name ?? ghostURL.lastPathComponent,
+            "shellPath": shellPath.path
+        ])
+        // 切替タグを含むスクリプトの再生中に呼ばれるため、応答の再生は現在の処理を抜けてから始める。
+        let changedScript = EventBridge.shared.requestScript(.OnShellChanged,
+                                                             params: changedParams,
+                                                             to: self,
+                                                             deferPlayback: true)
+        if changedScript == nil, let changingScript {
+            let context = ScriptTranslationContext(eventID: EventID.OnShellChanging.rawValue)
+            DispatchQueue.main.async { [weak self] in
+                self?.runScript(changingScript, translationContext: context)
+            }
+        }
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
         return true
     }

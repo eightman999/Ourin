@@ -21,7 +21,20 @@ public final class SerikoExecutor {
     }
 
     public private(set) var activeAnimations: [Int: AnimationState] = [:]
-    private var definitions: [Int: SerikoParser.AnimationDefinition] = [:]
+    private var definitions: [Int: SerikoParser.AnimationDefinition] = [:] {
+        didSet { rebuildSchedulableAnimationIDs() }
+    }
+    /// 自動で始まり得る定義の ID（昇順）。`interval,never` だけの定義は `\i` などの
+    /// 明示開始でしか動かないので、毎 tick の走査から外す。1 サーフェスに数千個の
+    /// never 定義を持つシェルでも、時計が回るたびに全定義を調べずに済む。
+    private var schedulableAnimationIDs: [Int] = []
+
+    private func rebuildSchedulableAnimationIDs() {
+        schedulableAnimationIDs = definitions.compactMap { id, definition -> Int? in
+            let components = definition.interval.components
+            return components.isEmpty || components == [.never] ? nil : id
+        }.sorted()
+    }
     private var configuredOffsets: [Int: (x: Int, y: Int)] = [:]
     /// 手動停止後に `interval,always` が次の tick で自動再起動するのを防ぐ。
     /// サーフェス定義の置換または明示的な再生で解除する。
@@ -52,7 +65,8 @@ public final class SerikoExecutor {
 
     /// Time-driven definitions still need a clock while no pattern is active.
     public var needsScheduling: Bool {
-        definitions.contains { id, definition in
+        schedulableAnimationIDs.contains { id in
+            guard let definition = definitions[id] else { return false }
             let components = definition.interval.components
             guard !definition.patterns.isEmpty, !components.contains(.never) else { return false }
             if components.contains(.bind) {
@@ -539,6 +553,11 @@ public final class SerikoExecutor {
     }
     public func triggerStartTalk() { pendingIntervalEvents.insert(.startTalk) }
     public func triggerEndTalk() { pendingIntervalEvents.insert(.endTalk) }
+    /// starttalk が発火済み（または次の tick で発火待ち）で、endtalk が意味を持つ状態か。
+    /// tick を挟まずにスコープを替えた場合も、保留中の starttalk と同じ tick で endtalk を処理する。
+    public var hasTalkHistory: Bool {
+        hasStartedTalk || !startedTalkAnimations.isEmpty || pendingIntervalEvents.contains(.startTalk)
+    }
     public func triggerBind() { pendingIntervalEvents.insert(.bind) }
 
     private func executeCurrentPattern(for id: Int) {
@@ -549,7 +568,8 @@ public final class SerikoExecutor {
     }
 
     private func startScheduledAnimations(now: Date) {
-        for (id, definition) in definitions {
+        for id in schedulableAnimationIDs {
+            guard let definition = definitions[id] else { continue }
             guard activeAnimations[id] == nil else { continue }
             guard !suppressedAlwaysAnimationIDs.contains(id) else { continue }
             if let series = definition.seriesOption,

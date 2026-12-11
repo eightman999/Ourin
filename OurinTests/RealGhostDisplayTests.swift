@@ -16,6 +16,7 @@ final class RealGhostDisplayTests: XCTestCase {
         let minimumBalloonTextHeight: Double?
         let expectedBalloonDirectory: String?
         let expectedBalloonTextPattern: String?
+        let expandCalendarVariables: Bool?
         let expectedGlyphColors: [String]?
         let emptyBalloonScopes: [Int]?
         let expectedInlineImages: [String]?
@@ -127,7 +128,8 @@ final class RealGhostDisplayTests: XCTestCase {
         let emptyBalloonScopes = Set(displayCase.emptyBalloonScopes ?? [])
         let inlinePaths = displayCase.expectedInlineImages ?? []
         let inlineSizes = try validateInlineImages(inlinePaths, ghost: ghost)
-        let replay = try Self.safeReplay(of: script, expectsBalloon: expectsBalloon, inlineImagePaths: Set(inlinePaths))
+        let replay = try Self.safeReplay(of: script, expectsBalloon: expectsBalloon, inlineImagePaths: Set(inlinePaths),
+                                         expandCalendarVariables: displayCase.expandCalendarVariables == true)
 
         let manager = GhostManager(ghostURL: ghost)
         defer { manager.shutdown() }
@@ -595,9 +597,18 @@ final class RealGhostDisplayTests: XCTestCase {
     private static let replayChoiceID = "OnOurinDisplayReplaySelection"
 
     private static func safeReplay(of script: String, expectsBalloon: Bool = true,
-                                   inlineImagePaths: Set<String> = []) throws -> Replay {
+                                   inlineImagePaths: Set<String> = [], expandCalendarVariables: Bool = false) throws -> Replay {
         let engine = SakuraScriptEngine()
-        let tokens = engine.parse(script: script, expandEnvironment: false)
+        var input = script
+        if expandCalendarVariables {
+            let remaining = script.replacing(#/%(?:month|day|hour|minute|second)\b/#, with: "")
+            guard !remaining.contains("%") else {
+                throw NSError(domain: "RealGhostDisplayTests", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "Expected only calendar variables in this fixture."])
+            }
+            input = engine.expandEnvironment(in: script)
+        }
+        let tokens = engine.parse(script: input, expandEnvironment: false)
         let images = inlineImagePaths.intersection(fixtureInlineImageSizes.keys)
         func replayTag(_ token: SakuraScriptEngine.Token) -> String? {
             inlineImageTag(token, paths: images) ?? visualTag(token)
@@ -752,6 +763,12 @@ final class RealGhostDisplayTests: XCTestCase {
                                 .command(name: "f", args: ["color", "default"]),
                                 .command(name: "f", args: ["bold", "true"]), .text("勝ち"), .end])
         XCTAssertEqual(replay.excludedTokens, 2)
+    }
+
+    func testCalendarReplayExpandsTheDateAndRejectsOtherVariables() throws {
+        let replay = try Self.safeReplay(of: #"%month/%day\e"#, expandCalendarVariables: true)
+        XCTAssertNotNil(replay.script.range(of: #"[0-9]{1,2}/[0-9]{1,2}"#, options: .regularExpression))
+        XCTAssertThrowsError(try Self.safeReplay(of: #"%month %property[system.year]"#, expandCalendarVariables: true))
     }
 
     func testChoiceOnlyReplayKeepsLabelsWithoutTargetsOrReferences() throws {

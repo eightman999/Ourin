@@ -1,12 +1,20 @@
 # 2026-12-01〜02 の互換性照合
 
-基準は2026年12月1日に公開されていたUKADOCと、同日の公式配布版 SSP 2.9.41。SHIORIのワイヤ基準は3.0、イベント表は3.0とSSP拡張3.1を含む。Ourinには従来のSHIORI 2.xを変換する経路もある。[UKADOCトップ](https://ukatech.shillest.net/ukadoc-spec/) · [SHIORI/3.0](https://ukatech.shillest.net/ukadoc-spec/spec/shiori3/) · [SHIORIイベント](https://ukatech.shillest.net/ukadoc-spec/list/shiori-event/) · [SSP公式配布](https://ssp.shillest.net/)
+基準は2026年12月2日に照合したUKADOC原稿 `0da4c37` と公式配布版 SSP 2.9.41。SHIORIのワイヤ基準は3.0、イベント表は3.0とSSP拡張3.1を含む。Ourinには従来のSHIORI 2.xを変換する経路もある。[UKADOC原稿](https://github.com/ukatech/ukadoc-spec/tree/0da4c371c987d0a35bd7393adc6bef00c1a6dcf3) · [SHIORI/3.0](https://github.com/ukatech/ukadoc-spec/tree/0da4c371c987d0a35bd7393adc6bef00c1a6dcf3/spec/shiori3) · [SHIORIイベント](https://github.com/ukatech/ukadoc-spec/tree/0da4c371c987d0a35bd7393adc6bef00c1a6dcf3/list/shiori-event) · [SSP公式配布](https://ssp.shillest.net/)
 
 ## 桜スクリプトとSHIORIイベント
 
 | 対象 | 確認結果 | 検証入口 |
 |---|---|---|
 | `\pN`・`\sN`・`\bN`・`\wN` | 括弧なしのASCII数字を1桁だけ消費する。`\w10` は50ms待って `0` を表示する。括弧付きの複数桁とOurin拡張の `\w[n]` は維持する。 | `SakuraScriptEngineTests.numericShorthandsPreserveFollowingText`・`GhostUtilityCommandTests.shortWaitPreservesFollowingDigitAndBracketedWaitConsidersBothDigits`。[UKADOCの待機タグ](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#w) |
+| `\![embedrestart,イベント,r0,...]`（SSP 2.9.43） | 応答が返された場合は残りのスクリプトを捨て、その応答を先頭から続けて実行する。`\__w` の基準時刻は引き継ぎ、`\__w[clear]` で取り直す。応答が返されなかった場合は `\![embed]` と同じく、タグの次から続ける。 | `EmbedRestartTests` |
+| 出してすぐ消す上書きアニメーション（SSP 2.9.42 相当の高速化） | `interval,never`・オプションなしで「`overlay` を待ち0で出し、`-1` で消す」2パターンだけの定義は、スコープごとの1枚のビットマップへ直接合成する。重なりはアニメーションIDの大きい方が上。この経路は `OnAnimationFinished` を送らず、`animation.num` にも数えない。`\![anim,offset]` を指定したIDと、条件に合わない定義は従来の経路で動く。 | `SerikoStampTests` |
+| `OnShellChanging`・`OnShellChanged` | UKADOCどおりGETで送り、応答スクリプトを再生する。`OnShellChanged` は Reference0=現在のシェル名、Reference1=ゴースト名、Reference2=シェルのパス。`OnShellChanging` は Reference0=切り替わるシェル名、Reference1=切り替わる前のシェル名、Reference2=切り替わるシェルのパスで、`--option=raise-event` 指定時だけ送る。`OnShellChanging` の応答は切り替え前の語りとしては再生せず、`OnShellChanged` に応答が無いときだけ再生する。 | `ShellSwitchCompatibilityTests.shellChangeReferencesFollowUkadoc`、SSP_DOOM の実起動 |
+| 起動時の通知の順序 | `hwnd`・`uniqueid`・`basewareversion`・`capability`・`OnNotifySelfInfo` などの起動時通知を、`OnBoot`（`OnFirstBoot`・`OnGhostChanged`）より前に送る。起動スクリプトで窓ができた後に `hwnd` だけ送り直す。 | SSP_DOOM の実起動（詳細ログで順序を確認） |
+| `\![change,ghost,自分の名前]` | 自分自身への切り替えも行う。`--option=raise-event` 指定時に `OnGhostChanging` を送り、SHIORIをunloadして読み込み直し、`OnGhostChanged`（応答なしなら `OnBoot`）を送る。`OnGhostChanging` の応答は再生しない。 | SSP_DOOM の実起動（方式の切り替え） |
+| `\sN` の画像の選び方 | どのスコープでも番号どおりの `surfaceN.png`（4・3・2桁のゼロ埋めを含む）を先に探す。スコープ1の `surface1N.png` は、番号どおりの画像が無いときだけ試す。 | `ShellSwitchCompatibilityTests.surfaceNumberWinsOverTheScopeOnePrefix` |
+| `currentghost.scope(ID).rect` | 実行中の窓の矩形を「左,上,右,下」で返す。主画面の左上が原点の下向き座標。 | `ShellSwitchCompatibilityTests.scopeRectIsLeftTopRightBottomFromTheTopLeft` |
+| `OnKeyPress` | UKADOCどおり Reference0=キートップの文字、Reference1=Win32仮想キーコード、Reference2=押しっぱなしカウント、Reference3=窓ID、Reference4=修飾キー（`shift,ctrl,alt` のカンマ区切り）。Reference0 は UKADOC「キー名一覧」の名前（`return`・`escape`・`back`・`delete`・`home`・`pageup`・矢印・`f1`〜`f20`・`kana` など、英字は小文字、記号は日本語配列のキートップ）で、名前の無いキーは仮想キーコードの数値。記号キーは JIS 配列のキーボードなら日本語配列の Windows と同じ仮想キーコードに、それ以外は US 配列の位置で対応させる。修飾キーだけを押したとき（UKADOC の `shift`・`control`・`alt`）は未対応で送らない。`OnKeyDown`・`OnKeyUp` は従来どおり。 | `SspKeyMappingTests` |
 | `OnInitialize` | 新しくロードした対象の栞に、起動のGETより前にNOTIFYを一度送る。再読込は旧栞の `OnDestroy` と新栞の `OnInitialize` の `Reference0` に `reload` を渡す。キャッシュからの復帰時は `OnCacheRestore` を使う。 | `GhostShioriLifecycleTests` の合成SHIOLINKで起動、再読込、キャッシュ復帰の要求順と宛先を照合。 [UKADOCの初期化通知](https://ukatech.shillest.net/ukadoc-spec/list_shiori_event.html#OnInitialize) |
 | `alignmenttodesktop,osuwari` | 桜スクリプトとゴースト・シェルの `descript.txt` からウィンドウを追尾できる。公式の座標例、ドラッグ比率、実ウィンドウの移動・前後関係を確認した。別プロセスへの追尾は `#` のウィンドウ番号と、macOSがタイトルを公開した状態での `@タイトル` を確認した。別プロセスを前面にした `active` の実測、内蔵SAORI、SSPのウィンドウモードへの連携は残る。 | `OsuwariTests`、`SerikoParserTests`、`scripts/prove_invariants.smt2`。[UKADOCのウィンドウ追尾](https://ukatech.shillest.net/ukadoc-spec/list_sakura_script.html#bang-set-alignmenttodesktop.note) |
 | `--spectrum-skipbusy`、`OnSoundSpectrum` | 音声とローカル動画の再生位置・スペクトラムを所有ゴーストにGETで送る。再生音量を測定へ反映し、指定時は再生中と再生待ちの周期通知を間引く。開始と停止のゼロ通知は届き、先頭が `\C` の応答は再生待ちに加える。EQによる波形の加工、取得できないストリームの波形は未対応。 | `SoundSpectrumEngineTests`、`SoundPlayerTests`、生成したWAV・MP4からの波形取得。 [UKADOCのイベント仕様](https://ukatech.shillest.net/ukadoc-spec/list_shiori_event.html#OnSoundSpectrum) · [SSP 2.9.33](https://changelog.de10.moe/entry/2026/11/08/210619) |
@@ -30,19 +38,21 @@ Apple M2 Maxのarm64 Releaseで、翻訳済みの台本を受けてから、2体
 | 既定の文字送りと `\w6\_w[250]` | 3 | 4,264.6 ms | 4,203.5 ms |
 | 文字送り0、明示ウェイトなし | 7 | 221.4 ms | 68.5 ms |
 
+上段の台本は `\w6` で300 ms、`\_w[250]` で250 ms待つ。描画や文字送りにかかる時間をゼロとしても550 msを要するため、修正前の4,264.6 msに対する再生全体の速度向上は最大7.75倍。この条件で100倍にすると、作者指定の待ち時間を満たせない。 [UKADOCの通常ウェイト](https://github.com/ukatech/ukadoc-spec/tree/0da4c371c987d0a35bd7393adc6bef00c1a6dcf3/list/sakura-script/wait/w.md) · [精密ウェイト](https://github.com/ukatech/ukadoc-spec/tree/0da4c371c987d0a35bd7393adc6bef00c1a6dcf3/list/sakura-script/wait/_w.md)
+
 ## 現行ブランチで対応を記録している栞
 
 内蔵のYAYA・里々・KAGARIに加え、里珠のランチャーと独立移植7種を同梱する。`ShioriEnginePluginTests.installedRealEngineUsesProductionFactoryWithoutGhostConfiguration` では実行用の追加パッケージ21種を一時プロファイルへ導入し、通常のFactoryで辞書ロード、要求、終了、再ロードを確認した。原本文5.8はゴースト単位で割り当てる。[既存の対応マトリクス](SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.md) · [追加パッケージの範囲](SHIORI_ENGINE_PLUGINS_ja-jp.md)
 
 | 経路 | 既存の試験スイート | 未確認または制限 |
 |---|---|---|
-| 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | 引数なしの保存・復元、`STRFORM` の `$04d` 書式、64ビットの単項マイナスを確認した。公式の平文・`.ays` 保存をUTF-8とCP932で相互に読み書きできる。初回更新前のファイルを `.ourin-original` に保全し、既存のOurin形式も読み込む。インクルード内の保存設定は記述順に適用する。文字列以外の連想キーを含むファイルは更新を中止する。保存されたコールバックの実行と任意SAORIには未確認範囲がある。 [公式YAYAの保存実装](https://github.com/YAYA-shiori/yaya-shiori/blob/ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5/basis.cpp#L1557) |
+| 内蔵 `yaya_core` | `YayaEmily4RegressionTests`、`HistoricalYayaPropertyTests` | 引数なしの保存・復元、`STRFORM` の `$04d` 書式、64ビットの単項マイナスを確認した。公式の平文・`.ays` 保存をUTF-8とCP932で相互に読み書きできる。新規セーブは公式形式で作成する。既存の公式セーブは更新前のバイトを `.ourin-original` に保全し、同じ場所にある旧Ourin形式も読み書きする。独自DLL名・`basepath` ではDLL側に既定セーブを作り、従来の辞書側にしかない保存を原本を保持して移行する。インクルード内の保存設定は記述順に適用する。文字列以外の連想キーを含むファイルは更新を中止する。変数ごとの区切り文字は、保存の復元と更新のほか、添字・範囲・ループ・要素数で公式版と照合した。保存されたコールバックの実行と任意SAORIには未確認範囲がある。 [公式YAYAの保存実装](https://github.com/YAYA-shiori/yaya-shiori/blob/ab03004cfc8cb1a6b871c485a5b1ef746ae81ba5/basis.cpp#L1557) |
 | 内蔵 里々 Mc172-3 | `ShioriRuntimeTests`、`HiroSatoriEngineTests` | 実配布Hiroの試験は `OURIN_HIRO_NAR` が必要。任意の里々辞書・SAORIは別途確認。 |
 | 内蔵 KAGARI（固定上流、Lua 5.4.4） | `KagariEngineTests`、`engines/kagari/tests/test_native_modules.py` | 同名のmacOS版がなければ、実NARのBudouX、Word2Vec、OSDetect、Connect6、Cocoa、Sharo、Charlotte、Kay、TexasHoldemUtil、MahjongUtilCustomの `shanten_normal` を組み込みで実行する。追加SAORIは個別対応。 |
 | 灯、ese-shiori、偽栞、忍、翡翠、結奈、美坂 | `AdditionalShioriEngineTests`、`MisakaEngineTests` | 固定MITソースからarm64/x86_64を生成し、arm64の通常FactoryとXPCで保存・再ロードを検証。旧Windows実装の全構文・保存形式、同時起動の制約は追加検証が必要。 [移植の固定ソース](https://github.com/opera7133/utatane-modules/tree/d0cc4cfa3d06aade166363d3864b56e750852328) |
 | 里珠 | `RishuProxyTests` | 元の `rishu_remote.pl` を作業コピーから実行。ゴースト内と割当済みループバック接続をOSで隔離。実行先とビルド時のシステムPerl ABIに互換性が必要。 [ランチャーと検証手順](../engines/rishu/README.md) |
 | tkytk | `engines/tkytk/test_host.py`、共通統合テスト | Lua 5.2.3に旧配布物の `reqparse` と文字コード変換を組み込み、arm64とRosetta 2のx86_64で検証。作者の2013年サンプルは `load` が値を返さずロードに失敗する。 [作者ソース](https://github.com/kinokon/tkytk/tree/898c887020d472ca09bfbfc0ec1d4328a9721bbf) |
-| 公式YAYA Tc608-6、AYA5互換 | `YayaEngineTests`、共通統合テスト | 公式POSIX試験はarm64とRosetta 2で各144項目。`FREADJSONL` とJSONキー抽出を合成辞書で確認。 [公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-6) |
+| 公式YAYA Tc608-8、AYA5互換 | `YayaEngineTests`、共通統合テスト | 公式POSIX試験はarm64とRosetta 2で各144項目。`FREADJSONL` とJSONキー抽出を合成辞書で確認。 [公式リリース](https://github.com/YAYA-shiori/yaya-shiori/releases/tag/Tc608-8) |
 | 文5.8.0.240（作者原本） | `engines/aya5-original/test_original.py`、共通統合テスト | 1ゴースト1子プロセス。CP932の往復、2体同時起動時の状態分離、途中EOFからの保存を確認。AYA1〜4とWindows専用SAORIは別途確認。 [作者配布](http://umeici.onjn.jp/files/aya5_240.zip) |
 | Pasta v0.6.5 | `engines/pasta/test_shiolink.py`、共通統合テスト | 公式RustソースのSHIORI 3 ABIを使用。arm64とRosetta 2で通信、辞書とプロファイルの隔離、入れ子のモジュール配置を確認。SHIORI 4 ABIとSHIORI 2.xは対応していない。 [公式リリース](https://github.com/ekicyou/pasta/releases/tag/v0.6.5) |
 | Minato v0.5.0 | `engines/minato/build.py --check`、共通統合テスト | 公式プレリリースのパーサーとVMを静的リンク。arm64とRosetta 2で通信、保存、入れ子のモジュール配置、Seatbeltによる隔離を確認。Win32 SAORIのロードと直接SSTPの `get_property` は利用できない。 [公式リリース](https://github.com/mizuki-yura/minato/releases/tag/v0.5.0) |
@@ -73,7 +83,7 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 
 | ゴースト | 栞の確認結果 | Ourinの表示と残件 |
 |---|---|---|
-| Emily/Phase4.5 | 作者の現行NARから内蔵YAYAで33辞書をロード。初回・通常起動、ダブルクリック、会話と終了を確認し、別プロセスで起動回数が1から2に引き継がれた。公式YAYAで41回まで記録した平文・暗号化セーブも、それぞれOurinで42回、43回と更新し、各回の保存を別プロセスの公式YAYAで再読込した。日本語の名前・配列と初回更新前の元バイトも照合した。 | 通常のNARインストーラで同梱バルーンも導入し、起動・会話・メニュー・終了を表示した。現行・旧版のメニュー3件で日付の展開と、チェック画像9個・閉じるボタンの描画画素を確認した。 [作者配布](https://sspnormal.shillest.net/ghost.html) |
+| Emily/Phase4.5 | 作者の現行NARから内蔵YAYAで33辞書をロード。初回・通常起動、ダブルクリック、会話と終了を確認し、別プロセスで起動回数が1から2に引き継がれた。公式YAYAで41回まで記録した平文・暗号化セーブも、それぞれOurinで42回、43回と更新し、各回の保存を別プロセスの公式YAYAで再読込した。新規セーブも公式YAYAで1回、2回と読み戻せた。日本語の名前・配列と初回更新前の元バイトも照合した。 | 通常のNARインストーラで同梱バルーンも導入し、起動・会話・メニュー・終了を表示した。現行・旧版のメニュー3件で日付の展開と、チェック画像9個・閉じるボタンの描画画素を確認した。公式セーブを引き継いだ4起動でも、起動・メニュー・終了の計12画面を照合した。 [作者配布](https://sspnormal.shillest.net/ghost.html) |
 | 9-1（Ｒポストと狛犬） | 里々で初回・通常起動、ダブルクリック、会話、終了の応答を確認。 `fill_desktop.dll` の赤・青・黄・リセットをmacOS向けに実装。 | 起動・メニューを表示。実辞書から一時デスクトップ窓の3色とリセットを確認。外部由来の要求でも直前の色を保持した。 |
 | LOBO 1.0.0 | 華和梨で起動・ダブルクリック・終了、別プロセスで再ロード。 | 起動時のキャラクター窓とバルーンを確認。 [配布NAR](https://github.com/Okuajub/pcPets/blob/508f130e/Ukagakas/LOBO/LOBO_1.0.0.nar) |
 | もす | KAGARIで起動・ダブルクリック・終了、別プロセスで再ロード。macOS版 `choice` を使った選択応答も確認。 | 起動時のキャラクター窓とバルーンを確認。 [作者配布](https://tatakinov.github.io/mosu/) |
@@ -96,3 +106,15 @@ NARの読み取り、展開、インストール、栞の選択、起動時の�
 表示テストの入口は `OurinTests/RealGhostDisplayTests`。OSで隔離して得た栞応答のUTF-8ファイルを用意する。作業ディレクトリ内のJSONに `ghostRoot`、`scriptPath`、`outputDirectory`、`eventID` を指定し、`TEST_RUNNER_OURIN_REAL_GHOST_DISPLAY_CASE` と使い捨て領域を指す `TEST_RUNNER_OURIN_TEST_BASE_DIR` を付けてXcodeから実行する。1件または配列を指定できる。`ghostArchive` を指定するとNARと同梱バルーンを通常のインストーラで導入する。別配布の専用バルーンは `TEST_RUNNER_OURIN_REAL_GHOST_BALLOON_NAR` を使う。`expectedGlyphColors` と `expectedInlineImages` は文字とインライン画像の描画画素を照合し、`expectedBalloonTextPattern` はスコープ0の表示文字列を正規表現で照合する。`boardMove.hit` に領域名と座標を指定すると着手前後の当たり判定を照合する。PNGと `display.json` には配布物の内容が含まれるため、検証機上に保存する。
 
 マンカラの実操作には [隔離ワーカー](../scripts/mancala_fixture.py) を使う。`/private/tmp/ourin-mancala-interaction.*` の新規ディレクトリへ `fixture.py` としてコピーし、`prepare --archive <公式NAR> --engine <検証済みAosora dylib>` を指定する。生成した `manifest.json` と `data` をそれぞれ `TEST_RUNNER_OURIN_MANCALA_INTERACTION_CASE` と `TEST_RUNNER_OURIN_TEST_BASE_DIR` に指定する。栞をロードする前に領域外の読み書き、実行形式ファイルの読み込み、別プロセスの実行と通信が拒否されることを検証する。
+
+### SSP_DOOM ver1.1（伺かDOOM）
+
+公開マトリクスの19作品とは別に、SSP 2.9.42/2.9.43 と YAYA Tc608-8 が対応した SSP_DOOM ver1.1 を、作者配布のアーカイブから隔離した作業フォルダへ展開して実アプリ（Release ビルド、arm64）で確認した。
+
+| 項目 | 確認結果 |
+|---|---|
+| 起動から描画まで | 内蔵YAYAで起動し、タイル版（16色）への方式切替（自分自身への `\![change,ghost]`）、シェル切替、58スコープの配置、ゲーム画面の描画まで進む。起動からゲーム開始まで約2.9秒。 |
+| 画面 | 8列×7行のタイルを、辞書が出力した同じフレームを別途描画した画像と比べて一致。ステータスバー（スコープ1の `surface5`）も表示。 |
+| 速度 | 1フレーム13,440個の `\i` を57ms周期で処理。詳細ログを有効にした状態で360フレームを平均17.58fps、フレーム間隔の中央値57ms（ゴースト側の設計値）。 |
+| `\![embedrestart]` | ゴーストは `basewareversion` が `ssp` の2.9.43以上のときだけ使う。Ourinは `ssp` を名乗らないため、実アプリでは従来の `\![raise]` 経路で動く。`embedrestart` 自体は単体テストで確認。 |
+| 未確認 | 実キーボードからの操作、バルーン版と256色タイル版、セーブ・ロード、メニュー、音。 |

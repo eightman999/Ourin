@@ -41,6 +41,10 @@ class CharacterViewModel: ObservableObject {
     // Surface compositing - overlay surfaces
     @Published var overlays: [SurfaceOverlay] = []
 
+    /// 「出してすぐ消える」SERIKO 上書きアニメーションをまとめて描くレイヤー。
+    /// 中身の更新は SwiftUI を通さないので、差し替え時にだけ通知が飛ぶ。
+    @Published var stampLayer: SerikoStampLayer?
+
     /// SERIKO move が一時的に適用する、キャラクター描画全体の相対位置。
     /// アニメーション終了またはサーフェス切替で原点へ戻る。
     @Published var serikoMoveOffset: CGPoint = .zero
@@ -1211,6 +1215,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         case playSound(String)
         case deferredCommand(() -> Void) // Deferred command to execute after script completes
         case embeddedEvent(event: String, references: [String], security: ShioriSecurityContext)
+        /// `\![embedrestart,...]`: 後続を捨て、イベントの結果を先頭から実行する。
+        case embedRestart(event: String, references: [String], security: ShioriSecurityContext)
     }
     /// The next unit is at the end of the front stack. Each appended unit crosses
     /// stacks at most once and releases its captures as soon as playback consumes it.
@@ -1263,7 +1269,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// Scoped to token emission; each queued event captures its source independently.
     private var emittedScriptSecurity: ShioriSecurityContext = .local
     private var quickMode: Bool = false
-    private var preciseBase: Date = Date()
+    /// `\__w[絶対時刻]` の基準。テストから読めるよう setter だけ private。
+    private(set) var preciseBase: Date = Date()
     private let defaultTypingInterval: TimeInterval = 0.1
     private var typingInterval: TimeInterval = 0.1
     /// `\![set,serikotalk,...]` は永続設定ではなく現在スクリプトだけの上書き。
@@ -1308,12 +1315,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     private var surfaceDefinitionSource: (shell: URL, text: String)?
     private var cachedSurfaceDefinitions: [Int: SerikoSurfaceDefinition] = [:]
     private var cachedSurfaceTable: SurfaceTable?
+    /// サーフェス定義を作り直すたびに進む。定義から派生したキャッシュの失効判定に使う。
+    private var cachedSurfaceDefinitionGeneration: UInt64 = 0
+    var surfaceDefinitionGeneration: UInt64 { surfaceDefinitionLock.withLock { cachedSurfaceDefinitionGeneration } }
     var parsedSurfaceDefs: [Int: SerikoSurfaceDefinition] {
         get { surfaceDefinitionLock.withLock { cachedSurfaceDefinitions } }
         set {
             surfaceDefinitionLock.withLock {
                 cachedSurfaceDefinitions = newValue
                 surfaceDefinitionSource = nil
+                cachedSurfaceDefinitionGeneration &+= 1
             }
         }
     }
@@ -1324,6 +1335,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             if surfaceDefinitionSource?.shell != shell || surfaceDefinitionSource?.text != content {
                 cachedSurfaceDefinitions = SerikoParser.parseSurfaces(content)
                 surfaceDefinitionSource = (shell, content)
+                cachedSurfaceDefinitionGeneration &+= 1
             }
             cachedSurfaceTable = table
         }
@@ -1353,6 +1365,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var serikoScaleFactorsByScope: [Int: [Int: CGPoint]] = [:] // scope -> animationID -> x/y multiplier
     /// PROPERTY の animation.num 用。実行開始時の scope とIDを保持する。
     var activeAnimationIDsByScope: [Int: Set<Int>] = [:]
+    /// 「出してすぐ消える」SERIKO 上書きアニメーションの合成状態（GhostManager+SerikoStamp）。
+    let serikoStamps = SerikoStampState()
     /// `bind+runonce` が完了した最終フレームを保持している animation ID。
     /// サーフェスまたは dressup が変わるまで表示を残すために使う。
     var persistentSerikoAnimationIDsByScope: [Int: Set<Int>] = [:]
@@ -1616,9 +1630,22 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             return activeIDs.sorted().map(String.init).joined(separator: ",")
         case "scaling":
             return propertyScopeScaling(for: scope)
+        case "rect":
+            // 窓の矩形を「左,上,右,下」で返す。座標は主画面の左上を原点とする下向きのスクリーン座標。
+            guard let frame = characterWindows[scope]?.frame else { return nil }
+            return Self.propertyRectValue(frame: frame,
+                                          primaryScreenHeight: NSScreen.screens.first?.frame.height ?? frame.maxY)
         default:
             return nil
         }
+    }
+
+    static func propertyRectValue(frame: CGRect, primaryScreenHeight: CGFloat) -> String {
+        let left = Int(frame.minX.rounded())
+        let top = Int((primaryScreenHeight - frame.maxY).rounded())
+        let right = left + Int(frame.width.rounded())
+        let bottom = top + Int(frame.height.rounded())
+        return "\(left),\(top),\(right),\(bottom)"
     }
 
     /// `currentghost.scope(ID).surface.num` / `animation.num` のSETを実ランタイムへ反映する。
@@ -2096,8 +2123,15 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             // 留まる経路があった。テスト時のみ副作用を避けるため明示的に無効化する。
             let enableAutoEvents = !GhostManager.isRunningUnderTests
             Log.info("[GhostManager] Starting EventBridge after OnBoot load (autoEvents=\(enableAutoEvents))")
-            DispatchQueue.main.async {
+            // SSP は basewareversion・OnNotifySelfInfo などの起動時通知を OnBoot より前に送り、
+            // ゴーストは OnBoot の中でその値（ベースウェア名、現在のシェル名など）を使う。
+            // 配送先の登録は済んでいるので、起動イベントの前にここで同期的に送る。
+            DispatchQueue.main.sync {
+                guard !self.didShutdown else { return }
                 self.startEventBridgeIfNeeded(enableAutoEvents: enableAutoEvents)
+                if let config = self.ghostConfig {
+                    self.sendInitializationNotifies(config: config)
+                }
             }
 
             // Request the boot script with a timeout; keep the already loaded surface visible meanwhile.
@@ -2152,12 +2186,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 Log.info("[GhostManager] OnBoot timed out (5s). EventBridge already running; keeping the current surface.")
             }
 
-            // Send initialization NOTIFYs after boot (windows and EventBridge exist)
-            if let config = self.ghostConfig {
-                DispatchQueue.main.async {
-                    self.sendInitializationNotifies(config: config)
-                    NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
-                }
+            // 起動スクリプトで作られた窓を含めて、窓ハンドルだけを通知し直す。
+            DispatchQueue.main.async {
+                guard !self.didShutdown else { return }
+                self.sendWindowHandleNotify()
+                NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
             }
         }
     }
@@ -3430,10 +3463,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 // パースだけで捨てず、後続テキストの音声合成状態へ反映する。
                 playbackQueue.append(.voiceCommand(args))
             case "!":
-                NSLog("[GhostManager] ! command with args: \(args)")
+                Log.debug("[GhostManager] ! command with args: \(args)")
                 let security = emittedScriptSecurity
                 if let first = args.first?.lowercased() {
-                    NSLog("[GhostManager] ! command first arg: \(first)")
                     if first == "raise" {
                         // \![raise,イベント名,Reference0,Reference1,...]
                         // raise は GET の返答スクリプトを現在のゴーストへ反映する。
@@ -3472,6 +3504,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         let eventName = args[1]
                         let refs = Array(args.dropFirst(2))
                         playbackQueue.append(.embeddedEvent(event: eventName, references: refs, security: security))
+                    } else if first == "embedrestart", args.count >= 2 {
+                        // \![embedrestart,event,ref0,ref1,...]（SSP 2.9.43）
+                        let eventName = args[1]
+                        let refs = Array(args.dropFirst(2))
+                        playbackQueue.append(.embedRestart(event: eventName, references: refs, security: security))
                     } else if first == "timerraise", args.count >= 4 {
                         // \![timerraise,ms,repeat,event,ref0,ref1,...]
                         let intervalMs = Int(args[1]) ?? 0
@@ -5277,6 +5314,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         while !didShutdown, generation == playbackGeneration {
             guard let unit = playbackQueue.popFirst() else {
                 isPlaying = false
+                flushSerikoStamps()
                 resetScriptScopedBalloonSettings()
                 // \e を含まないスクリプトの終端でもアンカー範囲を確定する。
                 finalizePendingAnchorIfNeeded()
@@ -5314,6 +5352,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 scheduleNext(after: typingInterval)
                 return
             case .startAnimation(let id, let wait):
+                if startSerikoStampIfPossible(id: id) {
+                    if wait { playbackQueue.prepend(.waitAnimation(id)) }
+                    continue
+                }
                 playAnimation(id: id, wait: false)
                 if wait {
                     playbackQueue.prepend(.waitAnimation(id))
@@ -5348,8 +5390,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 // Show the character window for this scope (遅延生成: 未作成スコープはここで生成)
                 if let window = ensureCharacterWindow(for: id) {
                     if characterViewModels[id]?.image != nil {
-                        window.orderFront(nil)
-                        Log.debug("[GhostManager] Ordered scope \(id) window to front")
+                        // 表示済みの窓は並べ替えない。スコープを替えるたびに前面へ出すと、
+                        // `\![set,zorder]` の指定を崩し、数十窓のゴーストでは毎フレームの負担になる。
+                        if !window.isVisible {
+                            window.orderFront(nil)
+                            Log.debug("[GhostManager] Ordered scope \(id) window to front")
+                        }
                     } else {
                         // \pN はスコープを選択するだけで、サーフェス未設定の空窓を
                         // 画面へ出してはならない。次の \sN が正常に読み込まれた時点で表示する。
@@ -5430,6 +5476,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 let target = preciseBase.addingTimeInterval(sec)
                 let now = Date()
                 let delay = max(0.0, target.timeIntervalSince(now))
+                flushSerikoStamps()
                 scheduleNext(after: delay)
                 return
             case .waitForAudio:
@@ -5470,9 +5517,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 }
                 return
             case .wait(let sec):
+                flushSerikoStamps()
                 scheduleNext(after: max(0.0, sec))
                 return
             case .waitAnimation(let animID):
+                if let remaining = serikoStampRemainingLifetime(id: animID, scope: currentScope) {
+                    // スタンプは完了通知を出さないので、消える時刻まで待つ。
+                    flushSerikoStamps()
+                    scheduleNext(after: remaining)
+                    return
+                }
                 // If the animation is currently active, set wait flag and pause processing.
                 // When the animation finishes, onAnimationFinished will resume playback.
                 if serikoExecutor.activeAnimations[animID] != nil {
@@ -5522,6 +5576,18 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 playbackQueue.removeAll()
                 executeEmbeddedEvent(event: event, references: references, security: security)
                 playbackQueue.append(contentsOf: followingPlayback)
+                continue
+            case .embedRestart(let event, let references, let security):
+                // SSP 2.9.43: それまでのスクリプトを捨て、イベントの結果を先頭から実行する。
+                // スクリプトの開始処理（バルーン初期化・履歴・OnTranslate・`\__w` の基準の
+                // 取り直し）は行わない。基準を引き継ぐので、フレームを連鎖させても
+                // `\__w[絶対時刻]` の刻みがずれない。メインスレッドは各フレームの待ちで空く。
+                // 結果が返されなかった場合は `\![embed]` と同じく、このタグの次から続ける。
+                let followingPlayback = playbackQueue
+                playbackQueue.removeAll()
+                if !executeEmbeddedEvent(event: event, references: references, security: security) {
+                    playbackQueue = followingPlayback
+                }
                 continue
             }
         }
@@ -5703,10 +5769,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     // MARK: - SHIORI Initialization NOTIFYs
 
-    func sendInitializationNotifies(config: GhostConfiguration) {
+    /// hwnd: Reference0 = キャラクター窓、Reference1 = バルーン窓（カンマ区切り）。
+    func sendWindowHandleNotify() {
         let bridge = EventBridge.shared
-
-        // hwnd: Reference0 = comma-separated character window handles
         let hwndValues = characterWindows.sorted(by: { $0.key < $1.key })
             .map { String($0.value.windowNumber) }
         let hwndRef0 = hwndValues.joined(separator: ",")
@@ -5717,6 +5782,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             "Reference0": hwndRef0,
             "Reference1": hwndRef1
         ], ignoreResponseScript: true)
+    }
+
+    func sendInitializationNotifies(config: GhostConfiguration) {
+        let bridge = EventBridge.shared
+
+        sendWindowHandleNotify()
 
         // uniqueid: Owned SSTPの照合に使用するため、推測可能なフォルダ名ではなく
         // 起動セッション固有のIDを通知する。

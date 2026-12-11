@@ -108,6 +108,9 @@ extension GhostManager {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.styleMask = [.borderless]
+        // SSP のキャラクター窓には OS の影が無い。影があると窓の縁に明るい線が出て、
+        // 複数スコープを隙間なく並べるシェルで境界が見える。
+        window.hasShadow = false
         window.ignoresMouseEvents = false
         // Ghost windows: above normal windows but below balloons
         // Use .statusBar (25) so ghosts are above normal apps but below popUpMenu (balloons)

@@ -1,26 +1,65 @@
 import Foundation
 
 enum Log {
-    static var verbose: Bool {
-        // Temporarily enabled for debugging backslash issue
-        return true
-        // Off by default; enable by setting defaults key "OurinVerboseLogging" = true
-        // return UserDefaults.standard.bool(forKey: "OurinVerboseLogging")
-    }
+    /// 詳細ログ。既定はオフで、`defaults write <bundle id> OurinVerboseLogging -bool true` で有効にする。
+    /// 1フレームに数万タグを流すゴースト（SSP_DOOM 等）では、タグごとの NSLog が
+    /// 再生時間の大半を占めるため、常時オンにはしない。
+    static var verbose: Bool { LogSettings.shared.verbose }
+
+    /// デバッグ出力が実際にどこかへ書かれるか。false の間は `debug` の引数を評価しない。
+    static var debugEnabled: Bool { LogSettings.shared.verbose || LogSettings.shared.fileLogging }
 
     static func info(_ message: String) {
         NSLog("%@", message)
         LogFileSink.shared.write(level: "INFO", message: message)
     }
 
-    static func debug(_ message: String) {
-        if verbose { NSLog("%@", message) }
-        LogFileSink.shared.write(level: "DEBUG", message: message)
+    /// 文字列補間は出力先がある時だけ評価する。
+    static func debug(_ message: @autoclosure () -> String) {
+        let settings = LogSettings.shared
+        let verbose = settings.verbose
+        guard verbose || settings.fileLogging else { return }
+        let text = message()
+        if verbose { NSLog("%@", text) }
+        LogFileSink.shared.write(level: "DEBUG", message: text)
     }
 
     static func error(_ message: String) {
         NSLog("%@", message)
         LogFileSink.shared.write(level: "ERROR", message: message)
+    }
+}
+
+/// ログ関連の UserDefaults を保持する。`UserDefaults` の参照は呼び出しごとに
+/// 辞書検索とロックを伴うため、変更通知で更新する値を読む。
+final class LogSettings {
+    static let shared = LogSettings()
+
+    private let lock = NSLock()
+    private var cachedVerbose = false
+    private var cachedFileLogging = false
+    private var observer: NSObjectProtocol?
+
+    var verbose: Bool { lock.withLock { cachedVerbose } }
+    var fileLogging: Bool { lock.withLock { cachedFileLogging } }
+
+    private init() {
+        reload()
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.reload()
+        }
+    }
+
+    func reload() {
+        let defaults = UserDefaults.standard
+        let verbose = defaults.bool(forKey: "OurinVerboseLogging")
+        let fileLogging = defaults.bool(forKey: "OurinEnableFileLogging")
+        lock.withLock {
+            cachedVerbose = verbose
+            cachedFileLogging = fileLogging
+        }
     }
 }
 
@@ -38,7 +77,7 @@ final class LogFileSink {
     /// "OurinEnableFileLogging" が true の場合のみファイルへ追記する。
     /// パスは "OurinLogOutputPath"、未設定時は既定の ~/Library/Logs/Ourin/ourin.log を使う。
     func write(level: String, message: String) {
-        guard UserDefaults.standard.bool(forKey: "OurinEnableFileLogging") else { return }
+        guard LogSettings.shared.fileLogging else { return }
 
         lock.lock()
         defer { lock.unlock() }

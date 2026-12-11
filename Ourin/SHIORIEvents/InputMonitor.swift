@@ -269,12 +269,17 @@ final class InputMonitor {
             }
             keyPressCounts[ev.keyCode] = count
 
+            // UKADOC: Reference0=キートップの文字, Reference1=Win32 仮想キーコード,
+            // Reference2=押しっぱなしカウント, Reference3=窓ID, Reference4=修飾キー（"ctrl,alt" 形式）。
             emitEvent(.OnKeyPress, refs: [
-                "characters": ev.charactersIgnoringModifiers ?? ev.characters ?? "",
-                "keyCode": String(ev.keyCode),
+                "characters": SspKeyMapping.keyTop(
+                    forKeyCode: ev.keyCode,
+                    charactersIgnoringModifiers: ev.charactersIgnoringModifiers ?? ev.characters
+                ),
+                "keyCode": SspKeyMapping.virtualKey(forKeyCode: ev.keyCode),
                 "keyRepeat": String(count),
                 "windowID": ev.window.map { String($0.windowNumber) } ?? "",
-                "modifiers": modifierString(for: ev)
+                "modifiers": SspKeyMapping.modifiers(ev.modifierFlags)
             ], additionalParams: ["modifiers": modifierString(for: ev)])
         } else if ev.type == .keyUp {
             keyPressCounts.removeValue(forKey: ev.keyCode)

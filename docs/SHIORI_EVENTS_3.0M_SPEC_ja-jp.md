@@ -64,7 +64,8 @@
 ### 4.2 入力（キーボード/マウス）
 | Event | トリガ | パラメータ例 |
 |---|---|---|
-| `OnKeyDown`/`OnKeyUp`/`OnKeyPress` | `NSEvent`（key） | `keyCode`（US 仮想キー）, `characters`, `modifierFlags` |
+| `OnKeyDown`/`OnKeyUp` | `NSEvent`（key） | `keyCode`（US 仮想キー）, `characters`, `modifierFlags` |
+| `OnKeyPress` | `NSEvent`（keyDown） | UKADOC どおり: Reference0=UKADOC「キー名一覧」の名前（`return`/`escape`/矢印/`f1`〜`f20` など、英字は小文字。名前の無いキーは仮想キーコードの数値）, Reference1=Win32 仮想キーコード, Reference2=押しっぱなしカウント, Reference3=窓ID, Reference4=修飾キー（`shift,ctrl,alt` のカンマ区切り） |
 | `OnMouseDown`/`OnMouseUp`/`OnMouseMove`/`OnMouseWheel` | `NSEvent`（mouse/scroll） | `screenX/Y`（左下原点）, `button`, `delta` |
 
 ### 4.3 ドラッグ＆ドロップ

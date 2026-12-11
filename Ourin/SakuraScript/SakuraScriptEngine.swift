@@ -165,7 +165,15 @@ public final class SakuraScriptEngine {
     func parse(script: String, expandEnvironment: Bool = true) -> [Token] {
         var tokens: [Token] = []
         var buffer = ""
-        let chars = Array(script)
+        // 先頭に続く単純なタグは UTF-8 のまま読み、残りだけを文字単位の解析へ回す。
+        let simplePrefixLength = Self.scanSimpleTagPrefix(of: script, into: &tokens)
+        let chars: [Character]
+        if simplePrefixLength == 0 {
+            chars = Array(script)
+        } else {
+            let utf8 = script.utf8
+            chars = Array(script[utf8.index(utf8.startIndex, offsetBy: simplePrefixLength)...])
+        }
         var i = 0
 
         func flush() {
@@ -620,6 +628,47 @@ public final class SakuraScriptEngine {
         flush()
         let merged = Self.mergeChoiceQueueRanges(tokens)
         return Self.resolveScriptLabelJumps(merged)
+    }
+
+    /// スクリプト先頭に続く `\i[数字]`・`\p[数字]`・`\0`・`\1`・`\h`・`\u` を読み取り、
+    /// 読み進めた UTF-8 バイト数を返す。
+    ///
+    /// 1 フレームに 1 万個を超える `\i[ID]` を送るゴースト（SSP_DOOM）では、スクリプトの
+    /// ほぼ全体がこの形になる。文字（書記素）単位の配列を作って 1 文字ずつ比べる汎用の解析は
+    /// 100KB のスクリプトに数十ミリ秒かかるため、形が決まっている部分だけ先に処理する。
+    /// 生成するトークンは汎用の解析と同じ。少しでも形が違えば、その位置から汎用の解析に任せる。
+    private static func scanSimpleTagPrefix(of script: String, into tokens: inout [Token]) -> Int {
+        let consumed = script.utf8.withContiguousStorageIfAvailable { bytes -> Int in
+            let count = bytes.count
+            var i = 0
+            scan: while i + 1 < count, bytes[i] == 0x5C { // "\"
+                switch bytes[i + 1] {
+                case 0x30, 0x68: // \0 \h
+                    tokens.append(.scope(0))
+                    i += 2
+                case 0x31, 0x75: // \1 \u
+                    tokens.append(.scope(1))
+                    i += 2
+                case 0x69, 0x70: // \i[数字] \p[数字]
+                    var j = i + 2
+                    guard j < count, bytes[j] == 0x5B else { break scan } // "["
+                    j += 1
+                    let digitsStart = j
+                    var value = 0
+                    while j < count, bytes[j] >= 0x30, bytes[j] <= 0x39, j - digitsStart < 9 {
+                        value = value * 10 + Int(bytes[j] - 0x30)
+                        j += 1
+                    }
+                    guard j > digitsStart, j < count, bytes[j] == 0x5D else { break scan } // "]"
+                    tokens.append(bytes[i + 1] == 0x69 ? .animation(value, wait: false) : .scope(value))
+                    i = j + 1
+                default:
+                    break scan
+                }
+            }
+            return i
+        }
+        return consumed ?? 0
     }
 
     // Note: Do not attempt to auto-normalize scripts; adhere to UKADOC.

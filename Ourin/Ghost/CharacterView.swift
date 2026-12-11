@@ -132,6 +132,14 @@ struct CharacterView: View {
                     }
                 }
 
+                // 「出してすぐ消える」SERIKO 上書きアニメーションの合成レイヤー。
+                // 画素の更新は CALayer へ直接行い、このビューの再評価を伴わない。
+                if let stampLayer = viewModel.stampLayer {
+                    SerikoStampLayerView(stampLayer: stampLayer)
+                        .frame(width: CGFloat(stampLayer.width), height: CGFloat(stampLayer.height))
+                        .allowsHitTesting(false)
+                }
+
                 // Dressup parts (sorted by Z-order)
                 ForEach(viewModel.dressupParts.sorted { $0.zOrder < $1.zOrder }) { part in
                     DressupPartView(part: part)
@@ -277,6 +285,10 @@ final class CharacterHitTestingHostingView: NSHostingView<CharacterView> {
 
         let destination = CGRect(origin: .zero, size: baseImage.size)
         if image(baseImage, isVisibleAt: point, destination: destination, alpha: 1.0) {
+            return true
+        }
+
+        if viewModel.stampLayer?.isVisible(at: point) == true {
             return true
         }
 

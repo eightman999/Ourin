@@ -10,6 +10,7 @@ ukadoc（`/manual/list_sakura_script.html`）と `GhostManager` の現行ラン�
 
 1. **イベント連携のギャップ（高）**  
    - `\![embed,event,...]` インラインイベント埋め込み  
+   - `\![embedrestart,event,...]`（SSP 2.9.43）残りのスクリプトを捨て、イベントの応答を先頭から続けて実行  
    - `\![timerraise,ms,repeat,event,...]` 遅延／繰り返しイベント発火  
    - ステータス: **本アップデートで実装済み**
 

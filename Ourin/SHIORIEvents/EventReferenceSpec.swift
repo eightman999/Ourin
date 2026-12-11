@@ -158,8 +158,10 @@ public enum EventReferenceTable {
         .init(id: "OnAnchorEnter", references: ["label", "anchorID", "extInfo"], category: "ui"),
 
         // MARK: - シェル / サーフェス
-        .init(id: "OnShellChanging", references: ["prevShellName", "newShellName"], category: "shell"),
-        .init(id: "OnShellChanged", references: ["prevShellName", "newShellName"], category: "shell"),
+        // UKADOC: OnShellChanging R0=切り替わるシェル名, R1=(SSP)切り替わる前のシェル名, R2=(SSP)切り替わるシェルのパス。
+        .init(id: "OnShellChanging", references: ["newShellName", "prevShellName", "newShellPath"], category: "shell"),
+        // UKADOC: OnShellChanged R0=現在のシェル名, R1=(SSP)現在のゴースト名, R2=(SSP)現在のシェルのパス。
+        .init(id: "OnShellChanged", references: ["shellName", "ghostName", "shellPath"], category: "shell"),
         .init(id: "OnSurfaceChange", references: ["sakuraSurface", "keroSurface", "changedScope"], category: "shell"),
         // UKADOC: R0=ghost name, R1=sakura name, R2=changed scope/window,
         // R3=new surface ID, R4=old surface ID, R5=new surface rectangle.
