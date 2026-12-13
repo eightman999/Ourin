@@ -5,6 +5,7 @@
 #include "AST.hpp"
 #include "Value.hpp"
 #include <map>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <functional>
@@ -93,6 +94,11 @@ public:
     
     // Execute system command
     virtual nlohmann::json executeCommand(const std::string& command, bool wait) = 0;
+    // EXECUTE / EXECUTE_WAIT は常にこの経路でホストへ委ねる。
+    virtual nlohmann::json executeCommandWithArguments(const std::string& command, bool wait, const std::string& arguments) {
+        if (!arguments.empty()) return {{"ok", false}, {"status", 501}};
+        return executeCommand(command, wait);
+    }
     
     // Plugin/SAORI operations
     virtual nlohmann::json pluginOperation(const std::string& op, const nlohmann::json& params) = 0;
@@ -174,6 +180,16 @@ public:
     // Check if a function is registered
     bool hasFunction(const std::string& name) const;
 
+    // YAYA の fncdepth: ユーザー関数の呼び出しの深さの上限（yaya-shiori の CCallLimit）。
+    // 既定 32、0 は無制限、0 以外で 2 未満は 2。超えた呼び出しは本体を実行せずに空を返す。
+    static constexpr int DEFAULT_FUNCTION_DEPTH = 32;
+    // ホスト（YayaCore）だけが呼ぶ内部関数の名前。辞書の識別子には \x01 を書けない。
+    static constexpr const char* kUnconfiguredPersistenceRestore = "\x01ourin.restore-unconfigured-variables";
+    void setMaxFunctionDepth(int depth) {
+        maxFunctionDepth_ = depth < 0 ? DEFAULT_FUNCTION_DEPTH : (depth == 1 ? 2 : depth);
+    }
+    int maxFunctionDepth() const { return maxFunctionDepth_; }
+
     // Set the ghost root path used to anchor relative persistence/DICLOAD paths.
     void setGhostRootPath(const std::string& path) { ghostRootPath_ = path; }
     // An embedded SAORI can read its own package and use shadow copies of
@@ -183,6 +199,7 @@ public:
         hostedRoot_ = std::move(root);
         hostedFiles_ = std::move(files);
     }
+    void setSaveFilePath(const std::string& path) { saveFilePath_ = path; }
     std::string getGhostRootPath() const { return ghostRootPath_; }
 
     void configureDefaultPersistence(bool autoSave, bool encodedSave, std::string saveCharset,
@@ -233,6 +250,14 @@ private:
     // FCHARSET で設定するテキストファイルの既定文字コード。
     // 0=Shift_JIS/CP932、1=UTF-8、127=OS既定（macOSではUTF-8として扱う）。
     int fileCharset_ = 1;
+    // FOPEN で開いたファイル（YAYA はファイル名で識別する）。VM ごとに持つので、unload で
+    // VM を作り直すと開いていたファイルはすべて閉じる。キーは解決済みのフルパス。
+    struct YayaOpenFile {
+        std::unique_ptr<std::fstream> stream;
+        bool binary = false;
+        bool firstLine = true;
+    };
+    std::map<std::string, YayaOpenFile> openFiles_;
 
     // SHIORI reference values
     std::vector<Value> references_;
@@ -240,6 +265,7 @@ private:
     // Persistence/settings (Phase 7)
     std::string hostedRoot_;
     std::map<std::string, std::string> hostedFiles_;
+    std::string saveFilePath_; // Host-provided module load path, independent of basepath.
     std::string ghostRootPath_;                          // base dir for SAVEVAR/RESTOREVAR/DICLOAD
     std::map<std::string, Value> settings_;              // GETSETTING/SETSETTING store
     std::vector<std::string> tempVarNames_;              // SHIORI3FW.RegisterTempVar (not persisted)
@@ -252,6 +278,8 @@ private:
     std::string configuredSavePath_;
     std::string legacyDefaultSavePath_;
     bool hasSaveConfiguration_ = false;
+    // 保存設定の無いロードで、ホストの要求により既定の変数ファイルを使うか。
+    bool unconfiguredPersistence_ = false;
     bool defaultSaveBlocked_ = false;
     std::string defaultVariablePath() const;
     std::string variableFilePath(const std::string& name) const;
@@ -293,10 +321,14 @@ private:
     // RE_OPTION で設定する正規表現オプション（bit0: icase, bit1: multiline）
     int reOptions_ = 0;
 
-    // 再帰深度制限（無限ループ防止）
+    // 再帰深度制限（無限ループ防止）。fncdepth が無制限でもこれは超えない。
     int recursion_depth_ = 0;
     // The native evaluator consumes stack for both expressions and calls.
     static constexpr int MAX_RECURSION_DEPTH = 128;
+
+    // 実行中のユーザー関数の深さと、その上限（fncdepth）。
+    int functionDepth_ = 0;
+    int maxFunctionDepth_ = DEFAULT_FUNCTION_DEPTH;
 
     // 実行タイムアウト（無限ループ防止）
     std::chrono::steady_clock::time_point execution_start_time_;
@@ -351,6 +383,7 @@ private:
 
     Value binaryOp(int opcode, const Value& left, const Value& right);
     Value execCall(const AST::CallNode* call, bool wantResult);
+    Value assignNestedElement(const AST::Node* lhs, int kind, Value rhs, bool wantResult);
     Value execAssignFamily(const AST::CallNode* call, int kind, bool wantResult);
     Value execArrayAccess(const AST::ArrayAccessNode* access);
     bool execBool(const AST::Node* node);
@@ -384,6 +417,7 @@ private:
     struct ExecState {
         std::vector<LocalVariables> localScopes;
         int recursionDepth = 0;
+        int functionDepth = 0;
         std::chrono::steady_clock::time_point executionStart;
         std::vector<std::string> embeddedHistory;
         std::vector<std::vector<ReferenceArgument>> pendingReferenceArguments;

@@ -184,6 +184,12 @@ extension GhostManager {
             rememberBalloonSelection(selected)
             return true
         }
+        // Preserve the published base/balloon/ghost-relative path resolution.
+        // Explicit and saved user selections remain authoritative above it.
+        if let config = ghostConfig,
+           let base = sharedDirectory?.deletingLastPathComponent() ?? (try? OurinPaths.baseDirectory()),
+           let directory = Self.configuredBalloonDirectory(for: config, ghostURL: ghostURL, baseDirectory: base),
+           activateBalloonDirectory(directory) { return true }
         let settings = [ghostConfig?.recommendedBalloonPath, ghostConfig?.recommendedBalloon,
                         ghostConfig?.defaultBalloonPath, ghostConfig?.balloon]
         for identifier in settings.compactMap({ $0 }) {

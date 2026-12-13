@@ -5,6 +5,7 @@ Source checksums and dependency versions are recorded in Cargo.lock.
 See COPYING, COPYING.LGPL2, COPYING_GLIB, CREDITS.TXT and AUTHORS.TXT.
 Local macOS adjustments in prepare.py use the portable cache fallback if the
 system cache line query fails, pass each target architecture to the CMake
-and QEMU host probes, check the result and correct Cargo's source tracking.
+and QEMU host probes, check the result, use MAP_JIT on Intel Macs and
+correct Cargo source tracking.
 This local build is for compatibility testing. Review licensing, source
 distribution and code signing before distributing any derived binaries.

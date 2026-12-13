@@ -79,7 +79,7 @@ compatibility limits.
 | Function | Description | Example |
 |----------|-------------|---------|
 | `IARRAY()` | Create empty array | `IARRAY()` → `[]` |
-| `ARRAYSIZE(arr)` | Get array size | `ARRAYSIZE(arr)` → `3` |
+| `ARRAYSIZE(arr)` | Get array size (a string counts its simple-array elements, using the variable's delimiter) | `ARRAYSIZE(arr)` → `3`, `ARRAYSIZE("a,b")` → `2` |
 | `SPLIT(str, delim)` | Split string to array | `SPLIT("a,b", ",")` → `["a","b"]` |
 | `ASEARCH(key, values...)` | First matching index, or -1. The older Ourin form `ASEARCH(arr, key)` is also supported. | `ASEARCH("b", ("a", "b"))` → `1` |
 | `ASEARCHEX(key, values...)` | Array of all matching indices. The older Ourin form `ASEARCHEX(arr, key, start)` still returns the first index from start. | `ASEARCHEX("b", ("a", "b", "b"))` → `[1, 2]` |
@@ -148,19 +148,19 @@ Function declaration notes:
 | `GETSECCOUNT()` | Get seconds since epoch | `GETSECCOUNT()` | ✅ Working |
 | `GETENV(name)` | Get environment variable | `GETENV("PATH")` | ✅ Working |
 | `GETMEMINFO()` | Get host memory info `[load,totalPhys,availPhys,totalVirtual,availVirtual]` | `GETMEMINFO()` | ✅ Working |
-| `EXECUTE(cmd)` | Execute system command (non-blocking) | `EXECUTE("echo test")` → `1` | ✅ Working |
-| `EXECUTE_WAIT(cmd)` | Execute and wait for completion | `EXECUTE_WAIT("ls")` → exit code | ✅ Working |
+| `EXECUTE(cmd[, args])` | Delegate to the host (no shell; user confirmation / per-ghost allowlist) | `EXECUTE("https://example.com")` → `1` if run, `0` if denied/pending | ✅ Working |
+| `EXECUTE_WAIT(cmd[, args])` | Delegate to the host and wait (no shell) | `EXECUTE_WAIT("/usr/bin/true")` → exit code, `-1` if denied/pending | ✅ Working |
 | `SLEEP(ms)` | Sleep for milliseconds | `SLEEP(1000)` | ✅ Working |
 | `READFMO(name)` | Read Forged Memory Object through host IPC | `READFMO("name")` | ✅ Working |
 | `SETTAMAHWND(hwnd)` | Store the logical TAMA window identifier (`tama.hwnd`) | `SETTAMAHWND(0)` | ✅ macOS-compatible |
 
 **Example Usage**:
 ```yaya
-// Execute command and wait
-_result = EXECUTE_WAIT("ls -l")
+// Execute and wait (the host asks the user the first time; no shell is used)
+_result = EXECUTE_WAIT("/bin/ls", "-l")
 
 // Execute in background
-EXECUTE("open -a Safari")
+EXECUTE("open", "-a Safari")
 
 // Delay execution
 SLEEP(1000)  // Wait 1 second
@@ -267,8 +267,8 @@ Regex functions implemented via C++ `std::regex` (ECMAScript syntax).
 | `LSO()` | Last selected parallel option index | `LSO()` → index or `-1` |
 | `LICENSE()` | Get license info | `LICENSE()` → license text |
 | `TRANSLATE(str, from, to)` | tr-style character-set mapping (upstream-compatible: `-` ranges, `\` escapes, delete mode when `to` empty; real since 2026-07-05) | `TRANSLATE("abc","ab","xy")` → `"xyc"` |
-| `GETDELIM()` | Get the default array delimiter | `GETDELIM()` → `","` |
-| `SETDELIM(delim)` | Set the default array delimiter | `SETDELIM(",")` → `1` |
+| `GETDELIM(var)` | Get the simple-array delimiter of a variable (default `,`) | `GETDELIM(_s)` → `","` |
+| `SETDELIM(var, delim)` | Set the simple-array delimiter of a variable (used by `var[i]`, `var[i] = x`, `ARRAYSIZE(var)`) | `SETDELIM(_s, "#")` |
 | `GETSETTING(key)` | Get setting value | `GETSETTING("key")` → stored value |
 | `SETSETTING(key, val)` | Set setting | `SETSETTING("k", "v")` → `1` |
 | `GETLASTERROR()` | Get last error code | `GETLASTERROR()` → `0` |

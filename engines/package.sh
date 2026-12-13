@@ -110,7 +110,13 @@ then
   bash "$ROOT/engines/kawari/build.sh" "$KAWARI" --arch universal2
 fi
 additional_libraries+=("$KAWARI/libkawari_shiori.dylib")
-for library in "$OUTPUT/"*.dylib "${additional_libraries[@]}"; do
+embedded_libraries=()
+for library in "$OUTPUT/"*.dylib "$KAWARI/libkawari_shiori.dylib" "${additional_libraries[@]}"; do
+  # Per-architecture intermediates are not embedded; only the Universal2 dylibs are.
+  case "$library" in *.arm64.dylib|*.x86_64.dylib) continue ;; esac
+  embedded_libraries+=("$library")
+done
+for library in "${embedded_libraries[@]}"; do
   engine_architectures="$(lipo -archs "$library")"
   for required_architecture in arm64 x86_64; do
     case " $engine_architectures " in
@@ -131,15 +137,23 @@ mkdir -p "$DEST" "$NOTICES" "$METADATA" "$HELPERS"
 guide="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/UserGuide"
 mkdir -p "$guide"
 cp "$ROOT/docs/html/USER_GUIDE_ja-jp.html" "$ROOT/docs/html/USER_GUIDE_en-us.html" "$guide/"
-for library in "$OUTPUT/"*.dylib "${additional_libraries[@]}"; do
+for library in "${embedded_libraries[@]}"; do
   cp "$library" "$DEST/"
   if [[ "${CODE_SIGNING_ALLOWED:-YES}" != NO ]]; then
     codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$DEST/$(basename "$library")"
   fi
 done
-cp "$OUTPUT/"*.plist "$METADATA/"
-for library in "${additional_libraries[@]}"; do cp "$library.plist" "$METADATA/"; done
+for metadata in "$OUTPUT/"*.plist "$KAWARI/libkawari_shiori.dylib.plist"; do
+  cp "$metadata" "$METADATA/"
+  # Remove only obsolete sidecars created by this phase in prior local builds.
+  rm -f "$DEST/$(basename "$metadata")"
+done
+for library in "${additional_libraries[@]}"; do
+  cp "$library.plist" "$METADATA/"
+  rm -f "$DEST/$(basename "$library").plist"
+done
 cp "$OUTPUT/"LICENSE* "$NOTICES/"
+cp "$KAWARI/"LICENSE* "$NOTICES/"
 cp "$ADDITIONAL/"LICENSE* "$NOTICES/"
 cp "$KAWARI/LICENSE.kawari" "$KAWARI/LICENSE.uka_regexp" "$NOTICES/"
 cp "$KAWARI/UPSTREAM.json" "$NOTICES/kawari-UPSTREAM.json"

@@ -216,6 +216,12 @@ final class YayaCoreLineHarness {
         ])
     }
 
+    /// 参照を明示して渡す呼び出し用（YayaEmbeddedElementTests）。既定値を持たせると
+    /// `request(id:)` が refs 版と曖昧になるため、引数は必須にする。
+    func request(id: String, references: [String]) throws -> [String: Any] {
+        try request(id: id, refs: references)
+    }
+
     func reply(_ saoriResponse: String) throws -> [String: Any] {
         try exchange("host reply", ["ok": true, "response": saoriResponse])
     }

@@ -60,40 +60,29 @@ struct ShioriStatusUIStateTests {
     @Test func openingFlagsRequireVisibleOwnedWindowsAndClearOnClose() {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/Ourin-OpeningStatus-\(UUID().uuidString)"))
         defer { _ = manager.shutdown() }
-        let input = NSAlert(), communicate = NSAlert(), choices = NSAlert()
+        let input = ModelessInputDialog(id: "status-probe", alert: NSAlert())
+        let communicate = NSAlert(), choices = NSAlert()
         let teach = window(), dialog = window()
-        defer { input.window.orderOut(nil); communicate.window.orderOut(nil); choices.window.orderOut(nil); dialog.close() }
-        manager.activeInputAlert = input; manager.activeCommunicateAlert = communicate; manager.activeChoiceAlert = choices
+        defer { input.dismiss(); communicate.window.orderOut(nil); choices.window.orderOut(nil); dialog.close() }
+        manager.activeInputDialogs = [input]; manager.activeCommunicateAlert = communicate; manager.activeChoiceAlert = choices
         manager.utilityWindows["teachbox"] = teach; manager.activeSystemDialogWindow = dialog
         #expect(manager.shioriStatusFlags().isEmpty)
-        input.window.orderFront(nil); communicate.window.orderFront(nil)
+        input.present(timeoutMs: nil) { _ in true }; communicate.window.orderFront(nil)
         teach.orderFront(nil); dialog.orderFront(nil); choices.window.orderFront(nil)
         #expect(manager.shioriStatusFlags().contains("opening(communicate/input/teach/dialog)"))
         #expect(manager.shioriStatusFlags().contains("choosing"))
-        input.window.orderOut(nil); communicate.window.orderOut(nil)
+        input.alert.window.orderOut(nil); communicate.window.orderOut(nil)
         teach.orderOut(nil); dialog.orderOut(nil); choices.window.orderOut(nil)
         #expect(manager.shioriStatusFlags().isEmpty) // stale references are not a displayed dialog
     }
 
-    @Test func realInputModalReportsOpeningThenClearsIt() {
+    @Test func realModelessInputReportsOpeningThenClearsIt() {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/Ourin-LiveInputStatus-\(UUID().uuidString)"))
         defer { _ = manager.shutdown() }
-        var observed = false
-        let deadline = ProcessInfo.processInfo.systemUptime + 3
-        let inspector = Timer(timeInterval: 0.02, repeats: true) { timer in
-            if manager.activeInputAlert?.window.isVisible == true {
-                observed = manager.shioriStatusFlags().contains("opening(input)")
-                _ = manager.closeInputDialog(id: "status-probe")
-                timer.invalidate()
-            } else if ProcessInfo.processInfo.systemUptime >= deadline {
-                NSApp.abortModal(); timer.invalidate()
-            }
-        }
-        RunLoop.main.add(inspector, forMode: .common)
-        RunLoop.main.add(inspector, forMode: .modalPanel)
-        defer { inspector.invalidate() }
         manager.showInputBoxDialog(id: "status-probe", timeoutMs: 2500, initialText: "test")
-        #expect(observed)
+        #expect(manager.activeInputDialogs.contains(where: { $0.isOpen && $0.alert.window.isVisible }))
+        #expect(manager.shioriStatusFlags().contains("opening(input)"))
+        #expect(manager.closeInputDialog(id: "status-probe"))
         #expect(!manager.shioriStatusFlags().contains(where: { $0.hasPrefix("opening(") }))
     }
 

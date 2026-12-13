@@ -19,6 +19,7 @@ struct RishuProxyTests {
         let (root, context) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         #expect(ShioriRuntimeFactory.kind(for: context.moduleName) == .rishu)
+        #expect(ShioriRuntimeFactory.kind(for: context.moduleName, ghostRoot: context.ghostRoot) == .rishu)
         let runtime = try #require(ShioriRuntimeFactory.makeRuntime(context: context))
         defer { runtime.unload() }
         #expect(runtime.load(context: context))

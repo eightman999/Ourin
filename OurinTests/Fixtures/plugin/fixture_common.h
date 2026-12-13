@@ -123,6 +123,7 @@ static const unsigned char *ourin_fixture_response_with_value(
     return out;
 }
 
+// Match the host contract: consume the owned path and return nonzero on success.
 #define OURIN_FIXTURE_DECLARE_LIFECYCLE() \
     OURIN_FIXTURE_EXPORT int OURIN_FIXTURE_SYMBOL(load)(const char *plugin_dir_utf8) { \
         free((void *)plugin_dir_utf8); \

@@ -4,6 +4,19 @@
 
 Updated: 2026-10-30. This contract describes the development implementation, not support in previously published binaries.
 
+## Selecting a macOS module
+
+Keep the Windows `shiori` entry and explicitly select a macOS module in `descript.txt`:
+
+```text
+shiori,yaya.dll
+shiori.macos,native/libyaya.dylib
+```
+
+A nonempty `shiori.macos` takes precedence during both startup and reload. Paths are relative to `ghost/master`; Windows backslash separators are accepted. Even names such as `yaya` use the explicitly selected native file, rather than a bundled helper. An empty value uses the existing `shiori` rule; a missing explicit file fails to load. Paths that leave `ghost/master` (absolute paths, `..`, or symbolic links pointing outside the ghost) are rejected. The dictionary directory is the selected module's parent. The selected module must follow one of the ABI contracts below.
+
+For automatic selection of a bundled compatibility engine or an installed SHIORI engine plugin, retain the original `shiori` without adding `shiori.macos`. See [additional engines](ADDITIONAL_SHIORI_ja-jp.md) and [SHIORI engine plugins (Japanese)](SHIORI_ENGINE_PLUGINS_ja-jp.md) for setup and limitations.
+
 ## Declaration
 
 For macOS `.bundle` / `.plugin` modules, set `OurinShioriABI` in `Contents/Info.plist`. For standalone libraries, append `.plist` to the library filename and place that file beside it (for example, `engine.dylib.plist`).
@@ -26,6 +39,8 @@ The `long` in `ukagaka-long` is a 64-bit integer on macOS. `kagari` is the KAGAR
 
 Without a declaration, the loader accepts the Ourin ABI exporting `shiori_request` and the dedicated KAGARI/Aosora prefixes. YAYA's multi-instance API requires an explicit `yaya` declaration. An unprefixed `request` is rejected rather than having its signature guessed. Unknown values also cause a load error.
 
+`aosora` uses `aosora_load` / `aosora_request` / `aosora_unload`. Instance IDs are 64-bit; zero means load failure. Input/response ownership matches `ukagaka-*`. See [optional setup and real-ghost verification (Japanese)](compatibility-corpus/aosora.md). Source-derived Aosora is not bundled in the standard release.
+
 ## Symbols and ownership
 
 For `ourin` / `ukagaka-*`, the loader prefers `loadu`, searching `shiori_loadu`, `loadu`, `shiori_load`, then `load`. Requests use `shiori_request` / `request`; unloading uses `shiori_unloadu` / `unloadu` / `shiori_unload` / `unload`. These contracts permit missing load/unload functions. If a present load function returns failure, the module load fails.
@@ -39,7 +54,7 @@ For `ourin` / `ukagaka-*`, the loader prefers `loadu`, searching `shiori_loadu`,
 
 ## Dictionary directory and process
 
-The executable library location and the directory passed to load are separate values. Ghost startup derives the dictionary directory from `ghostRoot` and the original relative `shiori` path, passing UTF-8 with a trailing `/`. Omitting `loadDirectory` from the standalone loader API uses the library's parent directory.
+The executable library location and the directory passed to load are separate values. An explicit `shiori.macos` uses the selected module's parent as the dictionary directory. For an installed plugin, ghost startup derives the dictionary directory from `ghostRoot` and the original relative `shiori` path; it does not use the plugin's installation directory. Existing paths are resolved without regard to case. Load receives the directory as UTF-8 with a trailing `/`, including when only `load` is exported. ACP/Shift_JIS-only path loaders require a wrapper. Omitting `loadDirectory` from the standalone loader API uses the library's parent directory.
 
 The app and XPC service share `NativeShioriModule`. Failure to connect or load under the default XPC isolation does not automatically fall back to loading in the app process. The existing adapter handles SHIORI/2.x conversion. ABI support alone does not establish compatibility with an individual engine or dictionary.
 
@@ -50,5 +65,3 @@ The app and XPC service share `NativeShioriModule`. Failure to connect or load u
 The YAYA C fixture returns IDs above the 32-bit range and checks independent dictionaries, continuing one after unloading the other, and rejecting instance zero, directly and through XPC. See `YayaEngineTests` and `engines/yaya/README.md` for the official engine checks.
 
 Translation: Codex. Japanese/English content comparison: 2026-10-30. Consult the individual verification reports for execution results.
-
-The path is UTF-8 even when only `load` is exported. ACP/Shift_JIS-only path loaders require a wrapper. KAGARI’s instance-ID POSIX API is declared with `OurinShioriABI` = `kagari`.

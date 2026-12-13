@@ -26,5 +26,8 @@ stdoutはJSON Lines専用、上流の診断出力はstderrです。1 helper proc
 - 要求の `operation` は `open`、`execute`、`close` のいずれかです。`module` は辞書位置からの相対名、`arguments` は空文字も保持する文字列配列、`local` は里々側のローカル判定です。
 - ホストは `status` を返します。200 の場合は `result` と `values` を添えます。疎な `ValueN` の空きは空文字になります。
 - Ourin では元の SHIORI 要求と SAORI の両方がローカルの場合だけ実行します。里々から YAYA の SAORI を使う場合は内蔵 YAYA で辞書を処理します。シェルのバルーン位置調整は一時コピーに限定し、配布された `descript.txt` を上書きしません。
+UTF-8辞書の先頭BOMを読み飛ばし、CP932で表現できない文字は上流と同じく空白へ変換します。Unicodeを完全に保持する実装ではありません。不正な文字列は変換エラーとして扱い、辞書ファイル自体は書き換えません。
+
+ビルド後の回帰検証は、リポジトリルートで `python3 -m unittest discover -s satori_core/tests -p 'test_encoding.py' -v` を実行します。
 
 上流情報とローカル変更は[UPSTREAM.md](UPSTREAM.md)と[PATCHES.md](PATCHES.md)を参照してください。

@@ -10,7 +10,7 @@ python3 engines/aosora/build.py
 
 上流revision・SHA256を `UPSTREAM.json` に固定します。`--archive` / `--cache` / `--output` で取得済みarchive・cache・出力先を指定できます。archiveのWindows SSP treeや配布ghostは展開・同梱せず、interpreter/POSIX entry/jsoncpp/通知だけを使用します。
 
-POSIX ABIは `aosora_load(char*, long) -> long instanceId`、`aosora_request(long instanceId, char*, long*) -> char*`、`aosora_unload(long)`。公開bufferはmalloc/freeで所有権を移し、instance IDは正のC longです。元の `SaveData::Save` が呼ばれるよう、Windows側と同じくinstance破棄前に `Shiori::Unload()` を実行します。最上位スクリプトのスタックも子フレームと同じ初期値を使います。初期化されていなかったループ状態で処理が途中終了すると、後続の関数定義が登録されず、実ゴーストの起動・終了でエラーが発生しました。
+POSIX ABIは `aosora_load(char*, long) -> long instanceId`、`aosora_request(long instanceId, char*, long*) -> char*`、`aosora_unload(long)`。公開bufferはmalloc/freeで所有権を移し、instance IDは正のC longです。元の `SaveData::Save` が呼ばれるよう、Windows側と同じくinstance破棄前に `Shiori::Unload()` を実行します。最上位スクリプトのスタックも子フレームと同じ初期値を使います。初期化されていなかったループ状態で処理が途中終了すると、後続の関数定義が登録されず、実ゴーストの起動・終了でエラーが発生しました。辞書への変更や保存機能の代替実装はしません。
 
 **上流はsourceの利用を、個別の許可がある場合を除き個人利用・プロジェクト参加に限定しています。** このビルドとプラグインは利用者のローカル用途です。Windows版の配布許可をこのmacOS移植版の再配布許諾と解釈しません。元の `license.txt` とREADME、jsoncppの通知を出力へ保全します。
 

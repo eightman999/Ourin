@@ -1,16 +1,18 @@
+![Banner](./.github/banner.svg)
+
 # Ourin /  桜鈴
 
 ![Ourin Logo](logo/ourin_512x.png)
 
 Macネイティブの伺かベースウェア
 
-[使い方](docs/USER_GUIDE_ja-jp.md) · [User guide](docs/USER_GUIDE_en-us.md) · [公式サイト](https://furinlab.com/ourin/) · [Wiki](https://github.com/eightman999/Ourin/wiki) · [公開版](https://github.com/eightman999/Ourin/releases/tag/v0.2.0-beta.1)
+[使い方](docs/USER_GUIDE_ja-jp.md) · [User guide](docs/USER_GUIDE_en-us.md) · [公式サイト](https://furinlab.com/ourin/) · [Wiki](https://github.com/eightman999/Ourin/wiki) · [公開版](https://github.com/eightman999/Ourin/releases/tag/v0.4.0-beta)
 
 ## ゴーストを動かす / Getting started
 
 まず単体の NAR を Ourin に導入してください。内蔵の YAYA・里々・華和梨（華和梨は macOS 13 以降）を使う作品の多くはそのまま起動できます。開発版では里々から `saori/yaya.dll` を呼ぶ作品にも対応しています。Ourin が同じフォルダの `yaya.txt` と辞書を読み、内蔵の YAYA で SAORI の処理を行います。
 
-**2026年12月13日 開発版**　アプリの「桜鈴の使い方」からオフラインで説明書を開けます。以下は開発版の機能です。公開版 0.2.0 Public Beta 1 の収録範囲はリリースページをご覧ください。
+**[0.4.0-beta の変更点と導入方法](docs/releases/v0.4.0-beta.md)**　macOS 13 以降で動作します。アプリの「桜鈴の使い方」からオフラインで説明書を開けます。
 
 | 必要な機能 | 設定方法と制限 |
 | --- | --- |
@@ -67,7 +69,9 @@ Ghost / Shell / Balloon
           │
 GhostManager ── GhostShioriRuntime ──┬─ YayaAdapter ── yaya_core
           │                           ├─ SatoriAdapter ── satori_core
-          │                           └─ Native SHIORI ── ShioriLoader
+          │                           ├─ ShiolinkAdapter ── external runtime
+          │                           ├─ RishuProxyAdapter ── Perl
+          │                           └─ Native SHIORI ── ShioriLoader / bundled engines
           │
      SHIORI 3.0 / SSTP / Web / XPC
           │
@@ -85,37 +89,17 @@ SHIORIの要求・応答は`GhostShioriRuntime`に集約し、ベースウェア
 
 ---
 
-## 📄 License / ライセンス
+## 📖 詳細ドキュメント / Full documentation
 
-[![Source code: Apache-2.0](https://img.shields.io/badge/source-Apache--2.0-blue.svg)](LICENSES/Apache-2.0.txt)
-[![Documentation: CC BY-SA 4.0](https://img.shields.io/badge/docs-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
+この README は要約版です。詳細仕様・履歴・実験記録などの全文は [docs/README-full.md](docs/README-full.md) に移動しました。
 
-- Original Ourin source code: [Apache License 2.0](LICENSES/Apache-2.0.txt)
-- Original project documentation: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
-- Ourin独自ソースコード: [Apache License 2.0](LICENSES/Apache-2.0.txt)
-- Ourin独自ドキュメント: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.ja)
-
-Third-party components and bundled content retain their original licenses.
-第三者コンポーネントおよび同梱コンテンツは、元のライセンスを維持します。
-
-### 📦 Components and Exceptions / コンポーネント別ライセンス
-
-- Integrated YAYA Core: BSD-3-Clause ([YAYA-shiori/yaya-shiori](https://github.com/YAYA-shiori/yaya-shiori) に準拠)
-  同梱 YAYA Core: BSD-3-Clause（上流ライセンスと改変部分の表示を維持）
-- Satori runtime: BSD-2-Clause ([ukatech/satoriya-shiori](https://github.com/ukatech/satoriya-shiori) を参照）
-  里々ランタイムは固定版SATORIを`satori_core` helperとして同梱します。
-- SAORI host boundary: modified BSD + ukagaka exception ([ukatech/csaori](https://github.com/ukatech/csaori) に準拠)
-  SAORIホストの実装・互換性監査ではcsaoriの入力/出力構造と文字コード規則を基準にします。
-- Default ghost (Sakura, Rinne, Bell): same license as Ourin; art is AI-generated  
-  既定ゴースト（さくら・りんね・ベル）: Ourin本体と同じライセンス。立ち絵は画像生成AIで作成
-- Migrator (DevTools): uses **Ghidra** (Apache 2.0) as an external tool — not bundled  
-  Migrator（DevTools）: **Ghidra**（Apache 2.0）を外部ツールとして利用（同梱なし）
-
-For the full texts, open the app and navigate to About → "ライセンスを表示…".
-各文面はアプリ内の About → 「ライセンスを表示…」から参照できます。
-
-The detailed scope and precedence rules are documented in [LICENSE](LICENSE).
-適用範囲と優先順位の詳細は [LICENSE](LICENSE) を参照してください。
+- [全体構造](docs/README-full.md#全体構造)
+- [📄 License / ライセンス](docs/README-full.md#-license--ライセンス)
+- [🚀 開発環境のセットアップ / Development Setup](docs/README-full.md#-開発環境のセットアップ--development-setup)
+- [📚 依存関係について / About Dependencies](docs/README-full.md#-依存関係について--about-dependencies)
+- [🔌 外部 SSTP と Claude Code 連携 / External SSTP & Claude Code Integration](docs/README-full.md#-外部-sstp-と-claude-code-連携--external-sstp--claude-code-integration)
+- [📖 ドキュメント / Documentation](docs/README-full.md#-ドキュメント--documentation)
+- [🔒 セキュリティについて / Security](docs/README-full.md#-セキュリティについて--security)
 
 ---
 
@@ -323,3 +307,4 @@ If you discover any security concerns or vulnerabilities,
 please contact the developers directly rather than opening a public issue.
 
 📧 [eight@eightman999.com](mailto:eight@eightman999.com)
+**Sponsor:** If this project is useful to you, consider [sponsoring @eightman999](https://github.com/sponsors/eightman999).

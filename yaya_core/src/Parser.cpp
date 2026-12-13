@@ -845,7 +845,8 @@ std::shared_ptr<AST::Node> Parser::parseFor() {
 std::shared_ptr<AST::Node> Parser::parseForeach() {
     consume(TokenType::Foreach, "Expected 'foreach'");
     
-    // Parse: foreach array ; variable { body }
+    // Parse: foreach expression ; value { body }
+    //     or foreach expression ; key, value { body } (YAYA 600).
     // YAYA の配列には任意の式を書ける（#globaldefine で 'a,b,c' に置き換わる名前、関数の結果など）。
     skipNewlines();
     auto arrayExpr = parseExpression();
@@ -864,6 +865,18 @@ std::shared_ptr<AST::Node> Parser::parseForeach() {
     std::string varName = current().value;
     advance();
     skipNewlines();
+    std::string keyName;
+    if (check(TokenType::Comma)) {
+        advance();
+        skipNewlines();
+        keyName = varName;
+        if (!check(TokenType::Identifier)) {
+            throw std::runtime_error("Expected value identifier after ',' in foreach at line " + std::to_string(current().line));
+        }
+        varName = current().value;
+        advance();
+        skipNewlines();
+    }
     
     // Parse the body
     consume(TokenType::LeftBrace, "Expected '{' after foreach header");
@@ -879,7 +892,7 @@ std::shared_ptr<AST::Node> Parser::parseForeach() {
     }
     consume(TokenType::RightBrace, "Expected '}' after foreach body");
 
-    return std::make_shared<AST::ForeachNode>(arrayExpr, varName, body);
+    return std::make_shared<AST::ForeachNode>(arrayExpr, varName, body, keyName);
 }
 
 std::shared_ptr<AST::Node> Parser::parseBlock() {
@@ -1307,6 +1320,8 @@ std::shared_ptr<AST::Node> Parser::parsePrimary() {
     // and '+', and skipping newlines/semicolons, until reaching a ',' or ')' delimiter.
     if (check(TokenType::Slash)) {
         std::string accum;
+        // 1 つのリテラルにまとめるので、ダブルクォートの部分が 1 つでもあれば埋め込みを展開する。
+        bool plainString = true;
         while (!check(TokenType::EndOfFile) && !check(TokenType::Comma) && !check(TokenType::RightParen)) {
             if (match(TokenType::Slash)) {
                 continue; // ignore marker
@@ -1326,20 +1341,24 @@ std::shared_ptr<AST::Node> Parser::parsePrimary() {
             }
             if (check(TokenType::String)) {
                 accum += current().value;
+                plainString = plainString && current().plainString;
                 advance();
                 continue;
             }
             // Any other token likely indicates end of this pseudo-literal
             break;
         }
-        return std::make_shared<AST::LiteralNode>(accum, true);
+        auto literal = std::make_shared<AST::LiteralNode>(accum, true);
+        literal->plainString = plainString;
+        return literal;
     }
     // String literal
     if (check(TokenType::String)) {
-        auto value = current().value;
+        auto literal = std::make_shared<AST::LiteralNode>(current().value, true);
+        literal->plainString = current().plainString;
         advance();
         // YAYA は文字列リテラルにも添字を付けられる（`'否,是'[_flag]` は簡易配列の要素）。
-        return parseIndexSuffixes(std::make_shared<AST::LiteralNode>(value, true));
+        return parseIndexSuffixes(literal);
     }
     
     // Integer literal

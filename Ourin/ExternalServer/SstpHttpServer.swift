@@ -51,50 +51,18 @@ public final class SstpHttpServer {
         let deadline = DispatchTime.now() + config.timeout
         // ヘッダ＋本文が揃っていれば処理して true を返す。途中なら false（追加読込が必要）。
         func tryProcess() -> Bool {
-            if buffer.count > self.config.maxSize { self.sendErrorResponse(conn, status: 413); return true }
-            guard let headerEnd = buffer.range(of: Data([13,10,13,10])) else { return false }
-            let header = buffer.subdata(in: 0..<headerEnd.upperBound)
-            let headersText = String(data: header, encoding: .utf8) ?? ""
-            let headerLines = Self.splitHeaderLines(headersText)
-            guard let requestLine = headerLines.first,
-                  let request = Self.parseRequestLine(requestLine) else {
-                self.sendErrorResponse(conn, status: 400)
+            let body: Data
+            let originHeader: String?
+            switch Self.evaluateRequest(buffer, maxSize: self.config.maxSize) {
+            case .incomplete:
+                return false
+            case .error(let status):
+                self.sendErrorResponse(conn, status: status)
                 return true
+            case .ready(let readyBody, let origin):
+                body = readyBody
+                originHeader = origin
             }
-            guard request.method == "POST" else {
-                self.sendErrorResponse(conn, status: 405)
-                return true
-            }
-            guard request.path == "/api/sstp/v1" else {
-                self.sendErrorResponse(conn, status: 404)
-                return true
-            }
-
-            var contentLength = 0
-            var hasContentLength = false
-            var originHeader: String?
-            for line in headerLines.dropFirst() {
-                if line.lowercased().hasPrefix("content-length:") {
-                    let v = line.split(separator: ":", maxSplits: 1)[1].trimmingCharacters(in: .whitespaces)
-                    contentLength = Int(v) ?? 0
-                    hasContentLength = true
-                } else if line.lowercased().hasPrefix("origin:") {
-                    let v = line.split(separator: ":", maxSplits: 1)[1].trimmingCharacters(in: .whitespaces)
-                    originHeader = v
-                }
-            }
-            guard hasContentLength else {
-                self.sendErrorResponse(conn, status: 411)
-                return true
-            }
-            if let originHeader, !Self.isAcceptedOrigin(originHeader) {
-                self.sendErrorResponse(conn, status: 403)
-                return true
-            }
-            let bodyStart = headerEnd.upperBound
-            // 本文がまだ全部届いていなければ追加読込を待つ。
-            guard buffer.count - bodyStart >= contentLength else { return false }
-            let body = buffer.subdata(in: bodyStart..<bodyStart+contentLength)
             guard let sstp = Self.decode(body) else { return false }
             let start = Date()
             let routedSstp = Self.injectSecurityHeaders(into: sstp, origin: originHeader)
@@ -126,27 +94,96 @@ public final class SstpHttpServer {
         readMore()
     }
 
+    enum HttpRequestEvaluation: Equatable {
+        /// ヘッダまたは本文が未着で追加読込が必要
+        case incomplete
+        /// HTTP エラーステータスで応答して切断する
+        case error(Int)
+        case ready(body: Data, origin: String?)
+    }
+
+    /// 受信バッファを HTTP SSTP 要求として検証し、本文を切り出す。
+    static func evaluateRequest(_ buffer: Data, maxSize: Int) -> HttpRequestEvaluation {
+        if buffer.count > maxSize { return .error(413) }
+        guard let headerEnd = buffer.range(of: Data([13,10,13,10])) else { return .incomplete }
+        let header = buffer.subdata(in: 0..<headerEnd.upperBound)
+        let headersText = String(data: header, encoding: .utf8) ?? ""
+        let headerLines = splitHeaderLines(headersText)
+        guard let requestLine = headerLines.first,
+              let request = parseRequestLine(requestLine) else {
+            return .error(400)
+        }
+        guard request.method == "POST" else { return .error(405) }
+        guard request.path == "/api/sstp/v1" else { return .error(404) }
+
+        var contentLengthValues: [String] = []
+        var originHeader: String?
+        for line in headerLines.dropFirst() {
+            guard let field = splitHeaderField(line) else { continue }
+            switch field.name.lowercased() {
+            case "content-length": contentLengthValues.append(field.value)
+            case "origin": originHeader = field.value
+            default: break
+            }
+        }
+        let contentLength: Int
+        switch validateContentLength(contentLengthValues, maxSize: maxSize) {
+        case .valid(let length): contentLength = length
+        case .missing: return .error(411)
+        case .invalid: return .error(400)
+        case .tooLarge: return .error(413)
+        }
+        if let originHeader, !isAcceptedOrigin(originHeader) { return .error(403) }
+        let bodyStart = headerEnd.upperBound
+        guard buffer.count - bodyStart >= contentLength else { return .incomplete }
+        return .ready(body: buffer.subdata(in: bodyStart..<bodyStart+contentLength), origin: originHeader)
+    }
+
+    /// `Name: value` を名前と値に分ける。値が空（`Content-Length:`）でも範囲外アクセスしない。
+    static func splitHeaderField(_ line: String) -> (name: String, value: String)? {
+        guard let colon = line.firstIndex(of: ":") else { return nil }
+        let name = line[..<colon].trimmingCharacters(in: .whitespaces)
+        let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        return (name, value)
+    }
+
     private static func decode(_ data: Data) -> String? {
         // 宣言された Charset を尊重しつつ、未指定時は UTF-8→Shift_JIS の順でフォールバック
         // （CP932受理設定がfalseの場合はShift_JISフォールバックをスキップする）
         EncodingNormalizer.decode(data, charset: EncodingAdapter.declaredCharset(in: data))
     }
 
+    /// HTTP の Origin から判定した SecurityOrigin / SecurityLevel を SSTP 本文へ入れる。
+    /// 本文に既にある SecurityOrigin / SecurityLevel は送信者が自由に書けるため、すべて取り除いてから入れる。
+    /// （残すと先頭値を読む経路と後勝ちで読む経路で判定が食い違い、localhost を偽装できる）
     static func injectSecurityHeaders(into sstp: String, origin: String?) -> String {
         guard let origin, !origin.isEmpty else { return sstp }
         let level = isLocalOrigin(origin) ? "local" : "external"
-        let headers = "SecurityOrigin: \(origin)\r\nSecurityLevel: \(level)"
-        // 空行（ヘッダ終端）の直前＝最終ヘッダ行の CRLF の前に「CRLF + 追加ヘッダ」を入れる。
-        // 以前は CRLF 無しで挿入しており、最終ヘッダと連結して `Charset: UTF-8SecurityOrigin: ...` になっていた。
-        if let range = sstp.range(of: "\r\n\r\n") {
-            var result = sstp
-            result.insert(contentsOf: "\r\n" + headers, at: range.lowerBound)
-            return result
+        let injected = ["SecurityOrigin: \(origin)", "SecurityLevel: \(level)"]
+        // SSTPParser.parseRequest と同じ規則（LF のみも CRLF に正規化して分割）で行を解釈する。
+        let normalized = sstp.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+        let lines = normalized.split(separator: "\r\n", omittingEmptySubsequences: false).map(String.init)
+        var headerLines: [String] = []
+        var bodyLines: [String]? = nil
+        for (index, line) in lines.enumerated() {
+            if index == 0 { headerLines.append(line); continue }
+            if line.isEmpty {
+                bodyLines = Array(lines[(index + 1)...])
+                break
+            }
+            if !isSecurityHeaderLine(line) { headerLines.append(line) }
         }
-        // 終端の空行が無い要求: 末尾の改行を落としてから追加し、空行で閉じる
-        var trimmed = sstp
-        while trimmed.hasSuffix("\r\n") || trimmed.hasSuffix("\n") || trimmed.hasSuffix("\r") { trimmed.removeLast() }
-        return trimmed + "\r\n" + headers + "\r\n\r\n"
+        // 最終ヘッダの後ろに 1 行ずつ追加し、空行でヘッダを閉じる。本文はそのまま残す。
+        var result = (headerLines + injected).joined(separator: "\r\n") + "\r\n\r\n"
+        if let bodyLines { result += bodyLines.joined(separator: "\r\n") }
+        return result
+    }
+
+    private static func isSecurityHeaderLine(_ line: String) -> Bool {
+        guard let idx = line.firstIndex(of: ":") else { return false }
+        let key = line[..<idx].trimmingCharacters(in: .whitespaces)
+        return key.caseInsensitiveCompare("SecurityOrigin") == .orderedSame
+            || key.caseInsensitiveCompare("SecurityLevel") == .orderedSame
     }
 
     private static func isLocalOrigin(_ origin: String) -> Bool {
@@ -161,6 +198,28 @@ public final class SstpHttpServer {
         guard !trimmed.isEmpty else { return false }
         if trimmed == "null" { return true }
         return isLocalOrigin(trimmed)
+    }
+
+    enum ContentLengthValidation: Equatable {
+        case valid(Int)
+        case missing
+        case invalid
+        case tooLarge
+    }
+
+    /// Content-Length ヘッダ値を検証する。
+    /// 負数・非数値・値の食い違う重複は 400、`maxSize` 超過は 413 とし、
+    /// 本文切り出しの Range が不正にならないことを保証する。
+    static func validateContentLength(_ values: [String], maxSize: Int) -> ContentLengthValidation {
+        guard let first = values.first else { return .missing }
+        guard values.allSatisfy({ $0 == first }),
+              !first.isEmpty,
+              first.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+            return .invalid
+        }
+        guard let length = Int(first) else { return .tooLarge }
+        guard length <= maxSize else { return .tooLarge }
+        return .valid(length)
     }
 
     struct HttpRequestLine {

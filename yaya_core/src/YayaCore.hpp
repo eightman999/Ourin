@@ -15,6 +15,7 @@ public:
     // VMCallback interface
     nlohmann::json fileOperation(const std::string& op, const nlohmann::json& params) override;
     nlohmann::json executeCommand(const std::string& command, bool wait) override;
+    nlohmann::json executeCommandWithArguments(const std::string& command, bool wait, const std::string& arguments) override;
     nlohmann::json pluginOperation(const std::string& op, const nlohmann::json& params) override;
     nlohmann::json fmoOperation(const std::string& op, const nlohmann::json& params) override;
 

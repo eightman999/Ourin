@@ -11,7 +11,7 @@ CHECKSUM = '685282714d35a6fbfed0ae14d81bb11c91838bc7a165cac778321679a7bb91d8'
 
 
 def prepare(out):
-    destination = out / (PACKAGE + '-apple3')
+    destination = out / (PACKAGE + '-apple4')
     if destination.is_dir():
         return destination
     cargo_home = Path(os.getenv('CARGO_HOME', Path.home() / '.cargo'))
@@ -35,6 +35,14 @@ def prepare(out):
         # The crate probes clang and invokes qemu/configure outside CMake's
         # normal compilation rules. Without -arch both probes can pick the
         # build machine's instruction generator for the other Mach-O slice.
+        # Hardened Runtime requires MAP_JIT for the Intel translator too.
+        # Retain the upstream pthread write-protection logic on Apple Silicon.
+        header = package / 'qemu/include/qemu/osdep.h'
+        text = header.read_text()
+        marker = '#define USE_MAP_JIT'
+        if text.count(marker) != 1:
+            sys.exit('Unexpected Unicorn JIT mapping guard')
+        header.write_text(text.replace(marker, marker + '\n#elif defined(__APPLE__) && defined(__x86_64__)\n' + marker))
         cmake = package / 'CMakeLists.txt'
         text = cmake.read_text()
         probe = 'execute_process(COMMAND ${CMAKE_C_COMPILER} -dM -E -'

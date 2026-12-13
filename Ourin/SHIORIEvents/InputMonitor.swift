@@ -249,6 +249,30 @@ final class InputMonitor {
         return (vk, event.type == .keyDown)
     }
 
+    /// 窓を所有するゴーストを返す。複数ゴースト同時起動時に、当たり判定や右クリックメニューを
+    /// 主ゴーストではなく窓の持ち主で処理するために使う。所有判定は `ghostClickHandler` と同じ
+    /// `GhostManager.ownsInputWindow(_:)`。
+    static func owningGhostManager(of window: NSWindow?, in managers: [GhostManager]) -> GhostManager? {
+        guard let window else { return nil }
+        return managers.first { $0.ownsInputWindow(window) }
+    }
+
+    private func owningGhostManager(of window: NSWindow?) -> GhostManager? {
+        Self.owningGhostManager(of: window, in: AppDelegate.resolve()?.allGhostManagers ?? [])
+    }
+
+    /// 右クリックメニューを、右クリックされた窓を持つゴーストで表示する。
+    /// 持ち主を解決できない場合だけ、従来の `rightClickMenuHandler` に任せる。
+    func showRightClickMenu(from window: NSWindow?, at screenPoint: NSPoint) {
+        if let owner = owningGhostManager(of: window) {
+            DispatchQueue.main.async {
+                owner.showOwnerDrawMenu(at: screenPoint)
+            }
+            return
+        }
+        rightClickMenuHandler?(screenPoint)
+    }
+
     /// 監視を停止する
     func stop() {
         for token in focusObservers { center.removeObserver(token) }

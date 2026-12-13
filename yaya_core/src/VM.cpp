@@ -35,6 +35,7 @@
 #include <sys/stat.h>
 #include "Digest.hpp"
 #include "Base64.hpp"
+#include "JsonValue.hpp"
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -86,7 +87,13 @@ std::string normalizeEncodingNameVM(std::string enc) {
               enc.end());
     if (enc == "utf8") return "UTF-8";
     if (enc == "shiftjis" || enc == "sjis" || enc == "cp932" ||
-        enc == "windows31j" || enc == "ms932" || enc == "ms_kanji") return "CP932";
+        enc == "windows31j" || enc == "ms932" || enc == "mskanji") return "CP932";
+    if (enc == "big5" || enc == "cp950" || enc == "windows950" || enc == "xbig5") return "CP950";
+    if (enc == "gb2312" || enc == "gbk" || enc == "cp936" || enc == "windows936" ||
+        enc == "euccn" || enc == "xgbk") return "CP936";
+    if (enc == "gb18030") return "GB18030";
+    if (enc == "euckr" || enc == "cp949" || enc == "windows949" || enc == "uhc" ||
+        enc == "ksc56011987" || enc == "ksc5601") return "CP949";
     if (enc.empty() || enc == "auto" || enc == "default") return "AUTO";
     return "AUTO";
 }
@@ -991,7 +998,7 @@ bool isOutputSuppressed(const AST::Node* node) {
             "CLEARERRORLOG", "DICLOAD", "DICUNLOAD",
             "ERASEVAR", "EXECUTE", "EXECUTE_WAIT",
             "FCLOSE", "FCOPY", "FDEL", "FOPEN", "FRENAME",
-            "FSEEK", "FWRITE", "FWRITE2", "FWRITEBIN", "FWRITEDECODE",
+            "FSEEK", "FWRITE", "FWRITE2", "FWRITEBIN", "FWRITEDECODE", "FWRITEJSON",
             "FUNCDECL_ERASE", "FUNCDECL_WRITE",
             "LETTONAME", "LOADLIB", "LOGGING", "MKDIR", "RMDIR",
             "REGISTERTEMPVAR", "RESTOREVAR", "SAVEVAR", "SETDELIM",
@@ -1362,6 +1369,31 @@ Value VM::callUser(const std::string& functionName, std::vector<FunctionDecl>& d
         return Value();
     }
 
+    // fncdepth: 上限を超えた呼び出しは本体を実行せずに空を返す（yaya-shiori の CFunction::Execute）。
+    // shiori.OnCallLimit があれば上限を一時的に外して呼ぶ（_argv[0] は辞書名。本家の _argv[1] の
+    // 行番号は持っていないので空）。無ければエラー E_E 97 を記録する。
+    struct FunctionDepthGuard {
+        int& depth;
+        explicit FunctionDepthGuard(int& d) : depth(d) { ++depth; }
+        ~FunctionDepthGuard() { --depth; }
+    } functionDepthGuard(functionDepth_);
+    if (maxFunctionDepth_ > 0 && functionDepth_ > maxFunctionDepth_) {
+        std::cerr << "[VM::execute] ERROR: function call depth limit (fncdepth " << maxFunctionDepth_
+                  << ") exceeded while calling: " << functionName << std::endl;
+        const auto source = sourceNames_.find(first->sourceId);
+        const std::string dicName = source == sourceNames_.end() ? "" : source->second;
+        if (functionName != "shiori.OnCallLimit" && hasFunction("shiori.OnCallLimit")) {
+            const int savedLimit = maxFunctionDepth_;
+            maxFunctionDepth_ = 0;
+            execute("shiori.OnCallLimit", {Value(dicName), Value(std::string())});
+            maxFunctionDepth_ = savedLimit;
+        } else {
+            lastError_ = 97;
+            errorLog_.push_back("E_E 97: function call depth limit exceeded: " + functionName);
+        }
+        return Value();
+    }
+
     // トップレベル関数の場合、実行開始時刻を記録
     const bool topLevel = recursion_depth_ == 1;
     if (topLevel) {
@@ -1402,7 +1434,7 @@ Value VM::callUser(const std::string& functionName, std::vector<FunctionDecl>& d
 
     // Set _argv / _argc for this function call (now goes to local scope)
     {
-        const int argc = static_cast<int>(args.size());
+        const auto argc = static_cast<std::int64_t>(args.size());
         auto& scope = localScopes_.back().values;
         scope.slot(kArgvId) = Value(std::move(args));
         scope.slot(kArgcId) = Value(argc);
@@ -1611,8 +1643,9 @@ void VM::slowTick() {
 
 void VM::prepareLiteral(const AST::LiteralNode* lit) {
     if (lit->isString) {
-        // Interpolate embedded expressions in string literals
-        if (lit->value.find("%(") != std::string::npos || lit->value.find("%[") != std::string::npos) {
+        // Interpolate embedded elements (%(…), %name, %[n]) in double-quoted string literals.
+        // シングルクォートの文字列は YAYA でも埋め込み要素を持たない（F_TAG_STRING_PLAIN）。
+        if (!lit->plainString && lit->value.find('%') != std::string::npos) {
             lit->prepared = 2;
             return;
         }
@@ -2089,7 +2122,10 @@ Value VM::exec(const AST::Node* node) {
         case AST::NodeType::Foreach: {
             const auto* feNode = static_cast<const AST::ForeachNode*>(node);
             Value result;
+            // YAYA 600 snapshots the source before entering the loop. The two-variable form
+            // (`foreach src; _key, _value`) also receives the hash key or the zero-based index.
             Value arrayVal = exec(feNode->arrayExpr.get());
+            std::vector<Value> hashKeys;
             if (arrayVal.getType() == Value::Type::String) {
                 const std::string* delimiter = nullptr;
                 if (feNode->arrayExpr->type == AST::NodeType::Variable) {
@@ -2105,11 +2141,12 @@ Value VM::exec(const AST::Node* node) {
                 }
                 arrayVal = Value(std::move(elements));
             } else if (arrayVal.getType() == Value::Type::Dictionary) {
-                // ハッシュは値をキー順に列挙する。
+                // ハッシュは値をキー順に列挙する。`foreach h; _key, _value`（YAYA 600）ではキーも渡す。
                 const auto& dict = arrayVal.asDict();
                 std::vector<Value> elements;
                 for (const auto* key : Value::sortedHashKeys(dict)) {
                     elements.push_back(dict.at(*key));
+                    if (!feNode->keyName.empty()) hashKeys.emplace_back(*key);
                 }
                 arrayVal = Value(std::move(elements));
             }
@@ -2120,6 +2157,10 @@ Value VM::exec(const AST::Node* node) {
                 for (size_t position = 0; position < elems.size(); ++position) {
                     tick();
                     if (ctl_ == CtlStop) return Value();
+                    if (!feNode->keyName.empty()) {
+                        setVariable(feNode->keyName, position < hashKeys.size()
+                            ? hashKeys[position] : Value(static_cast<std::int64_t>(position)));
+                    }
                     makeSlot(feNode->varName, feNode->cache) = elems[position];
                     Value bodyValue = executeBlock(feNode->body);
                     if (ctl_ == CtlNone) {
@@ -2359,6 +2400,125 @@ void assignArrayElement(Value::Array& elements, size_t position, Value&& value) 
 
 } // namespace
 
+// 多次元の要素への代入（`a[i][j] = x`、`a[i][j] += x`、`a[i][j]++`）。Parser は変数の最初の添字を
+// ArrayAccessNode、2 つ目からを __index__ の入れ子で表す。手前の次元から順に要素を取り出し、一番内側を
+// 書き換えてから手前の次元へ書き戻す（本家 CValue::SubstToArray）。手前の次元へ書き戻すときは、
+// 入れ子が崩れないよう配列を展開しない。簡易配列の区切りは、変数に直接付けた添字だけがその変数の区切り。
+Value VM::assignNestedElement(const AST::Node* lhs, int kind, Value rhs, bool wantResult) {
+    std::string rootName;
+    std::vector<const AST::Node*> indexNodes;
+    const AST::Node* current = lhs;
+    while (current && current->type == AST::NodeType::Call) {
+        const auto* call = static_cast<const AST::CallNode*>(current);
+        if (callKindOf(call) != CK_Index || call->arguments.size() != 2) return Value();
+        indexNodes.push_back(call->arguments[1].get());
+        current = call->arguments[0].get();
+    }
+    if (!current) return Value();
+    if (current->type == AST::NodeType::ArrayAccess) {
+        const auto* access = static_cast<const AST::ArrayAccessNode*>(current);
+        rootName = access->arrayName;
+        indexNodes.push_back(access->index.get());
+    } else if (current->type == AST::NodeType::Variable) {
+        rootName = static_cast<const AST::VariableNode*>(current)->name;
+    } else {
+        return Value();
+    }
+    if (rootName.empty() || indexNodes.empty()) return Value();
+    std::vector<Value> indices;
+    indices.reserve(indexNodes.size());
+    for (auto it = indexNodes.rbegin(); it != indexNodes.rend(); ++it) indices.push_back(exec(*it));
+
+    const std::string rootDelimiter = variableDelimiter(rootName);
+    auto delimiterAt = [&](size_t level) -> const std::string& {
+        static const std::string comma = ",";
+        return level == 0 ? rootDelimiter : comma;
+    };
+    auto elementGet = [&](const Value& container, const Value& key, size_t level) -> Value {
+        switch (container.getType()) {
+            case Value::Type::Array: {
+                const auto index = key.asInt64();
+                return index >= 0 ? container.arrayGet(static_cast<size_t>(index)) : Value();
+            }
+            case Value::Type::Dictionary: {
+                const Value* found = container.dictFind(key);
+                return found ? *found : Value();
+            }
+            case Value::Type::String:
+                return pseudoArrayElement(container.asString(), delimiterAt(level), key.asInt64());
+            case Value::Type::Integer:
+            case Value::Type::Real:
+                return key.asInt64() == 0 ? container : Value();
+            default:
+                return Value();
+        }
+    };
+    // false は書き込めなかった（埋める要素が多すぎるなど）。
+    auto elementSet = [&](Value& container, const Value& key, Value value, size_t level, bool spread) -> bool {
+        if (container.getType() == Value::Type::Dictionary) {
+            container.asDictMutable()[Value::hashKey(key)] = std::move(value);
+            return true;
+        }
+        const auto index = key.asInt64();
+        if (container.getType() == Value::Type::String) {
+            auto modified = replacePseudoArrayElement(container.asString(), delimiterAt(level), index, value);
+            if (!modified) return false;
+            container = std::move(*modified);
+            return true;
+        }
+        if (index > std::numeric_limits<int>::max()) return false;
+        if (container.getType() != Value::Type::Array) {
+            if (index > 0x1000000) return false;
+            container = Value(Value::Array{Value()});
+        }
+        auto& elements = container.asArrayMutable();
+        const size_t position = index < 0 ? elements.size() : static_cast<size_t>(index);
+        if (position > elements.size() && position - elements.size() > 0x1000000) return false;
+        if (spread) {
+            assignArrayElement(elements, position, std::move(value));
+        } else {
+            if (position >= elements.size()) elements.resize(position + 1);
+            elements[position] = std::move(value);
+        }
+        return true;
+    };
+
+    std::vector<Value> containers{ getVariable(rootName) };
+    for (size_t level = 0; level + 1 < indices.size(); ++level) {
+        containers.push_back(elementGet(containers[level], indices[level], level));
+    }
+    const size_t innermost = indices.size() - 1;
+    Value result;
+    if (kind == CK_Assign) {
+        result = std::move(rhs);
+    } else if (kind == CK_ConcatAssign) {
+        // a[i][j] ,= v は (a[i][j], v) を作ってその位置へ展開する。
+        Value::Array combined;
+        const Value existing = elementGet(containers[innermost], indices[innermost], innermost);
+        if (existing.isArray()) combined = existing.asArray();
+        else combined.push_back(existing);
+        if (rhs.isArray()) {
+            const auto& source = rhs.asArray();
+            combined.insert(combined.end(), source.begin(), source.end());
+        } else {
+            combined.push_back(std::move(rhs));
+        }
+        result = Value(std::move(combined));
+    } else {
+        result = elementGet(containers[innermost], indices[innermost], innermost);
+        applyCompound(this, kind, result, rhs, &VM::binaryOp);
+    }
+    const bool spreadInnermost = kind == CK_Assign || kind == CK_ConcatAssign;
+    if (!elementSet(containers[innermost], indices[innermost], result, innermost, spreadInnermost)) return Value();
+    for (size_t level = innermost; level-- > 0;) {
+        if (!elementSet(containers[level], indices[level], std::move(containers[level + 1]), level, false)) {
+            return Value();
+        }
+    }
+    setVariable(rootName, containers[0]);
+    return wantResult ? result : Value();
+}
+
 Value VM::execAssignFamily(const AST::CallNode* call, int kind, bool wantResult) {
     const auto& arguments = call->arguments;
 
@@ -2447,6 +2607,11 @@ Value VM::execAssignFamily(const AST::CallNode* call, int kind, bool wantResult)
         return wantResult ? slot : Value();
     }
 
+    if (lhs->type == AST::NodeType::Call &&
+        callKindOf(static_cast<const AST::CallNode*>(lhs)) == CK_Index) {
+        return assignNestedElement(lhs, kind, std::move(rhs), wantResult);
+    }
+
     if (lhs->type != AST::NodeType::ArrayAccess) return Value();
     const auto* indexed = static_cast<const AST::ArrayAccessNode*>(lhs);
     if (indexed->arrayName.empty()) return Value();
@@ -2482,7 +2647,7 @@ Value VM::execAssignFamily(const AST::CallNode* call, int kind, bool wantResult)
         return wantResult ? result : Value();
     }
 
-    if (arrayIdx >= 0 && arrayIdx <= std::numeric_limits<int>::max()) {
+    if (arrayIdx <= std::numeric_limits<int>::max()) {
         if (root.getType() != Value::Type::Array) {
             // 配列でない変数（未定義・整数・実数）は、本家と同じく [VOID] の配列に直してから代入する。
             // 元の値は失われる。
@@ -2490,7 +2655,8 @@ Value VM::execAssignFamily(const AST::CallNode* call, int kind, bool wantResult)
             root = Value(Value::Array{Value()});
         }
         auto& elements = root.asArrayMutable();
-        const size_t position = static_cast<size_t>(arrayIdx);
+        // 負の添字は埋めずに末尾へ追加する（本家 CValue::SetArrayValue）。
+        const size_t position = arrayIdx < 0 ? elements.size() : static_cast<size_t>(arrayIdx);
         if (position > elements.size() && position - elements.size() > 0x1000000) return Value();
         if (kind == CK_Assign && rhs.isArray()) {
             // a[i] = (x, y) はその位置へ展開する。a[i] = IARRAY は要素の削除。
@@ -2533,15 +2699,6 @@ Value VM::execAssignFamily(const AST::CallNode* call, int kind, bool wantResult)
         return wantResult ? element : Value();
     }
 
-    if (arrayIdx < 0) {
-        // 負の添字は変数全体への代入として扱う（従来どおり）。
-        if (kind == CK_Assign) {
-            root = rhs;
-            return wantResult ? rhs : Value();
-        }
-        applyCompound(this, kind, root, rhs, &VM::binaryOp);
-        return wantResult ? root : Value();
-    }
     return Value();
 }
 
@@ -3012,6 +3169,7 @@ Value VM::callBuiltin(const std::string& name, const std::vector<Value>& args) {
 void VM::swapExecState(ExecState& state) {
     std::swap(localScopes_, state.localScopes);
     std::swap(recursion_depth_, state.recursionDepth);
+    std::swap(functionDepth_, state.functionDepth);
     std::swap(execution_start_time_, state.executionStart);
     std::swap(embeddedHistory_, state.embeddedHistory);
     std::swap(pendingReferenceArguments_, state.pendingReferenceArguments);
@@ -3481,6 +3639,8 @@ bool preserveOfficialSave(const SavedVariableFile& file, const std::string& oldC
 
 std::string VM::defaultVariablePath() const {
     if (!configuredSavePath_.empty()) return configuredSavePath_;
+    // persistence_config が無いときは、ホストが渡した旧来の save_file を使う。
+    if (!saveFilePath_.empty()) return saveFilePath_;
     if (ghostRootPath_.empty()) return {};
     return (std::filesystem::path(ghostRootPath_) / "yaya_variable.cfg").lexically_normal().string();
 }
@@ -3528,7 +3688,9 @@ void VM::configureDefaultPersistence(bool autoSave, bool encodedSave, std::strin
 }
 
 void VM::saveDefaultVariablesAutomatically() {
-    if (hasSaveConfiguration_ && saveSetting("save.auto", "on") != "off") saveVariableFile("");
+    if (hasSaveConfiguration_ ? saveSetting("save.auto", "on") != "off" : unconfiguredPersistence_) {
+        saveVariableFile("");
+    }
 }
 
 bool VM::saveVariableFile(const std::string& name) {
@@ -3849,6 +4011,10 @@ void VM::registerBuiltins() {
         }
         if (args[0].getType() == Value::Type::String) {
             return Value(static_cast<int64_t>(splitPseudoArray(args[0].asString(), ",").size()));
+        }
+        // 整数・実数は 1 要素、VOID は 0（YAYA）。
+        if (args[0].getType() == Value::Type::Integer || args[0].getType() == Value::Type::Real) {
+            return Value(1);
         }
         return Value(0);
     };
@@ -4603,12 +4769,6 @@ void VM::registerBuiltins() {
     
     // File handle management (shared between file operation functions)
     // YAYA はファイルを「フルパス」で識別する（FOPEN/FREAD/FWRITE/FCLOSE の第1引数はファイル名）。
-    struct YayaOpenFile {
-        std::unique_ptr<std::fstream> stream;
-        bool binary = false;
-        bool firstLine = true;
-    };
-    static std::map<std::string, YayaOpenFile> openFiles;
     // Helper to validate path is within ghost directory
     auto isPathSafe = [](const std::string& path) -> bool {
         // For now, allow relative paths only (no absolute paths, no .. )
@@ -4695,11 +4855,11 @@ void VM::registerBuiltins() {
     };
     
     // FOPEN(filename, mode) - Open file
-    builtins_["FOPEN"] = [yayaFullPath, isInsideRoot, yayaOpenMode](const std::vector<Value>& args) -> Value {
+    builtins_["FOPEN"] = [this, yayaFullPath, isInsideRoot, yayaOpenMode](const std::vector<Value>& args) -> Value {
         // 1=成功 / 2=既にオープン済み / 0=失敗（YAYA CFile::Add）
         if (args.size() < 2 || args[0].asString().empty()) return Value(0);
         const std::string path = yayaFullPath(args[0].asString());
-        if (openFiles.count(path)) return Value(2);
+        if (openFiles_.count(path)) return Value(2);
         bool binary = false, writes = false;
         auto mode = yayaOpenMode(args[1].asString(), binary, writes);
         if (!mode) return Value(0);
@@ -4707,7 +4867,7 @@ void VM::registerBuiltins() {
         try {
             auto file = std::make_unique<std::fstream>(path, *mode);
             if (!file->is_open()) return Value(0);
-            openFiles[path] = YayaOpenFile{std::move(file), binary, true};
+            openFiles_[path] = YayaOpenFile{std::move(file), binary, true};
             return Value(1);
         } catch (...) {
             return Value(0);
@@ -4715,12 +4875,12 @@ void VM::registerBuiltins() {
     };
     
     // FCLOSE(handle) - Close file
-    builtins_["FCLOSE"] = [yayaFullPath](const std::vector<Value>& args) -> Value {
+    builtins_["FCLOSE"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value();
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it != openFiles.end()) {
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it != openFiles_.end()) {
             it->second.stream->close();
-            openFiles.erase(it);
+            openFiles_.erase(it);
         }
         return Value();
     };
@@ -4729,8 +4889,8 @@ void VM::registerBuiltins() {
     builtins_["FREAD"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
         // 1 行読む（改行は除く）。EOF・未オープンは -1。
         if (args.empty()) return Value(-1);
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it == openFiles.end() || !it->second.stream->is_open()) return Value(-1);
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it == openFiles_.end() || !it->second.stream->is_open()) return Value(-1);
         std::string line;
         if (!std::getline(*it->second.stream, line)) return Value(-1);
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -4749,8 +4909,8 @@ void VM::registerBuiltins() {
     builtins_["FWRITE"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
         // 改行付きで書く（YAYA は text + "\n"）
         if (args.size() < 2) return Value();
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it == openFiles.end() || !it->second.stream->is_open()) return Value();
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it == openFiles_.end() || !it->second.stream->is_open()) return Value();
         std::string data = args[1].asString() + "\n";
         if (fileCharset_ == 0) {
             std::string encoded;
@@ -4766,8 +4926,8 @@ void VM::registerBuiltins() {
     builtins_["FWRITE2"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
         // 改行を付けずにオープン済みのファイルへ書く
         if (args.size() < 2) return Value();
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it == openFiles.end() || !it->second.stream->is_open()) return Value();
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it == openFiles_.end() || !it->second.stream->is_open()) return Value();
         std::string data = args[1].asString();
         if (fileCharset_ == 0) {
             std::string encoded;
@@ -4830,6 +4990,103 @@ void VM::registerBuiltins() {
         return Value(result);
     };
     
+    // JSON whole-file operations use their own charset (UTF-8 by default),
+    // independently of FCHARSET and the open filename registry.
+    auto jsonCharset = [this](const Value& value, bool allowEmpty) -> std::string {
+        if (allowEmpty && (value.isVoid() || (value.getType() == Value::Type::String && value.asString().empty())))
+            return "UTF-8";
+        if (value.getType() == Value::Type::Integer || value.getType() == Value::Type::Real) {
+            switch (value.asInt64()) {
+                case 0: return "CP932";
+                case 1: case 126: case 127: return "UTF-8";
+                case 2: return "EUC-JP";
+                case 3: return "CP950";
+                case 4: return "CP936";
+                case 5: return "CP949";
+                case 6: return "ISO-2022-JP";
+            }
+        } else if (value.getType() == Value::Type::String) {
+            auto name = value.asString();
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+            name.erase(std::remove_if(name.begin(), name.end(), [](char c) { return c == '-' || c == '_' || c == ' '; }), name.end());
+            if (name == "binary" || name == "default" || name == "utf8n" || name == "cp65001") return "UTF-8";
+            if (name == "eucjp") return "EUC-JP";
+            if (name == "jis" || name == "iso2022jp") return "ISO-2022-JP";
+            const auto normalized = normalizeEncodingNameVM(name);
+            if (normalized != "AUTO") return normalized;
+        } else { lastError_ = 9; return ""; }
+        lastError_ = 12;
+        return "";
+    };
+    auto jsonPath = [this, isPathSafe, resolveGhostPath](const std::string& path) -> std::string {
+        if (!isPathSafe(path) || path.find('\0') != std::string::npos || ghostRootPath_.empty()) return "";
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const auto root = fs::weakly_canonical(ghostRootPath_, ec);
+        if (ec) return "";
+        const auto full = fs::weakly_canonical(resolveGhostPath(path), ec);
+        if (ec) return "";
+        const auto relative = full.lexically_relative(root);
+        if (relative.empty() || relative == "." || *relative.begin() == "..") return "";
+        return full.string();
+    };
+    builtins_["PARSEJSON"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty()) { lastError_ = 8; return Value(); }
+        if (args[0].getType() != Value::Type::String) { lastError_ = 9; return Value(); }
+        try { return YayaJson::parse(args[0].asString()); }
+        catch (...) { lastError_ = 26; return Value(); }
+    };
+    builtins_["DUMPJSON"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty()) { lastError_ = 8; return Value(std::string()); }
+        try { return Value(YayaJson::encode(args[0]).dump(args.size() > 1 && args[1].asInt64() != 0 ? 4 : -1)); }
+        catch (...) { lastError_ = 27; return Value(std::string()); }
+    };
+    builtins_["FREADJSON"] = [this, jsonPath, jsonCharset](const std::vector<Value>& args) -> Value {
+        if (args.empty()) { lastError_ = 8; return Value(); }
+        if (args[0].getType() != Value::Type::String) { lastError_ = 9; return Value(); }
+        const auto charset = args.size() > 1 ? jsonCharset(args[1], false) : "UTF-8";
+        if (charset.empty()) return Value();
+        const auto path = jsonPath(args[0].asString());
+        std::ifstream file(path, std::ios::binary);
+        if (path.empty() || !file.is_open()) { lastError_ = 25; return Value(); }
+        std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        if (file.bad()) { lastError_ = 25; return Value(); }
+        if (charset != "UTF-8") {
+            std::string converted;
+            if (!convertEncodingVM(bytes, charset.c_str(), "UTF-8", converted)) { lastError_ = 26; return Value(); }
+            bytes = std::move(converted);
+        }
+        try { return YayaJson::parse(bytes); }
+        catch (...) { lastError_ = 26; return Value(); }
+    };
+    builtins_["FWRITEJSON"] = [this, jsonPath, jsonCharset](const std::vector<Value>& args) -> Value {
+        if (args.size() < 2) { lastError_ = 8; return Value(0); }
+        if (args[0].getType() != Value::Type::String) { lastError_ = 9; return Value(0); }
+        const auto charset = args.size() > 2 ? jsonCharset(args[2], true) : "UTF-8";
+        if (charset.empty()) return Value(0);
+        const auto path = jsonPath(args[0].asString());
+        if (path.empty()) { lastError_ = 25; return Value(0); }
+        std::string bytes;
+        try {
+            const bool pretty = args.size() < 4 || args[3].asInt64() != 0;
+            // Escaping all non-ASCII codepoints for legacy encodings preserves
+            // even characters the requested charset cannot represent.
+            bytes = YayaJson::encode(args[1]).dump(pretty ? 4 : -1, ' ', charset != "UTF-8");
+            if (pretty) bytes += '\n';
+            if (charset != "UTF-8") {
+                std::string encoded;
+                if (!convertEncodingVM(bytes, "UTF-8", charset.c_str(), encoded)) throw std::runtime_error("JSON charset conversion");
+                bytes = std::move(encoded);
+            }
+        } catch (...) { lastError_ = 27; return Value(0); }
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) { lastError_ = 25; return Value(0); }
+        file.write(bytes.data(), bytes.size());
+        file.close();
+        if (!file) { lastError_ = 13; return Value(0); }
+        return Value(1);
+    };
+
     // FCOPY(src, dst) - Copy file
     builtins_["FCOPY"] = [this, isPathSafe, resolveGhostPath](const std::vector<Value>& args) -> Value {
         if (args.size() < 2) return Value(0);
@@ -4868,6 +5125,12 @@ void VM::registerBuiltins() {
         dst = resolveGhostPath(dst);
         
         try {
+            namespace fs = std::filesystem;
+            std::error_code ec;
+            // 移動先が既存のディレクトリなら、その中へ同じ名前で移す。
+            if (fs::is_directory(dst, ec)) dst = (fs::path(dst) / fs::path(src).filename()).string();
+            // YAYA 本体（MoveFile）と同じく、移動先が既にあれば失敗する（シンボリックリンクも上書きしない）。
+            if (fs::exists(fs::symlink_status(dst, ec))) return Value(0);
             if (std::rename(src.c_str(), dst.c_str()) == 0) {
                 return Value(1);
             }
@@ -4957,11 +5220,11 @@ void VM::registerBuiltins() {
     };
     
     // FSEEK(handle, pos) - Seek in file
-    builtins_["FSEEK"] = [yayaFullPath](const std::vector<Value>& args) -> Value {
+    builtins_["FSEEK"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
         // FSEEK(filename, offset, origin) origin は start/current/end。1=成功 / 0=失敗
         if (args.size() < 2) return Value(0);
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it == openFiles.end() || !it->second.stream->is_open()) return Value(0);
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it == openFiles_.end() || !it->second.stream->is_open()) return Value(0);
         std::string origin = args.size() >= 3 ? args[2].asString() : "start";
         std::transform(origin.begin(), origin.end(), origin.begin(), [](unsigned char c) { return std::tolower(c); });
         std::ios_base::seekdir dir = std::ios_base::beg;
@@ -4975,10 +5238,10 @@ void VM::registerBuiltins() {
     };
     
     // FTELL(handle) - Get file position
-    builtins_["FTELL"] = [yayaFullPath](const std::vector<Value>& args) -> Value {
+    builtins_["FTELL"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(-1);
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it == openFiles.end() || !it->second.stream->is_open()) return Value(-1);
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it == openFiles_.end() || !it->second.stream->is_open()) return Value(-1);
         return Value(static_cast<int>(it->second.stream->tellg()));
     };
     
@@ -5042,7 +5305,7 @@ void VM::registerBuiltins() {
     };
     
     // FREADBIN(handle) - Read binary from file
-    builtins_["FREADBIN"] = [yayaFullPath](const std::vector<Value>& args) -> Value {
+    builtins_["FREADBIN"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
         // FREADBIN(filename[, size]) オープン済みならそこから、未オープンなら一時的に開いて読む。EOF は -1
         if (args.empty()) return Value(-1);
         const std::string path = yayaFullPath(args[0].asString());
@@ -5054,19 +5317,19 @@ void VM::registerBuiltins() {
             if (data.empty()) return Value(-1);
             return Value(data);
         };
-        if (auto it = openFiles.find(path); it != openFiles.end()) return readFrom(*it->second.stream);
+        if (auto it = openFiles_.find(path); it != openFiles_.end()) return readFrom(*it->second.stream);
         std::ifstream temp(path, std::ios_base::binary);
         if (!temp.is_open()) return Value(-1);
         return readFrom(temp);
     };
     
     // FWRITEBIN(handle, data) - Write binary to file
-    builtins_["FWRITEBIN"] = [yayaFullPath, isInsideRoot](const std::vector<Value>& args) -> Value {
+    builtins_["FWRITEBIN"] = [this, yayaFullPath, isInsideRoot](const std::vector<Value>& args) -> Value {
         // オープン済みならそこへ、未オープンなら追記で書く
         if (args.size() < 2) return Value();
         const std::string path = yayaFullPath(args[0].asString());
         const std::string data = args[1].asString();
-        if (auto it = openFiles.find(path); it != openFiles.end()) {
+        if (auto it = openFiles_.find(path); it != openFiles_.end()) {
             it->second.stream->write(data.data(), static_cast<std::streamsize>(data.size()));
             it->second.stream->flush();
             return Value();
@@ -5077,59 +5340,56 @@ void VM::registerBuiltins() {
         return Value();
     };
     
-    // FREADENCODE(handle, encoding) - 指定エンコーディングでファイル残り全体を読み込み、
-    // UTF-8 に変換して返す。ハンドル不正/未オープン時は空文字列。
+    // FREADENCODE(filename, count, type) / FWRITEDECODE(filename, data, type) は文字コード変換ではなく、
+    // バイト列と base64（既定）/ form / url 形式の変換（YAYA500 sysfunc.cpp）。FCHARSET の影響を受けない。
+    // count が 0 または省略なら残り全部。開いていないファイルは空。
     builtins_["FREADENCODE"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value("");
-        std::string encoding = args.size() >= 2 ? args[1].asString()
-                                                : (fileCharset_ == 0 ? "CP932" : "UTF-8");
-
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it == openFiles.end() || !it->second.stream->is_open()) {
-            return Value("");
+        if (args.empty()) return Value(std::string());
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it == openFiles_.end() || !it->second.stream->is_open()) return Value(std::string());
+        const auto count = args.size() > 1 ? args[1].asInt64() : 0;
+        if (count < 0) return Value(std::string());
+        std::string raw;
+        char ch;
+        while ((count == 0 || raw.size() < static_cast<size_t>(count)) && it->second.stream->get(ch)) raw += ch;
+        std::string type = args.size() > 2 ? args[2].asString() : "base64";
+        std::transform(type.begin(), type.end(), type.begin(), ::tolower);
+        if (type == "base64") return Value(Base64::encode(raw));
+        std::string result;
+        const char* hex = "0123456789ABCDEF";
+        for (unsigned char c : raw) {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') result += c;
+            else if (c == ' ' && type == "form") result += '+';
+            else { result += '%'; result += hex[c >> 4]; result += hex[c & 15]; }
         }
-
-        std::ostringstream buffer;
-        buffer << it->second.stream->rdbuf();
-        std::string raw = buffer.str();
-
-        std::string norm = normalizeEncodingNameVM(encoding);
-        if (norm == "UTF-8" || norm == "AUTO") {
-            return Value(raw);
-        }
-        std::string converted;
-        if (convertEncodingVM(raw, "CP932", "UTF-8", converted)) {
-            return Value(converted);
-        }
-        return Value("");
+        return Value(result);
     };
 
-    // FWRITEDECODE(handle, data, encoding) - UTF-8 の data を指定エンコーディングへ変換し
-    // ファイルへ書き込む。書き込みバイト数を返す（失敗時は0）。
     builtins_["FWRITEDECODE"] = [this, yayaFullPath](const std::vector<Value>& args) -> Value {
-        if (args.size() < 2) return Value(0);
-        std::string data = args[1].asString();
-        std::string encoding = args.size() >= 3 ? args[2].asString()
-                                                : (fileCharset_ == 0 ? "CP932" : "UTF-8");
-
-        auto it = openFiles.find(yayaFullPath(args[0].asString()));
-        if (it == openFiles.end() || !it->second.stream->is_open()) {
-            return Value(0);
-        }
-
-        std::string norm = normalizeEncodingNameVM(encoding);
-        std::string toWrite = data;
-        if (norm == "CP932") {
-            std::string converted;
-            if (!convertEncodingVM(data, "UTF-8", "CP932", converted)) {
-                return Value(0);
+        if (args.size() < 2) return Value();
+        auto it = openFiles_.find(yayaFullPath(args[0].asString()));
+        if (it == openFiles_.end() || !it->second.stream->is_open()) return Value();
+        std::string type = args.size() > 2 ? args[2].asString() : "base64";
+        std::transform(type.begin(), type.end(), type.begin(), ::tolower);
+        const auto data = args[1].asString();
+        std::string raw;
+        if (type == "base64") raw = Base64::decode(data);
+        else {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            for (size_t i = 0; i < data.size(); ++i) {
+                if (data[i] == '%' && i + 2 < data.size() && hex(data[i+1]) >= 0 && hex(data[i+2]) >= 0) {
+                    raw += static_cast<char>((hex(data[i+1]) << 4) | hex(data[i+2])); i += 2;
+                } else raw += data[i] == '+' && type == "form" ? ' ' : data[i];
             }
-            toWrite = converted;
         }
-        // UTF-8 / AUTO はそのまま書き込む
-
-        it->second.stream->write(toWrite.c_str(), toWrite.length());
-        return Value(static_cast<int>(toWrite.length()));
+        it->second.stream->write(raw.data(), static_cast<std::streamsize>(raw.size()));
+        it->second.stream->flush();
+        return Value();
     };
     
     // FDIGEST(filename, algorithm) - File hash/digest (md5/sha1/crc32)
@@ -5652,25 +5912,24 @@ void VM::registerBuiltins() {
     
     // ===== Additional System/Utility Functions =====
     
-    // EXECUTE(command) - Execute system command (non-blocking)
-    builtins_["EXECUTE"] = [](const std::vector<Value>& args) -> Value {
+    // EXECUTE(command[, arguments]) / EXECUTE_WAIT(command[, arguments])
+    // 実行は必ずホストへ委ね、ホスト側の確認・許可リストを通す。yaya_core 自身はシェルを起動しない（#255）。
+    builtins_["EXECUTE"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(0);
-        std::string command = args[0].asString();
-        
-        // Execute in background (non-blocking)
-        command += " &";
-        int result = system(command.c_str());
-        return Value(result == 0 ? 1 : 0);
+        if (!callback_) { lastError_ = 501; return Value(0); }
+        const auto response = callback_->executeCommandWithArguments(args[0].asString(), false,
+            args.size() > 1 ? args[1].asString() : "");
+        if (!response.value("ok", false)) { lastError_ = response.value("status", 501); return Value(0); }
+        return Value(1);
     };
-    
-    // EXECUTE_WAIT(command) - Execute and wait (blocking)
-    builtins_["EXECUTE_WAIT"] = [](const std::vector<Value>& args) -> Value {
+
+    builtins_["EXECUTE_WAIT"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(0);
-        std::string command = args[0].asString();
-        
-        // Execute and wait for completion
-        int result = system(command.c_str());
-        return Value(WEXITSTATUS(result));
+        if (!callback_) { lastError_ = 501; return Value(-1); }
+        const auto response = callback_->executeCommandWithArguments(args[0].asString(), true,
+            args.size() > 1 ? args[1].asString() : "");
+        if (!response.value("ok", false)) { lastError_ = response.value("status", 501); return Value(-1); }
+        return Value(response.value("exit_code", 0));
     };
     
     // SLEEP(milliseconds) - Sleep
@@ -6029,6 +6288,15 @@ void VM::registerBuiltins() {
         } else if (result.contains("result") && result["result"].is_string()) {
             responseText = result["result"].get<std::string>();
         }
+
+        // Ourin's parsed SAORI shim must keep a 204 response as no value.
+        // Unlike an intentional empty Result on 200, it is not an empty-string
+        // output candidate. This also matches the plugin framework's FUNCTIONEX
+        // wrapper, which emits no result when a command produces no content.
+        std::istringstream statusLine(responseText.substr(0, responseText.find("\r\n")));
+        std::string protocol, statusCode;
+        statusLine >> protocol >> statusCode;
+        if (protocol == "SAORI/1.0" && statusCode == "204") return Value();
 
         // The host may return a pre-parsed Result directly; prefer it when present.
         if (result.contains("result") && result["result"].is_string()) {
@@ -6707,6 +6975,15 @@ void VM::registerBuiltins() {
         return Value(lastOutputNum_);
     };
     
+    // ホスト専用（辞書からは書けない名前）: yaya.txt などの保存設定が見つからなかったロードでも、
+    // 既定の変数ファイルを読み込み、unload で自動保存する（従来の Ourin の動き）。
+    // 保存設定があるときは configureDefaultPersistence が本家 Tc608-8 の規則で扱うので何もしない。
+    builtins_[kUnconfiguredPersistenceRestore] = [this](const std::vector<Value>&) -> Value {
+        if (hasSaveConfiguration_) return Value(0);
+        unconfiguredPersistence_ = true;
+        return Value(restoreVariableFile("") ? 1 : 0);
+    };
+
     // EmBeD_HiStOrY - `%[n]` の実行時参照。n=0 は直前の埋め込み値。
     builtins_["EmBeD_HiStOrY"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value("");
@@ -6719,9 +6996,45 @@ void VM::registerBuiltins() {
     };
 }
 
-// Interpolate embedded expressions in strings like %(_varname) or %(funcname()).
-// %[n] refers to the n-th preceding embedded value in this same string.
-// IMPORTANT: SSP/baseware percent variables like %(charname(0)) should NOT be interpolated by YAYA.
+namespace {
+
+// map のキーのうち s の接頭辞になっている最も長い名前の長さ（無ければ 0）。
+// 接頭辞は s 以下で先頭の文字が同じなので、その範囲のキーだけを調べる。
+template <typename Map, typename Usable>
+size_t longestNamePrefix(const Map& names, const std::string& s, Usable usable) {
+    if (s.empty()) return 0;
+    size_t longest = 0;
+    const auto last = names.upper_bound(s);
+    for (auto it = names.lower_bound(s.substr(0, 1)); it != last; ++it) {
+        const std::string& name = it->first;
+        if (name.size() > longest && s.compare(0, name.size(), name) == 0 && usable(it->second)) {
+            longest = name.size();
+        }
+    }
+    return longest;
+}
+
+// ローカル変数表（名前 ID の線形表）で、値のある変数の名前のうち s の最長の接頭辞の長さ。
+size_t longestLocalNamePrefix(const LocalMap& locals, const std::string& s) {
+    size_t longest = 0;
+    for (const auto& item : locals.items()) {
+        if (item.value.isVoid()) continue;
+        const std::string& name = yaya_names::lookup(item.id);
+        if (name.size() > longest && s.compare(0, name.size(), name) == 0) longest = name.size();
+    }
+    return longest;
+}
+
+} // namespace
+
+// 文字列中の埋め込み要素を YAYA 本家と同じ規則で展開する（既定の embed.lazy on の動き）。
+// - %(式): 名前に関係なく式として評価する（CParser0::ConvertEmbedStringToFormula で TOSTR(式)）。
+// - %名前: 次の % までを対象に、実行時にある変数・関数・システム関数の名前の最長一致で展開する
+//   （CFunction::SolveEmbedCell）。一致しなければ % を含めて残すので、SSP の %username などは
+//   YAYA に同じ名前が無ければベースウェアへそのまま渡る。
+// - %[n]: この文字列の括弧なしの埋め込みのうち、先頭から 0 始まりで n 番目の展開結果。
+//   %(式) の結果は数えない（本家の nindex と CFunction::ExecHistoryP2）。
+// シングルクォートの文字列はここへ来ない（prepareLiteral で定数になる）。
 std::string VM::interpolateString(const std::string& str) {
     std::string result;
     size_t pos = 0;
@@ -6730,13 +7043,6 @@ std::string VM::interpolateString(const std::string& str) {
     // Preserve the caller's history while the nested expression is evaluated.
     std::vector<std::string> previousHistory;
     previousHistory.swap(embeddedHistory_);
-
-    // List of SSP/baseware variables that should NOT be interpolated by YAYA.
-    static const std::unordered_set<std::string> ssp_vars = {
-        "charname", "username", "selfname", "selfname2", "keroname",
-        "month", "day", "hour", "minute", "second",
-        "screenwidth", "screenheight", "property"
-    };
 
     auto trim = [](std::string value) {
         const auto first = value.find_first_not_of(" \t\r\n");
@@ -6762,21 +7068,76 @@ std::string VM::interpolateString(const std::string& str) {
         }
     };
 
-    while (pos < str.length()) {
-        const size_t expressionStart = str.find("%(", pos);
-        const size_t historyStart = str.find("%[", pos);
-        size_t start = std::string::npos;
-        bool isHistoryReference = false;
-        if (expressionStart == std::string::npos) {
-            start = historyStart;
-            isHistoryReference = true;
-        } else if (historyStart == std::string::npos || expressionStart < historyStart) {
-            start = expressionStart;
-        } else {
-            start = historyStart;
-            isHistoryReference = true;
-        }
+    // 括弧なしの埋め込み。segment は % の次から次の % の手前まで。
+    // 戻り値は {文字列に入るもの, %[n] で参照されるもの}。
+    auto expandNamedEmbed = [&](const std::string& segment) -> std::pair<std::string, std::string> {
+        const std::string unmatched = "%" + segment;
+        const auto hasValue = [](const Value& value) { return !value.isVoid(); };
 
+        size_t nameLength = 0;
+        bool isFunction = false;
+        if (segment[0] == '_') {
+            // ローカル変数だけを探す。
+            if (!localScopes_.empty()) nameLength = longestLocalNamePrefix(localScopes_.back().values, segment);
+        } else {
+            // 変数、それより長ければユーザー関数、さらに長ければシステム関数。
+            nameLength = longestNamePrefix(variables_, segment, hasValue);
+            // reference は変数表とは別に持っている。
+            static const std::string referenceName = "reference";
+            if (!references_.empty() && segment.compare(0, referenceName.size(), referenceName) == 0) {
+                nameLength = std::max(nameLength, referenceName.size());
+            }
+            const size_t functionLength = longestNamePrefix(functions_, segment,
+                [](const std::vector<FunctionDecl>& decls) {
+                    return std::any_of(decls.begin(), decls.end(), [](const FunctionDecl& d) { return d.enabled; });
+                });
+            if (functionLength > nameLength) {
+                nameLength = functionLength;
+                isFunction = true;
+            }
+            const size_t builtinLength = longestNamePrefix(builtins_, segment, [](const auto&) { return true; });
+            if (builtinLength > nameLength) {
+                nameLength = builtinLength;
+                isFunction = true;
+            }
+        }
+        if (nameLength == 0) return {unmatched, unmatched};
+
+        // 関数なら続く (…) を引数に、さらに続く […] を添字に含める。本家は名前の直後の文字を
+        // 確かめずに数えるため、直後が開き括弧でないのに閉じ括弧で深さが 0 になった範囲は
+        // 括弧の釣り合わない式になり、式として読めず全体が文字列のまま残る。
+        bool unbalanced = false;
+        int depth = 1;
+        size_t i = 0;
+        if (isFunction) {
+            for (i = nameLength + 1; i < segment.size(); ++i) {
+                depth += (segment[i] == '(') - (segment[i] == ')');
+                if (depth == 0) break;
+            }
+            if (depth == 0) {
+                unbalanced = segment[nameLength] != '(';
+                nameLength = i + 1;
+            }
+        }
+        depth = 1;
+        for (i = nameLength + 1; i < segment.size(); ++i) {
+            if (depth == 0 && segment[i] != '[') break;
+            depth += (segment[i] == '[') - (segment[i] == ']');
+        }
+        if (depth == 0) {
+            unbalanced = unbalanced || segment[nameLength] != '[';
+            nameLength = i;
+        }
+        if (unbalanced) return {unmatched, unmatched};
+
+        const auto value = evaluateEmbeddedExpression(segment.substr(0, nameLength));
+        if (!value) return {unmatched, unmatched};
+        const std::string text = value->asString();
+        return {text + segment.substr(nameLength), text};
+    };
+
+    while (pos < str.length()) {
+        const size_t start = str.find('%', pos);
         if (start == std::string::npos) {
             result += str.substr(pos);
             break;
@@ -6784,7 +7145,23 @@ std::string VM::interpolateString(const std::string& str) {
 
         result += str.substr(pos, start - pos);
 
-        if (isHistoryReference) {
+        const char next = start + 1 < str.length() ? str[start + 1] : '\0';
+        if (next != '(' && next != '[') {
+            const size_t segmentEnd = std::min(str.find('%', start + 1), str.length());
+            const std::string segment = str.substr(start + 1, segmentEnd - start - 1);
+            if (segment.empty()) {
+                // 末尾や %% の % は文字のまま。
+                result += '%';
+            } else {
+                auto [expansion, embedded] = expandNamedEmbed(segment);
+                result += expansion;
+                embeddedHistory_.push_back(std::move(embedded));
+            }
+            pos = segmentEnd;
+            continue;
+        }
+
+        if (next == '[') {
             // Find matching ] while allowing nested brackets and quoted strings.
             int depth = 1;
             char quote = '\0';
@@ -6814,11 +7191,10 @@ std::string VM::interpolateString(const std::string& str) {
             bool substituted = false;
             if (!expression.empty()) {
                 if (const auto offsetValue = evaluateEmbeddedExpression(expression)) {
-                    const auto offset = offsetValue->asInt64();
-                    if (offset >= 0 &&
-                        static_cast<std::uint64_t>(offset) < embeddedHistory_.size()) {
-                        const auto index = embeddedHistory_.size() - 1 - static_cast<size_t>(offset);
-                        result += embeddedHistory_[index];
+                    const auto index = offsetValue->asInt64();
+                    if (index >= 0 &&
+                        static_cast<std::uint64_t>(index) < embeddedHistory_.size()) {
+                        result += embeddedHistory_[static_cast<size_t>(index)];
                         substituted = true;
                     }
                 }
@@ -6844,19 +7220,8 @@ std::string VM::interpolateString(const std::string& str) {
 
         const std::string expr = str.substr(start + 2, end - start - 2);
 
-        bool is_ssp_var = false;
-        for (const auto& ssp_var : ssp_vars) {
-            if (expr == ssp_var || expr.rfind(ssp_var + "(", 0) == 0 ||
-                expr.rfind(ssp_var + "[", 0) == 0) {
-                is_ssp_var = true;
-                break;
-            }
-        }
-
         std::string expansion;
-        if (is_ssp_var) {
-            expansion = "%(" + expr + ")";
-        } else if (const auto value = evaluateEmbeddedExpression(expr)) {
+        if (const auto value = evaluateEmbeddedExpression(expr)) {
             expansion = value->asString();
         } else {
             const Value variableValue = getVariable(expr);
@@ -6864,7 +7229,6 @@ std::string VM::interpolateString(const std::string& str) {
         }
 
         result += expansion;
-        embeddedHistory_.push_back(expansion);
         pos = end + 1;
     }
 

@@ -306,6 +306,7 @@ public final class PluginRegistry {
     /// Use the same resolution and approval checks for isolated package trees
     /// without loading plugins installed in the user's Application Support.
     func discoverAndLoad(in directories: [URL]) {
+        unloadAll()
         // 全検索パスから候補を収集し、ID ごとに優先順位の高いものを選ぶ。
         var candidates: [String: [PluginCandidate]] = [:]  // id -> candidates (descending priority)
         for dir in directories {
@@ -466,7 +467,8 @@ public final class PluginRegistry {
             case .nativePackage(_, let pkg, _):
                 return PluginRegistry.peekID(at: pkg) ?? ""
             case .nativeDirect(let bundleURL):
-                return PluginRegistry.peekID(at: bundleURL.deletingLastPathComponent()) ?? ""
+                return PluginRegistry.peekID(at: bundleURL)
+                    ?? PluginRegistry.peekID(at: bundleURL.deletingLastPathComponent()) ?? ""
             case .windows(let record, _), .legacy(let record):
                 return record.meta.id
             }
@@ -496,7 +498,8 @@ public final class PluginRegistry {
                 NSLog("Plugin skipped (migration record has no executable): \(item.path)")
                 return
             }
-            let id = PluginRegistry.peekID(at: item.deletingLastPathComponent()) ?? ""
+            let id = PluginRegistry.peekID(at: item)
+                ?? PluginRegistry.peekID(at: item.deletingLastPathComponent()) ?? ""
             candidates[id, default: []].append(.nativeDirect(bundleURL: item))
             return
         }
@@ -703,7 +706,7 @@ public final class PluginRegistry {
     private static func readMeta(from plugin: Plugin,
                                  metadataRootURL: URL?,
                                  installManifest: InstallManifest?,
-                                 isNative: Bool) -> PluginMeta? {
+                                 isNative: Bool = true) -> PluginMeta? {
         let bundle = plugin.bundle
         let descriptorURL = metadataRootURL?.appendingPathComponent("descript.txt")
             ?? bundle?.url(forResource: "descript", withExtension: "txt")

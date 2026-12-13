@@ -1180,11 +1180,15 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// ブロッキングモーダルではなく専用ウィンドウとして保持する。
     var teachBoxTextField: NSTextField?
     var teachBoxProgrammaticClose = false
-    /// 現在表示中のInputBox/CommunicateBoxをスクリプトから閉じるためのモーダル参照。
-    var activeInputAlert: NSAlert?
-    var activeInputDialogID: String?
+    /// ScriptBox / TextAreaBox の非モーダル入力窓（`\![close,scriptbox|textareabox]` で ID ごとに閉じる）。
     var scriptTextDialogs: [ScriptTextDialog] = []
-    var inputDialogCloseRequested = false
+    /// 開いている入力ボックス（モーダルにしない。\![close,inputbox] で ID ごとに閉じる）。
+    var activeInputDialogs: [ModelessInputDialog] = []
+    /// GhostManager+TextArea.swift のモーダル textareabox（`openTextAreaBox` 直呼び用）。
+    var activeTextAreaAlert: NSAlert?
+    var activeTextAreaID: String?
+    var textAreaCloseRequested = false
+    /// 現在表示中の CommunicateBox をスクリプトから閉じるためのモーダル参照。
     var activeCommunicateAlert: NSAlert?
     var communicateDialogCloseRequested = false
     var activeChoiceAlert: NSAlert?
@@ -1204,7 +1208,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var balloonViewModels: [Int: BalloonViewModel] = [:]
 
     // Balloon configuration and image loader
-    var balloonConfig: BalloonConfig?
+    var balloonConfig: BalloonConfig? {
+        // 切り替え（\![change,balloon]・\![reload,descript] など）で、作成済みのバルーンの既定スタイルも新しい設定にする。
+        didSet { applyBalloonConfigDefaultsToBalloonViewModels(previous: oldValue) }
+    }
     var balloonImageLoader: BalloonImageLoader?
     var activeBalloonDirectoryURL: URL?
     var explicitlySelectedBalloonDirectoryURL: URL?
@@ -1403,6 +1410,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }()
     /// スコープごとの最新サーフェス要求。非同期ロード完了後に古い要求が表示を復活させないために使う。
     var surfaceRequestGenerationByScope: [Int: UInt64] = [:]
+    /// バルーンが閉じてから OnSurfaceRestore を送るまでの秒数（SSP は 15 秒）。テストでは短くする。
+    var surfaceRestoreDelay: TimeInterval = 15
+    /// トークをバルーンに表示してから、まだ OnSurfaceRestore を送っていない。
+    var surfaceRestorePending = false
+    /// バルーンが閉じた後の OnSurfaceRestore 待ち。新しいトークの表示で取り消す。
+    var surfaceRestoreTimer: Timer?
     var waitingForAnimation: Int? = nil  // Animation ID we're waiting for
 
     // Window management (used by Window extension)
@@ -1410,6 +1423,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var moveEpoch: UInt64 = 0
     var stickyWindowRelationships: [Int: Set<Int>] = [:] // Master scope -> follower scopes
     var stickyWindowOffsets: [Int: [Int: CGPoint]] = [:] // Master scope -> follower scope -> initial relative origin
+    /// sticky 窓の親窓移動を見る didMove observer（Master scope -> token）。
+    /// `removeObserver(_:name:object:)` はセレクタで区別できず、窓位置の保存・バルーン追従用の
+    /// `characterWindowDidChangeFrame` の購読まで外してしまうため、sticky 用だけをトークンで解除する。
+    var stickyWindowObservers: [Int: NSObjectProtocol] = [:]
     var windowZOrderScopes: [Int]? = nil // Persisted z-order group for windows created later
     var pendingWindowStateReasons: [Int: String] = [:] // Scope -> reason for the next minimize/restore notification
     var serikoScaleFactorsByScope: [Int: [Int: CGPoint]] = [:] // scope -> animationID -> x/y multiplier
@@ -1470,6 +1487,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var httpStreamingTasks: [String: URLSessionDataTask] = [:]
     /// 同じゴーストから同一 URL への二重取得を、種類とイベント名を問わず抑止する。
     var httpRequestRunners: [String: HTTPDataTaskRunner] = [:]
+    /// `\![execute,filewatch]` の監視（初回の監視開始時に作る）。
+    var fileWatchRegistry: FileWatchRegistry?
+    /// 再生中のスクリプトが SSTP など外部から送られたものか（`runTranslatedScript` で更新）。
+    var currentPlaybackIsExternal = false
+    var icalRequests: [String: UUID] = [:]
     /// URLドロップの実ダウンロードはゴースト単位で一件だけ実行し、終了まで delegate を保持する。
     var activeURLDropTransferID: UUID?
     var activeURLDropTask: URLSessionDownloadTask?
@@ -1746,6 +1768,15 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         }
     }
     
+    /// descript.txt の `sakura.name` / `kero.name` を `%selfname` / `%keroname` に反映する。
+    /// OnBoot / OnFirstBoot の応答は OnNotifySelfInfo による保存値の更新より先に展開されるため、
+    /// 保存値（初回は未設定、別ゴーストの後は前回の名前）ではなく、このゴースト自身の名前を先に設定する。
+    /// UserDefaults の共有キーには書き込まない（ゴースト別の値で他ゴーストの保存値を上書きしない）。
+    func applyCharacterNames(from config: GhostConfiguration) {
+        sakuraEngine.envExpander.selfname = config.sakuraName
+        sakuraEngine.envExpander.keroname = config.keroName ?? ""
+    }
+
     func loadDressupConfiguration() {
         dressupConfigurations.removeAll()
         dressupDefaultsAppliedScopes.removeAll()
@@ -1770,12 +1801,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         guard let shellPath = loadShellPath() else { return }
         let descriptPath = shellPath.appendingPathComponent("descript.txt")
 
-        var content: String?
-        if let utf8Content = try? String(contentsOf: descriptPath, encoding: .utf8) {
-            content = utf8Content
-        } else if let shiftJISContent = try? String(contentsOf: descriptPath, encoding: .shiftJIS) {
-            content = shiftJISContent
-        }
+        let content = (try? Data(contentsOf: descriptPath)).flatMap(EncodingAdapter.decodeTextDefinition)
 
         guard let fileContent = content else {
             Log.debug("[GhostManager] Failed to load shell descript.txt")
@@ -1991,9 +2017,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         if let kero = keroName {
             defaults.set(kero, forKey: "OurinKeroName")
         }
-        sakuraEngine.envExpander.selfname = sakuraName
-        if let kero = keroName {
-            sakuraEngine.envExpander.keroname = kero
+        if let config = ghostConfig {
+            // OnNotifySelfInfo は全セッションへ配られるため、他ゴーストの名前で自分の値を上書きしない。
+            applyCharacterNames(from: config)
+        } else {
+            sakuraEngine.envExpander.selfname = sakuraName
+            if let kero = keroName {
+                sakuraEngine.envExpander.keroname = kero
+            }
         }
         Log.debug("[GhostManager] Saved character names - Sakura: \(sakuraName), Kero: \(keroName ?? "none")")
     }
@@ -2014,10 +2045,22 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             ghostURL: ghostURL,
             ghostRoot: ghostRoot,
             moduleName: moduleName,
-            nativeModuleOverride: ShioriRuntimeFactory.nativeOverride(for: ghostConfig) == moduleName,
+            nativeModuleOverride: ShioriRuntimeFactory.usesNativeOverride(moduleName: moduleName, configuration: ghostConfig),
             communication: communication
         )
         return context.nativeModuleOverride ? context : prepareYayaDictionaries(context)
+    }
+
+    /// SSP はゴーストごとに ghost/master/profile を作って設定を置く。辞書にはそれがある前提で
+    /// ファイルを置くものがある（Taromati2 の PROFILE_PATH）ので、SHIORI を読む前に用意する。
+    static func prepareProfileDirectory(ghostRoot: URL) {
+        let profile = ghostRoot.appendingPathComponent("profile", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: ghostRoot.path) else { return }
+        do {
+            try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        } catch {
+            Log.info("[GhostManager] Could not create profile folder: \(error.localizedDescription)")
+        }
     }
 
     /// 共通Factoryとload(context:)を通じてSHIORIを生成・ロードする。
@@ -2081,10 +2124,13 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             let ghostRoot = self.ghostURL.appendingPathComponent("ghost/master", isDirectory: true)
             Log.debug("[GhostManager] Ghost root: \(ghostRoot.path)")
+            Self.prepareProfileDirectory(ghostRoot: ghostRoot)
             // Load ghost configuration from descript.txt
             if let config = GhostConfiguration.load(from: ghostRoot) {
                 self.ghostConfig = config
                 self.activeShellName = config.defaultShellDirectory.isEmpty ? "master" : config.defaultShellDirectory
+                // OnBoot / OnFirstBoot の応答の %selfname / %keroname は OnNotifySelfInfo より先に展開される。
+                self.applyCharacterNames(from: config)
                 DispatchQueue.main.async {
                     AppDelegate.resolve()?.recordActiveGhostForCrashRecovery(name: config.name, manager: self)
                 }
@@ -2327,10 +2373,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         didShutdown = true
         discardPlayback()
         surfaceRequestGenerationByScope.removeAll()
+        // 開いたままの入力ボックスは、結果のイベントを送らずに閉じる。
+        activeInputDialogs.forEach { $0.dismiss() }
         cancelActiveURLDropDownload()
         cancelAllHTTPRequests()
         for socket in Array(webSockets.values) { socket.close(normal: false) }
         discardWindowMoves()
+        fileWatchRegistry?.cancelAll()
+        fileWatchRegistry = nil
         osuwariTracker?.stop()
         vanishSelectedSourceScript = nil
         vanishSelectedDisplayScript = nil
@@ -2343,6 +2393,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         }
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
         removeScreenChangeObserver()
+        removeStickyWindowObservers()
         NotificationCenter.default.removeObserver(self)
         if let config = ghostConfig,
            let dispatcher = AppDelegate.resolve()?.pluginDispatcher {
@@ -2359,6 +2410,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         }
         localEventTimers.removeAll()
         hoveredAnchorsByScope.removeAll()
+        cancelSurfaceRestoreTimer()
+        surfaceRestorePending = false
         for timer in remoteEventTimers.values {
             timer.invalidate()
         }
@@ -2877,6 +2930,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     /// 既にOnTranslate/MAKOTOを通過したスクリプトを再生する。
     /// SSTP応答と実再生で同じ翻訳結果を共有し、二重翻訳を避けるための内部境界。
+    /// - Parameters:
+    ///   - security: SHIORI へ折り返す SecurityLevel / SecurityOrigin。
+    ///   - isExternal: SSTP など外部から送られたスクリプトか。外部から実行できない
+    ///     コマンド（`\![open,file]`・`\![execute,filewatch]` 等）の判定に使う（#253）。
+    func runTranslatedScript(_ script: String, security: ShioriSecurityContext = .local, isExternal: Bool) {
+        var context = ScriptTranslationContext.baseware
+        context.isSSTP = isExternal
+        runTranslatedScript(script, security: security, translationContext: context)
+    }
+
     func runTranslatedScript(_ script: String, security: ShioriSecurityContext = .local,
                              queueAppendDuringPlayback: Bool = false,
                              translationContext: ScriptTranslationContext = .baseware) {
@@ -2891,8 +2954,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             startPlaybackIfNeeded()
             return
         }
+
         // Reset playback state and balloon text for new script
         discardPlayback()
+        currentPlaybackIsExternal = translationContext.isSSTP
         recordTranslatedScriptStart(trimmed, tokens: tokens, context: translationContext, security: security)
         quickMode = false
         preciseBase = Date()
@@ -2974,6 +3039,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         resetVoiceSynthesisState()
         resetScriptScopedBalloonSettings()
         let remaining = playbackQueue.count
+        currentPlaybackIsExternal = context.isSSTP
         emitOwnedPlaybackTokens(tokens, security: security)
         playbackQueue.prioritizeAppendedUnits(after: remaining)
     }
@@ -2996,6 +3062,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                    translationContext: ScriptTranslationContext = .baseware) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        currentPlaybackIsExternal = translationContext.isSSTP
+        choiceSourceScript = trimmed
         let hasText = sakuraEngine.containsTextInPreprocessedScript(trimmed)
         if hasText {
             choiceSourceScript = trimmed
@@ -3046,6 +3114,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         let trimmed = translateForDisplay(script, context: source)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        currentPlaybackIsExternal = false
         choiceSourceScript = trimmed
         recordBacklog(from: trimmed)
         let previousID = pluginScriptOriginID
@@ -3379,10 +3448,50 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         }
     }
 
+    /// 外部（SSTP）由来スクリプトでも実行してよい `\![execute,*]`。
+    /// filewatch / schedule-* は各処理側で外部由来を拒否する。
+    static let externallyAllowedExecuteSubcommands: Set<String> = [
+        "resetwindowpos", "resetballoonpos", "headline",
+        "filewatch", "schedule-add", "schedule-delete", "schedule-get"
+    ]
+
+    /// 外部（SSTP）由来スクリプトに許可しないコマンドを拒否し、OnSecurityWarning で知らせる。
+    func rejectExternalScriptCommand(_ command: String) {
+        Log.info("[GhostManager] Refused external script command: \(command)")
+        EventBridge.shared.notifyCustom("OnSecurityWarning", refs: [
+            "source": "external_script_denied",
+            "detail": command
+        ])
+    }
+
+    /// 外部（SSTP）由来スクリプトに許可しない `\![open,*]`。
+    /// ローカルのファイル・アプリを開く操作と、HTTP 送受信を行う操作。
+    static let externallyDeniedOpenSubcommands: Set<String> = [
+        "file", "editor", "explorer", "http", "send", "pictureviewer", "archiveviewer"
+    ]
+
+    static func isExternallyAllowedOpenCommand(_ args: [String]) -> Bool {
+        guard args.count >= 2 else { return true }
+        return !externallyDeniedOpenSubcommands.contains(args[1].lowercased())
+    }
+
+    /// 外部（SSTP）由来スクリプトから開いてよい URL か。`file:` やアプリ起動用の独自スキームは開かせない。
+    static func isExternallyOpenableURL(_ target: String) -> Bool {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = browserURL(for: trimmed), !url.isFileURL,
+              let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
     /// `\![execute,*]` の外部連携・ファイル操作を再生キュー上で実行する。
-    private func executeSakuraScriptExecuteCommand(args: [String]) {
+    /// - Parameter isExternal: コマンドを含むスクリプトが SSTP など外部由来か。
+    func executeSakuraScriptExecuteCommand(args: [String], isExternal: Bool) {
         guard args.count >= 2 else { return }
         let subcmd = args[1].lowercased()
+        if isExternal && !Self.externallyAllowedExecuteSubcommands.contains(subcmd) {
+            rejectExternalScriptCommand("execute,\(subcmd)")
+            return
+        }
         if subcmd == "resetwindowpos" {
             executeResetWindowPos()
         } else if subcmd == "resetballoonpos" {
@@ -3425,6 +3534,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             executeNslookup(params: Array(args.dropFirst(2)))
         } else if subcmd == "websocket" {
             executeWebSocket(params: Array(args.dropFirst(2)))
+        } else if subcmd == "filewatch" {
+            executeFileWatch(params: Array(args.dropFirst(2)), isExternal: isExternal)
+        } else if subcmd == "schedule-add" || subcmd == "schedule-delete" || subcmd == "schedule-get" {
+            executeGhostSchedule(subcommand: subcmd, arguments: Array(args.dropFirst(2)), isExternal: isExternal)
         }
     }
 
@@ -4082,6 +4195,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         playbackQueue.append(.deferredCommand { [weak self] in
                             self?.setBalloonMarker(marker)
                         })
+                    } else if first == "open", args.count >= 2,
+                              currentPlaybackIsExternal,
+                              !Self.isExternallyAllowedOpenCommand(args) {
+                        rejectExternalScriptCommand("open,\(args[1].lowercased())")
                     } else if first == "open", args.count >= 2 {
                         let openType = args[1].lowercased()
                         switch openType {
@@ -4231,7 +4348,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                 self.openBacklogViewer()
                             })
                         case "browser":
-                            if args.count >= 3 {
+                            if args.count >= 3, currentPlaybackIsExternal, !Self.isExternallyOpenableURL(args[2]) {
+                                rejectExternalScriptCommand("open,browser")
+                            } else if args.count >= 3 {
                                 let target = args[2]
                                 playbackQueue.append(.deferredCommand {
                                     self.openURL(target)
@@ -4360,9 +4479,13 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                             })
                         default:
                             // \![open,URL] は未知のサブコマンドとして捨てず、URLとして委譲する。
-                            playbackQueue.append(.deferredCommand {
-                                self.openURL(args[1])
-                            })
+                            if currentPlaybackIsExternal && !Self.isExternallyOpenableURL(args[1]) {
+                                rejectExternalScriptCommand("open,url")
+                            } else {
+                                playbackQueue.append(.deferredCommand {
+                                    self.openURL(args[1])
+                                })
+                            }
                         }
                     } else if first == "close", args.count >= 2 {
                         let closeType = args[1].lowercased()
@@ -4371,11 +4494,15 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                             guard let self else { return }
                             switch closeType {
                             case "inputbox", "scriptbox":
+                                // \![close,scriptbox,ID] も \![close,inputbox] と同じく
+                                // キャンセルイベントを発生させずに閉じる。
                                 let id = params.first ?? closeType
                                 _ = self.closeInputDialog(id: id)
                                 self.closeScriptTextDialogs(id: id, multiline: false)
                             case "textareabox":
-                                self.closeScriptTextDialogs(id: params.first ?? closeType, multiline: true)
+                                let id = params.first ?? closeType
+                                _ = self.closeTextAreaDialog(id: id)
+                                self.closeScriptTextDialogs(id: id, multiline: true)
                             case "communicatebox":
                                 self.closeCommunicateBoxDialog()
                             case "dialog":
@@ -4410,6 +4537,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                             guard let self else { return }
                             if cancelType == "websocket" {
                                 self.cancelWebSocket(params: params)
+                            } else if cancelType == "ical" {
+                                self.cancelHTTPStreaming(params: params)
+                            } else if cancelType == "filewatch" {
+                                self.fileWatchRegistry?.cancel(path: params.first ?? "")
                             } else if cancelType == "http" {
                                 self.cancelHTTPStreaming(params: params)
                             }
@@ -4706,8 +4837,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                                     preserveFollowingPlayback: true, security: security)
                         })
                     } else if first == "execute", args.count >= 2 {
+                        let isExternal = currentPlaybackIsExternal
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            self?.executeSakuraScriptExecuteCommand(args: args)
+                            self?.executeSakuraScriptExecuteCommand(args: args, isExternal: isExternal)
                         })
                     } else if first == "create", args.count >= 2 {
                         let createType = args[1].lowercased()
@@ -5646,6 +5778,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                     // \q はバルーン本文に描いてクリックで選ばせる（SSP 互換）。本文に描けない
                     // 選択肢（\__q 等）が残る時だけ従来のダイアログで提示する。
                     presentPendingChoices()
+                } else {
+                    scheduleSurfaceRestoreIfTalkEnded()
                 }
                 return
             }
@@ -6245,6 +6379,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         }
 
         sendUserInfoNotify()
+        // OnNotifyHolidayInfo: 今日が祝日のときだけ、OnNotifyUserInfo の直後に送る。
+        sendHolidayInfoNotify()
 
         // OnNotifyOSInfo: macOS/CPU/memory/uptime を実環境から通知する。
         bridge.notify(.OnNotifyOSInfo, params: SystemNotificationData.currentOSInfo().parameters, to: self, ignoreResponseScript: true)
@@ -6529,7 +6665,9 @@ extension GhostManager {
         if let id = Int(identifier) {
             switchBalloon(to: id, scope: currentScope)
         } else {
-            _ = switchBalloon(named: identifier, scope: currentScope, raiseEvent: true)
+            if !switchBalloon(named: identifier, scope: currentScope, raiseEvent: true) {
+                Log.info("[GhostManager] Invalid balloon ID: \(balloonID)")
+            }
         }
     }
 }

@@ -338,6 +338,8 @@ public enum EventReferenceTable {
         // Reference* contains a byte-value-1-delimited MAYUNA record.
         .init(id: "OnNotifyDressupInfo", references: ["dressupInfo"], notifyReturnIgnored: true, category: "system"),
         .init(id: "OnNotifyUserInfo", references: ["addressName", "fullName", "birthday", "gender"], notifyReturnIgnored: true, category: "system"),
+        // UKADOC 2.9.11: 今日の祝日名。祝日でない日や、名前の載っていない祝日では送られない。
+        .init(id: "OnNotifyHolidayInfo", references: ["name", "date", "countryCode"], notifyReturnIgnored: true, category: "system"),
         .init(id: "OnNotifyOSInfo", references: ["osInfo", "cpuInfo", "memoryInfo", "uptimeMinutes"], notifyReturnIgnored: true, category: "system"),
         // Reference* はインストール済みフォントの数だけ繰り返される。
         .init(id: "OnNotifyFontInfo", references: ["fontName"], notifyReturnIgnored: true, category: "system"),
@@ -430,6 +432,16 @@ public enum EventReferenceTable {
         // UKADOC: URL, scope, MIME, then the host's planned action.
         .init(id: "OnURLQuery", references: ["url", "scopeID", "mimeType", "plannedAction"], category: "dragdrop"),
         .init(id: "OnWallpaperChange", references: ["filePath"], category: "dragdrop"),
+        // UKADOC 2.8.86。R6 以降はモニタごとの「番号[\\1]パス[\\1]スタイル」が続く。
+        .init(id: "OnDesktopWallpaperChange", references: ["state", "cause", "path", "previousPath", "style", "backgroundColor"], category: "system"),
+        // UKADOC 2.8.90: \![execute,ical-get/ical-post]。Complete の Reference は予定の数だけ続く。
+        // Failure / Progress は OnExecuteHTTPFailure / OnExecuteHTTPComplete と同じ並び（R4 は parse / downloading など）。
+        // UKADOC 2.8.91 / 2.8.90。ScheduleGetComplete と ScheduleTodayNotify の Reference は予定の数だけ続く。
+        .init(id: "OnExecuteScheduleGetComplete", references: ["calendar"], category: "calendar"),
+        .init(id: "OnScheduleTodayNotify", references: ["schedule"], category: "calendar"),
+        // UKADOC 2.9.13: 内蔵SAORIモジュールの --async の結果。Complete の R4 以降は Value0 以降。
+        .init(id: "OnInternalSaoriComplete", references: ["asyncID", "result", "module", "function"], category: "saori"),
+        .init(id: "OnInternalSaoriFailure", references: ["asyncID", "reason", "module", "function"], category: "saori"),
         // UKADOC: R2 は予約／空欄、R3=対象種別、R4=更新理由。
         .init(id: "OnUpdateBegin", references: ["ghostName", "path", "unused2", "targetType", "executionReason"], category: "update"),
         .init(id: "OnUpdateCheckComplete", references: ["reason", "fileList", "unused2", "targetType", "executionReason"], category: "update"),
