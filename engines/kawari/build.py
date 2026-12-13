@@ -17,6 +17,21 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 LIMIT = 64 * 1024 * 1024
+CHARSET_PATCH = "macOS-iconv-UTF-32LE"
+
+
+def configure_mac_charset(src):
+    # Darwin iconv's WCHAR_T conversion depends on the calling process'
+    # LC_CTYPE. In a GUI/XPC process it can silently lose the Japanese text.
+    # Both supported macOS architectures have little-endian 32-bit wchar_t.
+    # Change both directions locally, without modifying a process-wide locale.
+    charset = src / "misc/charset.cpp"
+    before = charset.read_bytes()
+    if (hashlib.sha256(before).hexdigest() != "35aea0ab8bef69b95f84abf3c81ded652f1a46028fc0d7428986e3ca5b38dac5"
+            or before.count(b'"WCHAR_T"') != 2):
+        raise ValueError("unexpected KAWARI iconv source")
+    charset.write_bytes(b'static_assert(sizeof(wchar_t) == 4, "macOS wchar_t required");\n' +
+                        before.replace(b'"WCHAR_T"', b'"UTF-32LE"'))
 
 
 def unpack(pin, archive, destination):
@@ -79,6 +94,7 @@ def main():
         regexp.rmdir()
         unpack(pins["uka_regexp"], archives["uka_regexp"], regexp)
         src = source / "build/src"
+        configure_mac_charset(src)
         # Preserve the exact upstream source list and the native-SAORI option.
         variables = {}
         for line in (src / "files.mak").read_text().replace("\\\n", " ").splitlines():
@@ -121,14 +137,15 @@ def main():
                            + ["-output", str(final)], check=True)
         else:
             shutil.copyfile(products[0], final)
-        subprocess.run(["/usr/bin/lipo", str(final), "-verify_arch"] + architectures, check=True)
+        for arch in architectures:
+            subprocess.run(["/usr/bin/lipo", str(final), "-verify_arch", arch], check=True)
         final.with_suffix(".dylib.plist").write_bytes(plistlib.dumps({"OurinShioriABI": "ukagaka-long"}))
         shutil.copyfile(source / "LICENSE", output / "LICENSE.kawari")
         shutil.copyfile(regexp / "LICENSE", output / "LICENSE.uka_regexp")
         shutil.copyfile(HERE / "UPSTREAM.json", output / "UPSTREAM.json")
         (output / "BUILD.json").write_text(json.dumps({
             "upstream": pins, "architectures": architectures, "deployment_target": "13.0",
-            "source_modifications": [], "native_saori": True, "abi": "ukagaka-long",
+            "source_modifications": [CHARSET_PATCH], "native_saori": True, "abi": "ukagaka-long",
             "sources": {f: hashlib.sha256((src / f).read_bytes()).hexdigest() for f in files},
             "compiler": subprocess.check_output([args.cxx, "--version"], text=True).splitlines()[0],
             "artifact_sha256": hashlib.sha256(final.read_bytes()).hexdigest(),

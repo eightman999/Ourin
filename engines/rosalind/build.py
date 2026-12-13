@@ -80,7 +80,11 @@ def main():
         config = work/'NuGet.Config'
         config.write_text('<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>')
         project = source/'Rosalind.NET.CSharp/Rosalind.NET.CSharp.csproj'
-        runtime_args = ['--runtime', args.runtime, '-p:SelfContained=true', '-p:RuntimeFrameworkVersion=10.0.12'] if args.self_contained else []
+        if args.self_contained:
+            # Restore must use just the target RID. Inferring the SDK host's
+            # RID as well breaks a locked cross-architecture restore (NU1004).
+            env['RuntimeIdentifier'] = args.runtime
+        runtime_args = ['--runtime', args.runtime, '-p:SelfContained=true', '-p:RuntimeFrameworkVersion=10.0.16'] if args.self_contained else []
         subprocess.run([args.dotnet, 'restore', str(project), '--locked-mode', '--configfile', str(config)]+runtime_args, cwd=work, env=env, check=True, timeout=300)
         subprocess.run([args.dotnet, 'publish', str(project), '-c', 'Release', '--no-restore', '--self-contained', str(args.self_contained).lower(), '-o', str(output)]+runtime_args, cwd=work, env=env, check=True, timeout=300)
         shutil.copyfile(source/'LICENSE', output/'LICENSE.Rosalind.txt')
@@ -100,7 +104,7 @@ def main():
             for file in package.iterdir():
                 if file.is_file() and (file.suffix == '.nuspec' or any(word in file.name.lower() for word in ('license', 'notice'))):
                     shutil.copyfile(file, notices/(name+'-'+file.name))
-        (output/'BUILD.json').write_text(json.dumps({'sdk': version, 'target_framework': pin['target_framework'], 'revision': pin['revision'], 'self_contained': args.self_contained, 'runtime': args.runtime if args.self_contained else None, 'runtime_version': '10.0.12' if args.self_contained else None}, indent=2)+'\n')
+        (output/'BUILD.json').write_text(json.dumps({'sdk': version, 'target_framework': pin['target_framework'], 'revision': pin['revision'], 'self_contained': args.self_contained, 'runtime': args.runtime if args.self_contained else None, 'runtime_version': '10.0.16' if args.self_contained else None}, indent=2)+'\n')
     print('Built real Rosalind C# host: '+str(output/'Rosalind.NET.CSharp.dll'))
 
 

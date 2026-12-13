@@ -1,0 +1,16 @@
+LANGUAGE 0x09, 1
+STRINGTABLE
+BEGIN
+    15 "English"
+    16 "Question"
+    17 "Confirm?"
+END
+LANGUAGE 0x11, 1
+STRINGTABLE
+BEGIN
+    15 "桜鈴"
+    16 "質問"
+    17 "確認しますか？"
+    31 "A表Z"
+    32 "末尾"
+END

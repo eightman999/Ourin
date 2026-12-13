@@ -1,3 +1,4 @@
+#include "../../../../src/SakuraOption.hpp"
 #include	"satori.h"
 
 #include	<fstream>
@@ -525,13 +526,10 @@ int Satori::SentenceToSakuraScriptInternal(const strvec &vec,string &result,stri
 				}
 
 				if (*p=='[') {
-					const char* opt_start = ++p;
-					while (*p!=']') {
-						if (p[0]=='\\' && p[1]==']')	// エスケープされた]
-							++p;
-						p += _ismbblead(*p) ? 2 : 1;
+					if (!ourin::readSakuraOption(p, opt)) {
+						result += c + cmd + p;
+						break;
 					}
-					opt.assign(opt_start, p++ -opt_start);
 					opt=UnKakko(opt.c_str());
 				}
 
@@ -620,13 +618,10 @@ int Satori::SentenceToSakuraScriptInternal(const strvec &vec,string &result,stri
 				string opt="";
 
 				if ( (cmd=="property") && (*p=='[') ) {
-					const char* opt_start = ++p;
-					while (*p!=']') {
-						if (p[0]=='\\' && p[1]==']')	// エスケープされた]
-							++p;
-						p += _ismbblead(*p) ? 2 : 1;
+					if (!ourin::readSakuraOption(p, opt)) {
+						result += c + cmd + p;
+						break;
 					}
-					opt.assign(opt_start, p++ -opt_start);
 					opt=UnKakko(opt.c_str());
 				}
 

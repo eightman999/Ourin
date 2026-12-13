@@ -37,7 +37,7 @@ struct SoundPlayerTests {
 
     /// 単純な PCM16・モノラルの WAV を生成する。
     /// AVAudioPlayer がデコードできる有効なファイルがあれば十分で、音声出力は前提としない。
-    private func makeWav(at url: URL, seconds: Double) throws {
+    private func makeWav(at url: URL, seconds: Double, amplitude: Double = 8000) throws {
         let sampleRate = 22050
         let frameCount = max(1, Int(Double(sampleRate) * seconds))
         let bytesPerFrame = 2
@@ -54,7 +54,7 @@ struct SoundPlayerTests {
         ascii("data"); u32(UInt32(dataSize))
         for i in 0..<frameCount {
             let phase = Double(i) / Double(sampleRate) * 2 * Double.pi * 440
-            let value = Int16(sin(phase) * 8000)
+            let value = Int16(sin(phase) * amplitude)
             withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
         }
         try data.write(to: url)
@@ -601,6 +601,33 @@ struct SoundPlayerTests {
         #expect(terminal.map(\.id) == ["OnSoundSpectrum", "OnSoundStop"])
         #expect(terminal.first?.refs == ["tone.wav", "0", "0", "0", "", "", previous.refs.last ?? ""])
         #expect(terminal.last?.refs == ["tone.wav", "close"])
+    }
+
+    @Test @MainActor
+    func repeatedVoiceWaitsForEachPlaybackAndResumes() async throws {
+        let root = try makeTempGhostURL()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeWav(at: root.appendingPathComponent("sound/same.wav"), seconds: 0.3, amplitude: 0)
+        let manager = GhostManager(ghostURL: root)
+        defer { _ = manager.shutdown() }
+        // SSP 2.9.44: 再生ごとにチェックポイントを置き、早すぎる再開と永久待ちを両方検出。
+        let start = ProcessInfo.processInfo.systemUptime
+        var checkpoints: [Double] = []
+        for wait in [#"\_V"#, #"\![sound,wait]"#] {
+            for token in manager.sakuraEngine.parse(script: #"\_v[same.wav]"# + wait) {
+                manager.sakuraEngine(manager.sakuraEngine, didEmit: token)
+            }
+            manager.playbackQueue.append(.deferredCommand {
+                checkpoints.append(ProcessInfo.processInfo.systemUptime - start)
+            })
+        }
+        manager.processNextUnit()
+        try await waitUntil { checkpoints.count == 2 }
+        try #require(checkpoints.count == 2)
+        #expect(checkpoints[0] >= 0.25)
+        #expect(checkpoints[1] - checkpoints[0] >= 0.25)
+        try await waitUntil { manager.currentSounds.isEmpty }
+        #expect(manager.namedSounds["same.wav"] == nil)
     }
 
     @Test @MainActor

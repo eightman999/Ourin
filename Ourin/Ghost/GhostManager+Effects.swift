@@ -378,32 +378,39 @@ extension GhostManager {
 
     /// Switch balloon by numeric ID or balloon directory/name.
     @discardableResult
-    func switchBalloon(named identifier: String, scope: Int, raiseEvent: Bool = false) -> Bool {
+    func switchBalloon(named identifier: String, scope: Int, raiseEvent _: Bool = false,
+                       security: ShioriSecurityContext = .local) -> Bool {
         let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             Log.info("[GhostManager] change,balloon ignored: empty identifier")
             return false
         }
 
-        let previousBalloon = balloonConfig?.name ?? ""
-        if raiseEvent {
-            EventBridge.shared.notify(.OnBalloonChange, refs: ["prevBalloonName": previousBalloon, "newBalloonName": trimmed, "phase": "changing"])
-        }
-
+        // Changing a scope's surface ID does not select a new balloon package.
         if let id = Int(trimmed) {
             switchBalloon(to: id, scope: scope)
-            EventBridge.shared.notify(.OnBalloonChange, refs: ["prevBalloonName": previousBalloon, "newBalloonName": trimmed, "phase": "changed"])
             return true
         }
 
         if let directory = resolveBalloonDirectory(named: trimmed), activateBalloonDirectory(directory) {
             explicitlySelectedBalloonDirectoryURL = directory
             rememberBalloonSelection(directory)
+            PropertyManager.shared.recordBalloonUse(directory: directory)
             if let recommended = ghostConfig?.recommendedBalloon,
-               recommended.caseInsensitiveCompare(balloonConfig?.name ?? "") != .orderedSame {
+               recommended.caseInsensitiveCompare(balloonConfig?.name ?? "") != .orderedSame,
+               !UkagakaPackageIdentity.matches(recommended, directory: directory) {
                 Log.info("[GhostManager] Selected balloon differs from recommended balloon: \(recommended)")
             }
-            EventBridge.shared.notify(.OnBalloonChange, refs: ["prevBalloonName": previousBalloon, "newBalloonName": balloonConfig?.name ?? trimmed, "phase": "changed"])
+            // UKADOC: change,balloon always raises one post-change GET, without
+            // requiring --option=raise-event. Resume the reply outside the tag
+            // currently executing to avoid re-entering the playback queue.
+            sendBalloonInfoNotify(security: security)
+            let params = EventReferenceTable.params(forEvent: EventID.OnBalloonChange.rawValue, refs: [
+                "balloonName": balloonConfig?.name ?? trimmed,
+                "balloonPath": directory.path
+            ])
+            EventBridge.shared.requestScript(.OnBalloonChange, params: params, to: self,
+                                             deferPlayback: true, security: security)
             NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
             return true
         }

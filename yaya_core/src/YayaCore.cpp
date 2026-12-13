@@ -225,6 +225,10 @@ std::string YayaCore::processCommand(const std::string &line) {
             // Keep dictionary and explicit file operations rooted at the effective basepath.
             dictManager.setGhostRoot(ghostRoot);
             const bool ok = dictManager.load(dicEntries, encoding, persistenceConfig);
+            if (ok && req.contains("saori_root") && req["saori_root"].is_string()) {
+                dictManager.setHostedFiles(req["saori_root"].get<std::string>(),
+                    req.value("shell_descriptors", std::map<std::string, std::string>{}));
+            }
             response["ok"] = ok;
             response["status"] = ok ? 200 : 500;
 

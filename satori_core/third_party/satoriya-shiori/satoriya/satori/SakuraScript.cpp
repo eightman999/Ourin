@@ -1,3 +1,4 @@
+#include "../../../../src/SakuraOption.hpp"
 #include "SakuraScript.h"
 #include <mbctype.h> // for _ismbblead
 
@@ -57,16 +58,10 @@ void sakura_script_parts::unserialize(string i_script)
 	
 			if (*p=='[')
 			{
-				const char* start = ++p;
-				while (*p!=']')
-				{
-					if (p[0]=='\\' && p[1]==']')
-					{	
-						++p; // エスケープされた]
-					}
-					p += _ismbblead(*p) ? 2 : 1;
+				if (!ourin::readSakuraOption(p, option)) {
+					fragment += c + command + p;
+					break;
 				}
-				option.assign(start, p++ - start);
 			}
 
 			if ( option=="" )

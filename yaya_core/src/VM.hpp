@@ -176,6 +176,13 @@ public:
 
     // Set the ghost root path used to anchor relative persistence/DICLOAD paths.
     void setGhostRootPath(const std::string& path) { ghostRootPath_ = path; }
+    // An embedded SAORI can read its own package and use shadow copies of
+    // shell descriptors supplied by the host. Standalone dictionaries have
+    // no shadow mappings.
+    void setHostedFiles(std::string root, std::map<std::string, std::string> files) {
+        hostedRoot_ = std::move(root);
+        hostedFiles_ = std::move(files);
+    }
     std::string getGhostRootPath() const { return ghostRootPath_; }
 
     void configureDefaultPersistence(bool autoSave, bool encodedSave, std::string saveCharset,
@@ -231,6 +238,8 @@ private:
     std::vector<Value> references_;
 
     // Persistence/settings (Phase 7)
+    std::string hostedRoot_;
+    std::map<std::string, std::string> hostedFiles_;
     std::string ghostRootPath_;                          // base dir for SAVEVAR/RESTOREVAR/DICLOAD
     std::map<std::string, Value> settings_;              // GETSETTING/SETSETTING store
     std::vector<std::string> tempVarNames_;              // SHIORI3FW.RegisterTempVar (not persisted)
@@ -310,6 +319,7 @@ private:
     struct ReferenceArgument {
         size_t argumentIndex = 0;
         RefTarget target;
+        std::optional<size_t> arrayWidth;
     };
 
     // 通常のユーザー関数呼び出しへ渡す参照引数。execute() の入口で1フレーム消費し、

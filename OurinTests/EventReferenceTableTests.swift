@@ -192,11 +192,12 @@ func inputMonitorPointerAndSelectionReferencesRoundTripThroughEventReferenceTabl
         "Reference2": "0",
         "Reference3": "1",
         "Reference4": "Head",
+        "Reference5": "0",
         "Reference6": "mouse"
     ]
-    let pointerRefs = InputMonitor.pointerEventReferences(from: rawPointer)
-    for eventID in ["OnMouseEnter", "OnMouseEnterAll", "OnMouseLeave", "OnMouseLeaveAll", "OnMouseHover"] {
-        #expect(EventReferenceTable.params(forEvent: eventID, refs: pointerRefs) == rawPointer, "mismatch for \(eventID)")
+    for eventID: EventID in [.OnMouseEnter, .OnMouseEnterAll, .OnMouseLeave, .OnMouseLeaveAll, .OnMouseHover] {
+        let pointerRefs = InputMonitor.pointerEventReferences(from: rawPointer, for: eventID)
+        #expect(EventReferenceTable.params(forEvent: eventID.rawValue, refs: pointerRefs) == rawPointer, "mismatch for \(eventID)")
     }
 
     let selectionRefs = [
@@ -474,7 +475,7 @@ func eventReferenceTableMigrationAddedEvents() {
     #expect(EventReferenceTable.specs["OnPingProgress"]?.references == ["host", "progress", "result"])
     #expect(EventReferenceTable.specs["OnSurfaceChange"]?.references == ["sakuraSurface", "keroSurface", "changedScope"])
     #expect(EventReferenceTable.specs["OnOtherSurfaceChange"]?.references == ["ghostName", "sakuraName", "scopeID", "newSurfaceID", "oldSurfaceID", "newSurfaceSize"])
-    #expect(EventReferenceTable.specs["OnGamepadAxisMove"]?.references == ["axis", "x", "y", "deviceName"])
+    #expect(EventReferenceTable.specs["OnGamepadAxisMove"]?.references == ["padIndex", "axis", "raw", "normalized", "source"])
     #expect(EventReferenceTable.specs["OnUpdateComplete"]?.references == [
         "reason", "fileList", "unused2", "targetType", "executionReason"
     ])

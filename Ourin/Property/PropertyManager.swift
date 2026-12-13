@@ -8,6 +8,8 @@ public final class PropertyManager {
     private var providers: [String: PropertyProvider] = [:]
     private var valueCache: [String: String] = [:]
     private var missingValueCache: Set<String> = []
+    private weak var boundGhost: GhostManager?
+    private let history = HistoryPropertyProvider()
     public static let shared = PropertyManager()
 
     init() {
@@ -19,13 +21,14 @@ public final class PropertyManager {
         register("baseware", provider: BasewarePropertyProvider())
         let ghosts = discoverDefaultGhosts()
         let active = ghosts.isEmpty ? [] : [0]
-        let balloons = discoverDefaultBalloons()
         let calendarSkins = CalendarRegistry.shared.installedSkins()
         let calendarPlugins = CalendarRegistry.shared.installedPlugins()
         register("ghostlist", provider: GhostPropertyProvider(mode: .ghostlist, ghosts: ghosts, activeIndices: active))
         register("activeghostlist", provider: GhostPropertyProvider(mode: .activeghostlist, ghosts: ghosts, activeIndices: active))
         register("currentghost", provider: GhostPropertyProvider(mode: .currentghost, ghosts: ghosts, activeIndices: active))
-        register("balloonlist", provider: BalloonPropertyProvider(mode: .balloonlist, balloons: balloons))
+        register("balloonlist", provider: LazyPropertyProvider { [unowned self] in
+            BalloonPropertyProvider(mode: .balloonlist, balloons: self.discoverDefaultBalloons())
+        })
         register("currentghost.balloon", provider: BalloonPropertyProvider(mode: .currentBalloon))
         // headlinelist / pluginlist は AppDelegate（メインスレッド専用）の registry を参照する。
         // `shared` の一回初期化中にメインへ同期すると、同時にメインから `shared` へ触れた
@@ -38,9 +41,15 @@ public final class PropertyManager {
         })
         register("calendarskinlist", provider: CalendarSkinPropertyProvider(skins: calendarSkins))
         register("calendarpluginlist", provider: CalendarPluginPropertyProvider(plugins: calendarPlugins))
-        register("history", provider: HistoryPropertyProvider())
+        history.installedPlugins = { [weak self] in self?.discoverDefaultPlugins() ?? [] }
+        register("history", provider: history)
         register("rateofuselist", provider: RateOfUsePropertyProvider(entriesProvider: {
             RateOfUseStore.shared.entries()
+        }, installedGhosts: {
+            guard !GhostManager.isRunningUnderTests else { return [] }
+            return NarRegistry.shared.installedItems(ofType: "ghost").map {
+                Ghost(name: $0.name, path: $0.path.path)
+            }
         }))
 
         // SSP 互換の標準名前空間エイリアス（UKADOC プロパティシステム）。
@@ -70,12 +79,9 @@ public final class PropertyManager {
     }
 
     private func discoverDefaultBalloons() -> [Balloon] {
-        let installed = NarRegistry.shared.installedItems(ofType: "balloon")
-            .map { Balloon(name: $0.name, path: $0.path.path) }
-        if !installed.isEmpty {
-            return installed
+        NarRegistry.shared.installedItems(ofType: "balloon").map {
+            Balloon(directory: $0.path)
         }
-        return []
     }
 
     private func discoverDefaultHeadlines() -> [Headline] {
@@ -106,26 +112,58 @@ public final class PropertyManager {
         )
     }
 
+    private static func propertyPlugin(_ entry: PluginCompatibilityEntry) -> PropertyPlugin {
+        PropertyPlugin(name: entry.name, path: entry.compatibilityPath, id: entry.id,
+                       charset: entry.charset, craftmanw: entry.craftman ?? "",
+                       craftmanurl: entry.craftmanURL ?? "", filename: entry.filename,
+                       native: entry.native, localizedMessages: entry.localizedMessages,
+                       executablePath: entry.executablePath, packagePath: entry.packagePath,
+                       executionState: entry.executionState.rawValue, canDispatchRequests: entry.canDispatchRequests,
+                       uuid: entry.uuid, uuidBase: entry.uuidBase,
+                       metainfo: entry.packageIdentity?.metainfo, githubrepo: entry.packageIdentity?.githubrepo)
+    }
+
+    // Only successful user-facing activations enter the session history. Creating
+    // a manager or discovering a plugin alone does not mean it was used.
+    func recordGhostUse(_ manager: GhostManager) {
+        guard !GhostManager.isRunningUnderTests || self !== Self.shared,
+              let config = manager.ghostConfig else { return }
+        history.record(Ghost(from: config, path: manager.ghostURL.path))
+        if let directory = manager.activeBalloonDirectoryURL { recordBalloonUse(directory: directory) }
+    }
+
+    func recordBalloonUse(directory: URL) {
+        guard !GhostManager.isRunningUnderTests || self !== Self.shared else { return }
+        history.record(Balloon(directory: directory))
+    }
+
+    func recordPluginUse(_ entry: PluginCompatibilityEntry) {
+        guard !GhostManager.isRunningUnderTests || self !== Self.shared else { return }
+        history.record(Self.propertyPlugin(entry))
+    }
+
+    func invalidatePluginList() {
+        (providers["pluginlist"] as? LazyPropertyProvider)?.invalidate()
+    }
+
+    /// Keep the identity of the caller separate from the set of launched
+    /// ghosts. In particular, launching a second ghost does not replace the
+    /// first entry in activeghostlist or change the default SSTP recipient.
+    func updateRunningGhosts(paths: [String], installed: [Ghost]? = nil) {
+        for prefix in ["ghostlist", "activeghostlist", "currentghost"] {
+            (providers[prefix] as? GhostPropertyProvider)?.updateRunningGhosts(paths: paths, installed: installed)
+        }
+    }
+
+    func refreshInstalledPackages(activePaths: [String]) {
+        (providers["balloonlist"] as? LazyPropertyProvider)?.invalidate()
+        updateRunningGhosts(paths: activePaths, installed: discoverDefaultGhosts())
+    }
+
     private func discoverDefaultPlugins() -> [PropertyPlugin] {
         return onMainThread {
             if let app = AppDelegate.resolve(), let registry = app.pluginRegistry {
-                let values = registry.compatibilityEntries.map {
-                    PropertyPlugin(
-                        name: $0.name,
-                        path: $0.compatibilityPath,
-                        id: $0.id,
-                        charset: $0.charset,
-                        craftmanw: $0.craftman ?? "",
-                        craftmanurl: $0.craftmanURL ?? "",
-                        filename: $0.filename,
-                        native: $0.native,
-                        localizedMessages: $0.localizedMessages,
-                        executablePath: $0.executablePath,
-                        packagePath: $0.packagePath,
-                        executionState: $0.executionState.rawValue,
-                        canDispatchRequests: $0.canDispatchRequests
-                    )
-                }
+                let values = registry.compatibilityEntries.map(Self.propertyPlugin)
                 if !values.isEmpty {
                     return values
                 }
@@ -154,6 +192,14 @@ public final class PropertyManager {
     /// （旧実装は最初のドットだけで分割していたため `currentghost.balloon` 登録が
     ///  到達不能な dead code になっていた。）
     private func resolveProvider(_ lowerKey: String) -> (prefix: String, provider: PropertyProvider, rest: String)? {
+        // balloonlist(Name).name and ghostlist(Name).name have no dot before
+        // the selector. Do not split an identifier containing a dot.
+        if let open = lowerKey.firstIndex(of: "(") {
+            let prefix = String(lowerKey[..<open])
+            if let provider = providers[prefix] {
+                return (prefix, provider, String(lowerKey[open...]))
+            }
+        }
         let parts = lowerKey.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 2 else { return nil }
         var idx = parts.count - 1
@@ -202,12 +248,52 @@ public final class PropertyManager {
     /// 動的に値が変わる名前空間はキャッシュしない（system.second / system.cursor.pos 等が
     /// 初回取得値で固定されるのを防ぐ）。
     private static let uncachedPrefixes: Set<String> = [
-        "system", "pluginlist", "rateofuselist", "currentghost"
+        "system", "pluginlist", "rateofuselist", "currentghost", "history", "ghostlist", "activeghostlist", "balloonlist"
     ]
 
     public func get(_ key: String) -> String? {
+        get(key, for: boundGhost)
+    }
+
+    // The shared registry can be bound to a different ghost when a queued
+    // command runs. Resolve live values against the caller, without rebinding.
+    func references(for keys: [String], from manager: GhostManager) -> [String] {
+        keys.map { get($0, for: manager) ?? "" }
+    }
+
+    private func get(_ key: String, for manager: GhostManager?) -> String? {
         let lower = Self.lowercasePreservingParams(key)
-        let firstSegment = lower.split(separator: ".", maxSplits: 1).first.map(String.init) ?? lower
+        guard let (prefix, provider, rest) = resolveProvider(lower) else { return nil }
+        if let alias = provider as? AliasPropertyProvider, prefix == "shell" || prefix == "ghost" {
+            return get(alias.fullKey(rest), for: manager)
+        }
+        if let manager {
+            if prefix == "currentghost.balloon", let balloon = provider as? BalloonPropertyProvider {
+                return balloon.currentValue(rest, for: manager)
+            }
+            if prefix == "currentghost", let ghost = provider as? GhostPropertyProvider {
+                if let field = UkagakaPackageIdentity.Field(rawValue: rest) {
+                    let identity = UkagakaPackageIdentity(directory: manager.ghostURL.appendingPathComponent("ghost/master"))
+                    return identity.value(for: field)
+                }
+                if let (scope, property) = PropertyAccess.indexed(rest, prefix: "scope") {
+                    if property == "x" || property == "y" || property == "rect" {
+                        return onMainThread { ghost.scopeValue(scope, property: property, for: manager) }
+                    }
+                    return ghost.scopeValue(scope, property: property, for: manager)
+                }
+                if rest.hasPrefix("shelllist") {
+                    return ghost.shellValue(rest, for: manager)
+                }
+            }
+            if prefix == "balloonlist" {
+                let resolved = (provider as? LazyPropertyProvider)?.provider ?? provider
+                if let list = resolved as? BalloonPropertyProvider {
+                    return list.listValue(rest, for: manager)
+                }
+            }
+        }
+        let firstSegment = prefix.split(separator: ".", maxSplits: 1).first.map(String.init) ?? prefix
         let cacheable = !Self.uncachedPrefixes.contains(firstSegment)
 
         if cacheable {
@@ -217,10 +303,6 @@ public final class PropertyManager {
             if missingValueCache.contains(lower) {
                 return nil
             }
-        }
-        guard let (_, provider, rest) = resolveProvider(lower) else {
-            if cacheable { missingValueCache.insert(lower) }
-            return nil
         }
         let value = provider.get(key: rest)
         if cacheable {
@@ -252,6 +334,7 @@ public final class PropertyManager {
     /// 変化する倍率だけを live getter で読む。currentghost はウィンドウ生成や
     /// アニメーションで変化するため、常にキャッシュ対象外として扱う。
     func bindCurrentGhostRuntime(_ manager: GhostManager) {
+        boundGhost = manager
         if let ghostProvider = providers["currentghost"] as? GhostPropertyProvider {
             ghostProvider.setScopePropertyProvider(
                 get: { [weak manager] scope, property in
@@ -365,25 +448,34 @@ final class LazyPropertyProvider: PropertyProvider {
     private let make: () -> PropertyProvider
     private let lock = NSLock()
     private var resolved: PropertyProvider?
+    private var generation: UInt64 = 0
 
     init(_ make: @escaping () -> PropertyProvider) {
         self.make = make
     }
 
-    private var provider: PropertyProvider {
-        lock.lock()
-        if let resolved {
-            lock.unlock()
-            return resolved
+    func invalidate() {
+        lock.withLock {
+            generation &+= 1
+            resolved = nil
         }
-        lock.unlock()
+    }
 
-        let built = make()
-        lock.lock()
-        defer { lock.unlock() }
-        if let resolved { return resolved }
-        resolved = built
-        return built
+    fileprivate var provider: PropertyProvider {
+        while true {
+            let (current, version) = lock.withLock { (resolved, generation) }
+            if let current { return current }
+            let built = make()
+            // A reload could have happened while a background caller was
+            // waiting for the main-thread registry. Never install its old view.
+            let result: PropertyProvider? = lock.withLock {
+                guard generation == version else { return nil }
+                if let resolved { return resolved }
+                resolved = built
+                return built
+            }
+            if let result { return result }
+        }
     }
 
     func get(key: String) -> String? { provider.get(key: key) }
@@ -401,7 +493,7 @@ final class AliasPropertyProvider: PropertyProvider {
         self.targetPrefix = targetPrefix
     }
 
-    private func fullKey(_ key: String) -> String {
+    fileprivate func fullKey(_ key: String) -> String {
         key.isEmpty ? targetPrefix : "\(targetPrefix).\(key)"
     }
 
@@ -647,27 +739,24 @@ final class SystemPropertyProvider: PropertyProvider {
     private func networkPathSnapshot() -> NetworkPathSnapshot {
         let monitor = NWPathMonitor()
         let semaphore = DispatchSemaphore(value: 0)
-        var result = NetworkPathSnapshot(type: nil, isExpensive: false)
-        monitor.pathUpdateHandler = { path in
-            let type: String?
-            if path.status != .satisfied {
-                type = "none"
-            } else if path.usesInterfaceType(.wifi) {
-                type = "wifi"
-            } else if path.usesInterfaceType(.wiredEthernet) {
-                type = "wired"
-            } else if path.usesInterfaceType(.cellular) {
-                type = "cellular"
-            } else {
-                type = "unknown"
-            }
-            result = NetworkPathSnapshot(type: type, isExpensive: path.isExpensive)
-            semaphore.signal()
+        // A synchronous SHIORI query can run on the UI thread. Deliver the
+        // first update at the caller's priority and don't share a mutable
+        // result with callbacks that might arrive after the deadline.
+        let priority = DispatchQoS.QoSClass(rawValue: qos_class_self()) ?? .default
+        monitor.pathUpdateHandler = { _ in semaphore.signal() }
+        monitor.start(queue: DispatchQueue.global(qos: priority))
+        defer { monitor.cancel() }
+        guard semaphore.wait(timeout: .now() + 1.0) == .success else {
+            return NetworkPathSnapshot(type: nil, isExpensive: false)
         }
-        monitor.start(queue: DispatchQueue.global(qos: .utility))
-        _ = semaphore.wait(timeout: .now() + 1.0)
-        monitor.cancel()
-        return result
+        let path = monitor.currentPath
+        let type: String
+        if path.status != .satisfied { type = "none" }
+        else if path.usesInterfaceType(.wifi) { type = "wifi" }
+        else if path.usesInterfaceType(.wiredEthernet) { type = "wired" }
+        else if path.usesInterfaceType(.cellular) { type = "cellular" }
+        else { type = "unknown" }
+        return NetworkPathSnapshot(type: type, isExpensive: path.isExpensive)
     }
 
     private func powerDescription() -> [String: Any]? {

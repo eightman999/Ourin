@@ -8,9 +8,15 @@ python3 engines/aktk/build.py
 
 両上流のrevisionとアーカイブSHA256を `UPSTREAM.json` に固定しています。mrubyの既存API（mrb_open / mrb_load_file / mrb_funcall / mrb_bool / RSTRING_PTR）を使い、Rubyスクリプトを実際に評価します。mrbgemsは同じ固定アーカイブに含まれるcoreのdefault gemboxだけで、追加gemや外部SDKを取得しません。
 
-ビルド補助には既存Ruby 4.0.7とRake 13.3.1、clangを使用します。Ruby/Rakeの版を確認し、systemへのインストールや設定変更は行いません。取得済みアーカイブは `--archive /absolute/aktk.tar.gz --mruby-archive /absolute/mruby.tar.gz`、Ruby/Rakeの所在は `--ruby` / `--rake`、出力先は `--output` で指定できます。SDKは一時ディレクトリでビルドして破棄します。
+既定のビルド補助はRuby 4.0.7とRake 13.3.1、clangです。開発機のRuby更新後にIntel向けビルドを再現するため、確認した4.0.9も `--ruby-version 4.0.9` 指定時だけ受け付けます。対象のmrubyは両CPUとも3.4.0です。Ruby/Rakeの版を確認し、systemへのインストールや設定変更は行いません。取得済みアーカイブは `--archive /absolute/aktk.tar.gz --mruby-archive /absolute/mruby.tar.gz`、Ruby/Rakeの所在は `--ruby` / `--rake`、出力先は `--output` で指定できます。SDKは一時ディレクトリでビルドして破棄します。
 
-出力は `build/engines/aktk/aktk-shiolink`。元の `shiori,aktk.dll` を維持して、同じディレクトリへ `SHIOLINK.ourin.ini` を追加します。
+Apple SiliconからIntel版を作る場合は、ホストで動くmrbcと対象CPU用のライブラリを分けてビルドします。既存のネイティブ版を残すには別の出力先を指定します。
+
+```sh
+python3 engines/aktk/build.py --arch x86_64 --ruby-version 4.0.9 --output build/engines/aktk-x86_64
+```
+
+既定の出力は `build/engines/aktk/aktk-shiolink`。元の `shiori,aktk.dll` を維持して、同じディレクトリへ `SHIOLINK.ourin.ini` を追加します。
 
 ```ini
 [SHIOLINK]

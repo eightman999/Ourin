@@ -146,7 +146,7 @@
             <a href="index.html">← 目次に戻る</a>
         </div>
         <h1 id="_1">既知の問題と検証範囲</h1>
-<p>更新日: 2026-10-25。対象は開発中の統合版で、公開済みリリースへの反映を保証する一覧ではありません。<a href="KNOWN_ISSUES_en-us.html">English</a></p>
+<p>更新日: 2026-12-13。対象は開発中の統合版で、公開済みリリースへの反映を保証する一覧ではありません。<a href="KNOWN_ISSUES_en-us.html">English</a></p>
 <p>不具合・利用上の制限はこの文書、ランタイムごとの実装・試験範囲は<a href="SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.html">互換性マトリクス</a>、Issueごとの進捗は<a href="TODO_ISSUE_STATUS_unknown.html">TODO照合表</a>を参照します。「実装済み」「ローカル統合済み」「実ゴーストで確認済み」「公開版で解消済み」を分けて記録します。最新の実測は<a href="REAL_GHOST_VERIFICATION_2026-10-25_unknown.html">実ゴースト検証記録</a>と<a href="KAWARI_KAGARI_ENGINES_ja-jp.html">華和梨・KAGARI</a>を参照してください。</p>
 <h2 id="_2">制限・未確認項目</h2>
 <table>
@@ -160,7 +160,7 @@
 <tbody>
 <tr>
 <td>Windows専用モジュール</td>
-<td>Windows DLLをmacOSでそのまま実行する機能ではありません。栞・SAORIの対応はmacOS用モジュール、内蔵の互換実装、各ランタイムの対応範囲に依存します。拡張子だけの変更では動作しません。</td>
+<td>開発版の専用ヘルパーでは、SHA-256 とパスを許可した x86 / x64 DLL、確認画面、同一フォルダの依存 DLL、一部の .NET メソッドを扱えます。<code>TaskDialog</code> と <code>TaskDialogIndirect</code> は標準ボタンに対応します。Windows Forms・WPF の <code>MessageBox.Show</code> と Visual Basic の <code>Interaction.MsgBox</code> は一部を個別に許可できます。独自のフォーム、XAML 画面、未実装の Windows API は使えません。<a href="USER_GUIDE_ja-jp.html">設定と制限</a>を参照してください。</td>
 <td><a href="https://github.com/eightman999/Ourin/issues/101">#101</a>、<a href="NATIVE_SHIORI_ABI_ja-jp.html">Native ABI</a>。使用ゴーストの公開名・版・SHIORIを添えて報告。</td>
 </tr>
 <tr>
@@ -207,7 +207,7 @@
 <p>一覧にない症状や、修正版でも再現する症状は<a href="BUG_REPORT_GUIDE_ja-jp.html">バグ報告ガイド</a>から報告してください。ログやゴーストデータがなくても、環境・再現手順・期待値・実際の結果だけで報告を始められます。</p>
 <p>翻訳: <a href="KNOWN_ISSUES_en-us.html">英語版</a>と本文・表・リンク対象を照合（2026-10-25）。将来の修正時は両言語を同期します。</p>
         <div class="footer">
-            <p>Generated: 2026-10-25 | <a href="../KNOWN_ISSUES_ja-jp.md">Source (MD)</a></p>
+            <p>Generated: 2026-12-13 | <a href="../KNOWN_ISSUES_ja-jp.md">Source (MD)</a></p>
         </div>
     </div>
 </body>

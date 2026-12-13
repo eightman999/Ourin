@@ -7,41 +7,71 @@ import UserNotifications
 
 // MARK: - Window Setup and Position Control
 
+/// Ourin resource limits, shared by SakuraScript and SSTP. Keep desktop
+/// coordinates within single-pixel precision even on Float rendering paths.
+/// Reject excessive waits before replacing a running move or blocking playback.
+enum WindowMoveLimits {
+    static let coordinates = -8_388_608...8_388_608
+    static let milliseconds = 0...3_600_000
+    static let scopes = 0...Int(Int32.max)
+
+    static func parse(_ token: String, in range: ClosedRange<Int>) -> Int? {
+        guard let value = Int(token), range.contains(value) else { return nil }
+        return value
+    }
+
+    static func isValid(_ point: CGPoint) -> Bool {
+        point.x.isFinite && point.y.isFinite &&
+            abs(point.x) <= CGFloat(coordinates.upperBound) && abs(point.y) <= CGFloat(coordinates.upperBound)
+    }
+}
+
 extension GhostManager {
     private struct WindowCommandStorage {
-        static var stickyIgnoreScopes: [ObjectIdentifier: Set<Int>] = [:]
-        static var asyncMoveWorkItems: [ObjectIdentifier: [Int: DispatchWorkItem]] = [:]
-        static var asyncMoveAnimationTimers: [ObjectIdentifier: [Int: Timer]] = [:]
         static var lastOwnerDrawMenuPoint: NSPoint?
         static var lastOwnerDrawMenuTime: TimeInterval?
     }
 
-    private var stickyIgnoreScopes: Set<Int> {
-        get { WindowCommandStorage.stickyIgnoreScopes[ObjectIdentifier(self)] ?? [] }
-        set { WindowCommandStorage.stickyIgnoreScopes[ObjectIdentifier(self)] = newValue }
-    }
+    // One identity per move. Replacing a move must neither finish the new
+    // move nor resume its script on the old timer's next tick.
+    final class WindowMove {
+        let id = UUID()
+        let scope: Int
+        let target: CGPoint
+        let started = ProcessInfo.processInfo.systemUptime
+        let event: String
+        let asynchronous: Bool
+        let ignoreSticky: Bool
+        let forceOverlap: Bool
+        let security: ShioriSecurityContext
+        var timer: Timer?
 
-    private var asyncMoveWorkItems: [Int: DispatchWorkItem] {
-        get { WindowCommandStorage.asyncMoveWorkItems[ObjectIdentifier(self)] ?? [:] }
-        set { WindowCommandStorage.asyncMoveWorkItems[ObjectIdentifier(self)] = newValue }
-    }
+        init(scope: Int, target: CGPoint, event: String, asynchronous: Bool,
+             ignoreSticky: Bool, forceOverlap: Bool, security: ShioriSecurityContext) {
+            self.scope = scope
+            self.target = target
+            self.event = event
+            self.asynchronous = asynchronous
+            self.ignoreSticky = ignoreSticky
+            self.forceOverlap = forceOverlap
+            self.security = security
+        }
 
-    private var asyncMoveAnimationTimers: [Int: Timer] {
-        get { WindowCommandStorage.asyncMoveAnimationTimers[ObjectIdentifier(self)] ?? [:] }
-        set { WindowCommandStorage.asyncMoveAnimationTimers[ObjectIdentifier(self)] = newValue }
+        deinit { timer?.invalidate() }
     }
 
     private struct MoveCommandSpec {
         var x: Int?
         var y: Int?
         var time: Int = 0
-        var method: String = ""
+        var method: String = "linear"
         var scopeID: Int?
         var base: String?
         var baseOffset: String?
         var moveOffset: String?
         var ignoreStickyWindow: Bool = false
-        var wait: Bool = false
+        var event = ""
+        var forceOverlap = false
     }
 
     private struct ResizeCommandSpec {
@@ -104,19 +134,15 @@ extension GhostManager {
         let hostingController = NSViewController()
         hostingController.view = CharacterHitTestingHostingView(rootView: characterView, viewModel: vm)
 
-        let window = NSWindow(contentViewController: hostingController)
+        let window = GhostInputWindow(ghostContent: hostingController)
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.styleMask = [.borderless]
         // SSP のキャラクター窓には OS の影が無い。影があると窓の縁に明るい線が出て、
         // 複数スコープを隙間なく並べるシェルで境界が見える。
         window.hasShadow = false
         window.ignoresMouseEvents = false
-        // Ghost windows: above normal windows but below balloons
-        // Use .statusBar (25) so ghosts are above normal apps but below popUpMenu (balloons)
+        // Character panels float above normal windows and below balloons.
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.floatingWindow)))
-        window.hidesOnDeactivate = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         // CharacterHitTestingHostingView limits window dragging to visible surface pixels.
         window.isMovableByWindowBackground = false
@@ -128,8 +154,7 @@ extension GhostManager {
 
         // Try to restore saved position first
         var didRestore = false
-        if let savedX = resourceManager.getCharDefaultLeft(scope: scope),
-           let savedY = resourceManager.getCharDefaultTop(scope: scope) {
+        if let (savedX, savedY) = characterPlacement(scope: scope) {
             // 解像度・ディスプレイ構成が変わると保存位置が画面外になり得るため可視領域へ収める
             let restored = Self.clampToVisibleScreens(
                 NSRect(x: CGFloat(savedX), y: CGFloat(savedY), width: characterWidth, height: characterHeight),
@@ -160,6 +185,7 @@ extension GhostManager {
         }
 
         window.identifier = NSUserInterfaceItemIdentifier("GhostCharacterWindow_\(scope)")
+        window.acceptsMouseMovedEvents = true
 
         // サーフェス画像がロードされるまで、全スコープの窓を表示しない。
         // 起動時に scope 1 を先に表示すると、ベース画像がまだ無い窓へ SERIKO の
@@ -278,16 +304,22 @@ extension GhostManager {
         let bridge = ResourceBridge.shared
         let shellBase = ghostURL.appendingPathComponent("shell/\(activeShellName)", isDirectory: true)
         let config = bridge.ownerDrawMenuConfig(base: shellBase)
-        var items = bridge.menuItems()
-
-        if items.isEmpty {
-            items = defaultMenuItems()
+        var items = baseMenuItems()
+        if bridge.boolValue(for: "dictationbutton.visible") != false {
+            let title = bridge.menuItem(for: "dictationbutton.caption")?.title ?? "音声認識"
+            items.append(OwnerDrawMenuItem(type: .button(action: "menu_dictation"), caption: title))
         }
         appendPluginMenu(to: &items)
 
         OwnerDrawMenuCoordinator.shared.showMenu(at: screenPoint, config: config, items: items) { [weak self] action in
             self?.handleMenuAction(action)
         }
+    }
+
+    /// The dictation palette uses the same translated captions and visible choices.
+    func baseMenuItems() -> [OwnerDrawMenuItem] {
+        let items = ResourceBridge.shared.menuItems()
+        return items.isEmpty ? defaultMenuItems() : items
     }
 
     private func appendPluginMenu(to items: inout [OwnerDrawMenuItem]) {
@@ -377,18 +409,18 @@ extension GhostManager {
 
     @objc func characterWindowDidMiniaturize(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
-              let id = window.identifier?.rawValue else { return }
-        let scope = characterWindows.first(where: { $0.value === window })?.key
-        let reason = scope.flatMap { pendingWindowStateReasons.removeValue(forKey: $0) } ?? "system"
-        EventBridge.shared.notify(.OnWindowStateMinimize, refs: ["reason": reason, "windowID": id])
+              let id = window.identifier?.rawValue,
+              let scope = characterWindows.first(where: { $0.value === window })?.key else { return }
+        let reason = pendingWindowStateReasons.removeValue(forKey: scope) ?? "system"
+        EventBridge.shared.notify(.OnWindowStateMinimize, refs: ["reason": reason, "windowID": id], to: self)
     }
 
     @objc func characterWindowDidDeminiaturize(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
-              let id = window.identifier?.rawValue else { return }
-        let scope = characterWindows.first(where: { $0.value === window })?.key
-        let reason = scope.flatMap { pendingWindowStateReasons.removeValue(forKey: $0) } ?? "system"
-        EventBridge.shared.notify(.OnWindowStateRestore, refs: ["reason": reason, "windowID": id])
+              let id = window.identifier?.rawValue,
+              let scope = characterWindows.first(where: { $0.value === window })?.key else { return }
+        let reason = pendingWindowStateReasons.removeValue(forKey: scope) ?? "system"
+        EventBridge.shared.notify(.OnWindowStateRestore, refs: ["reason": reason, "windowID": id], to: self)
     }
     
     /// Move window to front (above other windows)
@@ -445,227 +477,143 @@ extension GhostManager {
         return characterWindows[partnerScope]
     }
 
-    /// Synchronous window move
-    func moveWindow(scope: Int, x: Int, y: Int, time: Int, method: String, ignoreStickyWindow: Bool = false) {
-        Log.debug("[GhostManager] Moving scope \(scope) to (\(x), \(y)) over \(time)ms with method '\(method)'")
-        cancelMoveWindowAsync(scope: scope)
-        DispatchQueue.main.async {
-            guard let window = self.characterWindows[scope] else {
-                Log.info("[GhostManager] No window found for scope \(scope)")
-                return
-            }
-
-            let targetFrame = NSRect(x: CGFloat(x), y: CGFloat(y), width: window.frame.width, height: window.frame.height)
-            if ignoreStickyWindow {
-                var ignored = self.stickyIgnoreScopes
-                ignored.insert(scope)
-                self.stickyIgnoreScopes = ignored
-            }
-
-            if time > 0 {
-                // Animated move
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = TimeInterval(time) / 1000.0
-                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    window.animator().setFrame(targetFrame, display: true)
-                }, completionHandler: {
-                    if ignoreStickyWindow {
-                        var ignored = self.stickyIgnoreScopes
-                        ignored.remove(scope)
-                        self.stickyIgnoreScopes = ignored
-                    }
-                    Log.debug("[GhostManager] Window move animation completed for scope \(scope)")
-                })
-            } else {
-                // Instant move
-                window.setFrame(targetFrame, display: true)
-                if ignoreStickyWindow {
-                    var ignored = self.stickyIgnoreScopes
-                    ignored.remove(scope)
-                    self.stickyIgnoreScopes = ignored
-                }
-            }
-
-            // Save new position
-            self.rememberCharacterPosition(x: x, y: y, scope: scope)
-        }
-    }
-    
-    /// Asynchronous window move (non-blocking)
+    /// The original Ourin SSTP positional form supplies Cocoa coordinates.
     func moveWindowAsync(scope: Int, x: Int, y: Int, time: Int, method: String, ignoreStickyWindow: Bool = false) {
-        Log.debug("[GhostManager] Moving scope \(scope) asynchronously to (\(x), \(y))")
-        cancelMoveWindowAsync(scope: scope)
-
-        var workItem: DispatchWorkItem?
-        workItem = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            guard workItem?.isCancelled == false else { return }
-            guard let window = self.characterWindows[scope] else {
-                Log.info("[GhostManager] No window found for async move scope \(scope)")
-                return
-            }
-
-            let targetFrame = NSRect(
-                x: CGFloat(x),
-                y: CGFloat(y),
-                width: window.frame.width,
-                height: window.frame.height
-            )
-
-            // Keep the legacy immediate path identical to synchronous move.
-            // For timed moves we use an explicit frame timer so cancellation can
-            // stop an already-running move at its current position.
-            if time <= 0 {
-                self.moveWindow(
-                    scope: scope,
-                    x: x,
-                    y: y,
-                    time: 0,
-                    method: method,
-                    ignoreStickyWindow: ignoreStickyWindow
-                )
-            } else {
-                self.startAsyncMoveAnimation(
-                    scope: scope,
-                    from: window.frame,
-                    to: targetFrame,
-                    time: time,
-                    method: method,
-                    ignoreStickyWindow: ignoreStickyWindow
-                )
-                self.rememberCharacterPosition(x: x, y: y, scope: scope)
-            }
-            var pending = self.asyncMoveWorkItems
-            pending.removeValue(forKey: scope)
-            self.asyncMoveWorkItems = pending
-        }
-        var pending = asyncMoveWorkItems
-        pending[scope] = workItem
-        asyncMoveWorkItems = pending
-
-        guard let workItem else { return }
-        DispatchQueue.main.async(execute: workItem)
+        startMove(scope: scope, target: CGPoint(x: x, y: y), time: time, method: method,
+                  asynchronous: true, ignoreSticky: ignoreStickyWindow)
     }
 
-    private func startAsyncMoveAnimation(
-        scope: Int,
-        from startFrame: NSRect,
-        to targetFrame: NSRect,
-        time: Int,
-        method: String,
-        ignoreStickyWindow: Bool
-    ) {
-        guard characterWindows[scope] != nil else { return }
-
-        if ignoreStickyWindow {
-            var ignored = stickyIgnoreScopes
-            ignored.insert(scope)
-            stickyIgnoreScopes = ignored
+    private func startMove(scope: Int, target: CGPoint, time: Int, method: String, asynchronous: Bool,
+                           ignoreSticky: Bool, event: String = "", forceOverlap: Bool = false,
+                           security: ShioriSecurityContext = .local) {
+        guard !didShutdown, WindowMoveLimits.scopes.contains(scope),
+              WindowMoveLimits.milliseconds.contains(time), WindowMoveLimits.isValid(target) else { return }
+        if let frame = characterWindows[scope]?.frame, !WindowMoveLimits.isValid(frame.origin) { return }
+        cancelMoveWindowAsync(scope: scope)
+        guard !didShutdown else { return }
+        let move = WindowMove(scope: scope, target: target, event: event, asynchronous: asynchronous,
+                              ignoreSticky: ignoreSticky, forceOverlap: forceOverlap, security: security)
+        windowMoves[scope] = move
+        guard let window = characterWindows[scope] else {
+            finishMove(move, canceled: true)
+            return
+        }
+        let start = window.frame.origin
+        if time <= 0 || start == target {
+            if asynchronous {
+                DispatchQueue.main.async { [weak self, weak move] in
+                    guard let self, let move, self.windowMoves[scope] === move else { return }
+                    self.characterWindows[scope]?.setFrameOrigin(target)
+                    self.finishMove(move, canceled: false)
+                }
+            } else {
+                window.setFrameOrigin(target)
+                finishMove(move, canceled: false)
+            }
+            return
         }
 
-        let duration = max(0.001, TimeInterval(time) / 1000.0)
-        let startDate = Date()
-        let timerKey = scope
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
-            guard let self, let window = self.characterWindows[scope] else {
+        if !asynchronous {
+            playbackQueue.prepend(.waitForMove(scope: scope, id: move.id))
+        }
+        let duration = TimeInterval(time) / 1000
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak move] timer in
+            guard let self, let move, self.windowMoves[scope] === move else {
                 timer.invalidate()
                 return
             }
-
-            let progress = min(1.0, max(0.0, Date().timeIntervalSince(startDate) / duration))
-            let easedProgress = Self.moveAnimationProgress(progress, method: method)
-            var frame = startFrame
-            frame.origin.x = startFrame.origin.x + (targetFrame.origin.x - startFrame.origin.x) * easedProgress
-            frame.origin.y = startFrame.origin.y + (targetFrame.origin.y - startFrame.origin.y) * easedProgress
-            window.setFrame(frame, display: true)
-
-            guard progress >= 1.0 else { return }
-            timer.invalidate()
-            var timers = self.asyncMoveAnimationTimers
-            timers.removeValue(forKey: timerKey)
-            self.asyncMoveAnimationTimers = timers
-            if ignoreStickyWindow {
-                var ignored = self.stickyIgnoreScopes
-                ignored.remove(scope)
-                self.stickyIgnoreScopes = ignored
+            guard let window = self.characterWindows[scope] else {
+                self.finishMove(move, canceled: true)
+                return
             }
-            Log.debug("[GhostManager] Async window move animation completed for scope \(scope)")
+            let progress = (ProcessInfo.processInfo.systemUptime - move.started) / duration
+            let t = Self.moveAnimationProgress(progress, method: method)
+            window.setFrameOrigin(CGPoint(x: start.x + (target.x - start.x) * t,
+                                          y: start.y + (target.y - start.y) * t))
+            EventBridge.shared.checkMovingWindows()
+            if progress >= 1 { self.finishMove(move, canceled: false) }
         }
-
-        var timers = asyncMoveAnimationTimers
-        timers[timerKey] = timer
-        asyncMoveAnimationTimers = timers
+        move.timer = timer
+        EventBridge.shared.checkMovingWindows()
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private static func moveAnimationProgress(_ progress: Double, method: String) -> Double {
-        let clamped = min(1.0, max(0.0, progress))
+    static func moveAnimationProgress(_ progress: Double, method: String) -> Double {
+        let t = min(1, max(0, progress))
         switch method.lowercased() {
-        case "linear":
-            return clamped
-        case "easein", "ease-in":
-            return clamped * clamped
-        case "easeout", "ease-out":
-            return 1.0 - (1.0 - clamped) * (1.0 - clamped)
-        default:
-            // Match NSAnimationContext's ease-in/ease-out feel used by the
-            // synchronous move path.
-            return clamped * clamped * (3.0 - 2.0 * clamped)
+        case "in", "easein", "ease-in": return t * t
+        case "out", "easeout", "ease-out": return 1 - (1 - t) * (1 - t)
+        case "inout", "ease", "easeinout", "ease-in-out": return t * t * (3 - 2 * t)
+        default: return t
+        }
+    }
+
+    private func finishMove(_ move: WindowMove, canceled: Bool, notify: Bool = true) {
+        let scope = move.scope
+        guard windowMoves[scope] === move else { return }
+        windowMoves.removeValue(forKey: scope)
+        move.timer?.invalidate()
+        guard notify else { return }
+
+        let frame = characterWindows[scope]?.frame
+        if let frame, let x = Int(exactly: frame.minX.rounded(.towardZero)),
+           let y = Int(exactly: frame.minY.rounded(.towardZero)) {
+            rememberCharacterPosition(x: x, y: y, scope: scope)
+        }
+        guard !move.event.isEmpty else { return }
+        let event = move.event.hasPrefix("On") ? move.event : EventID.OnMoveComplete.rawValue
+        let elapsed = Int(exactly: ((ProcessInfo.processInfo.systemUptime - move.started) * 1000).rounded(.down)) ?? 0
+        var refs = [move.event, String(scope), canceled || frame == nil ? "canceled" : "complete",
+                    "", "", "", "", String(elapsed)]
+        if let frame {
+            func pixel(_ value: CGFloat) -> String {
+                Int(exactly: value.rounded()).map(String.init) ?? ""
+            }
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            refs[3] = pixel(frame.minX)
+            refs[4] = pixel(top - frame.maxY)
+            refs[5] = canceled ? pixel(move.target.x - frame.minX) : "0"
+            refs[6] = canceled ? pixel(frame.minY - move.target.y) : "0"
+        }
+        let params = Dictionary(uniqueKeysWithValues: refs.enumerated().map { ("Reference\($0.offset)", $0.element) })
+        if move.asynchronous {
+            let epoch = moveEpoch
+            // A GET response may replace playback. Never reenter the script
+            // currently installing a replacement move.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.moveEpoch == epoch else { return }
+                EventBridge.shared.requestCustom(event, params: params, to: self, security: move.security)
+            }
+        } else {
+            EventBridge.shared.notifyCustom(event, params: params, to: self,
+                                            ignoreResponseScript: true, security: move.security)
         }
     }
 
     func cancelMoveWindowAsync(scope: Int?) {
-        var pending = asyncMoveWorkItems
         if let scope {
-            pending[scope]?.cancel()
-            pending.removeValue(forKey: scope)
-            let wasAnimating = asyncMoveAnimationTimers[scope] != nil
-            asyncMoveAnimationTimers[scope]?.invalidate()
-            if wasAnimating, let window = characterWindows[scope] {
-                rememberCharacterPosition(x: Int(window.frame.origin.x), y: Int(window.frame.origin.y), scope: scope)
-            }
-            var timers = asyncMoveAnimationTimers
-            timers.removeValue(forKey: scope)
-            asyncMoveAnimationTimers = timers
-            var ignored = stickyIgnoreScopes
-            ignored.remove(scope)
-            stickyIgnoreScopes = ignored
-            Log.debug("[GhostManager] Canceled async move for scope \(scope)")
+            if let move = windowMoves[scope] { finishMove(move, canceled: true) }
         } else {
-            for (_, workItem) in pending {
-                workItem.cancel()
-            }
-            pending.removeAll()
-            for (scope, timer) in asyncMoveAnimationTimers {
-                timer.invalidate()
-                if let window = characterWindows[scope] {
-                    rememberCharacterPosition(x: Int(window.frame.origin.x), y: Int(window.frame.origin.y), scope: scope)
-                }
-            }
-            var timers = asyncMoveAnimationTimers
-            timers.removeAll()
-            asyncMoveAnimationTimers = timers
-            var ignored = stickyIgnoreScopes
-            ignored.removeAll()
-            stickyIgnoreScopes = ignored
-            Log.debug("[GhostManager] Canceled all async move commands")
+            for move in windowMoves.values { finishMove(move, canceled: true) }
         }
-        asyncMoveWorkItems = pending
     }
 
-    func executeMoveCommand(args: [String], async: Bool) {
-        guard let spec = parseMoveCommand(args: args) else { return }
-        let scopeID = spec.scopeID ?? currentScope
-        guard let (x, y) = resolveMoveTarget(scope: scopeID, spec: spec) else { return }
+    func discardWindowMoves() {
+        moveEpoch &+= 1
+        for move in windowMoves.values { finishMove(move, canceled: true, notify: false) }
+    }
 
-        if async {
-            moveWindowAsync(scope: scopeID, x: x, y: y, time: spec.time, method: spec.method, ignoreStickyWindow: spec.ignoreStickyWindow)
-        } else {
-            moveWindow(scope: scopeID, x: x, y: y, time: spec.time, method: spec.method, ignoreStickyWindow: spec.ignoreStickyWindow)
-            if spec.wait && spec.time > 0 {
-                playbackQueue.append(.wait(TimeInterval(spec.time) / 1000.0))
-            }
+    func executeMoveCommand(args: [String], async: Bool, security: ShioriSecurityContext = .local) {
+        guard let spec = parseMoveCommand(args: args) else { return }
+        if args.first?.lowercased() == "cancel" {
+            cancelMoveWindowAsync(scope: spec.scopeID)
+            return
         }
+        let scope = spec.scopeID ?? currentScope
+        let target = resolveMoveTarget(scope: scope, spec: spec) ?? .zero
+        startMove(scope: scope, target: target, time: spec.time, method: spec.method, asynchronous: async,
+                  ignoreSticky: spec.ignoreStickyWindow, event: spec.event, forceOverlap: spec.forceOverlap,
+                  security: security)
     }
 
     func resizeWindow(scope: Int, width: Int?, height: Int?, time: Int) {
@@ -708,33 +656,40 @@ extension GhostManager {
         if args.first?.lowercased() == "cancel" {
             spec.method = "cancel"
             if args.count >= 2 {
-                spec.scopeID = Int(args[1])
+                guard let scope = WindowMoveLimits.parse(args[1], in: WindowMoveLimits.scopes) else { return nil }
+                spec.scopeID = scope
             }
             return spec
         }
 
         if args.contains(where: { $0.hasPrefix("--") }) {
-            let parsed = parseLongOptions(args)
-            for (key, value) in parsed.named {
-                switch key.lowercased() {
-                case "x": spec.x = Int(value)
-                case "y": spec.y = Int(value)
-                case "time": spec.time = Int(value) ?? 0
+            // --option is repeatable. Do not collapse arguments into a dictionary.
+            for arg in args where arg.hasPrefix("--") {
+                let parts = arg.dropFirst(2).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                guard parts.count == 2 else { continue }
+                let value = String(parts[1])
+                switch parts[0].lowercased() {
+                case "x", "y":
+                    guard let axis = parseLegacyMoveAxis(value) else { return nil }
+                    if parts[0].lowercased() == "x" { spec.x = axis.value } else { spec.y = axis.value }
+                case "time":
+                    guard let time = WindowMoveLimits.parse(value, in: WindowMoveLimits.milliseconds) else { return nil }
+                    spec.time = time
                 case "base": spec.base = value
                 case "base-offset": spec.baseOffset = value
                 case "move-offset": spec.moveOffset = value
-                case "method": spec.method = value
-                case "scope", "scopeid": spec.scopeID = Int(value)
+                case "method", "ease": spec.method = value
+                case "event", "async":
+                    guard !value.contains(where: { $0.isNewline || $0.isASCII && $0.asciiValue == 0 }) else { return nil }
+                    spec.event = value
+                case "scope", "scopeid":
+                    guard let scope = WindowMoveLimits.parse(value, in: WindowMoveLimits.scopes) else { return nil }
+                    spec.scopeID = scope
                 case "option":
                     if value.lowercased() == "ignore-sticky-window" { spec.ignoreStickyWindow = true }
-                case "wait":
-                    // A truthy wait value or presence of wait flag implies waiting
-                    spec.wait = parseWaitFlag(parsed.named, fallback: parsed.positional.first)
+                    if value.lowercased() == "force-overlap-events" { spec.forceOverlap = true }
                 default: break
                 }
-            }
-            if !spec.wait {
-                spec.wait = parseWaitFlag(parsed.named, fallback: parsed.positional.first)
             }
             return spec
         }
@@ -747,12 +702,24 @@ extension GhostManager {
         // current frame instead of rejecting the whole command.
         spec.x = xAxis.value
         spec.y = yAxis.value
-        spec.time = args.count >= 3 ? (Int(args[2]) ?? 0) : 0
-        spec.method = args.count >= 4 ? args[3] : ""
-        spec.scopeID = args.count >= 5 ? Int(args[4]) : nil
-        // Allow a bare wait token in positional form
-        if args.map({ $0.lowercased() }).contains(where: { $0 == "wait" || $0 == "--wait" || $0 == "true" }) {
-            spec.wait = true
+        if args.count >= 3, !args[2].isEmpty {
+            guard let time = WindowMoveLimits.parse(args[2], in: WindowMoveLimits.milliseconds) else { return nil }
+            spec.time = time
+        }
+        if args.count >= 4 {
+            let base = args[3].lowercased()
+            if ["screen", "primaryscreen", "global", "me"].contains(base) || Int(base) != nil || base.contains("/") {
+                spec.base = args[3]
+                if args.count >= 5 { spec.baseOffset = args[4] }
+                if args.count >= 6 { spec.moveOffset = args[5] }
+            } else {
+                // Legacy Ourin method,scope extension.
+                spec.method = base
+                if args.count >= 5, !args[4].isEmpty {
+                    guard let scope = WindowMoveLimits.parse(args[4], in: WindowMoveLimits.scopes) else { return nil }
+                    spec.scopeID = scope
+                }
+            }
         }
         return spec
     }
@@ -797,14 +764,9 @@ extension GhostManager {
         return spec
     }
 
-    private func resolveMoveTarget(scope: Int, spec: MoveCommandSpec) -> (Int, Int)? {
+    private func resolveMoveTarget(scope: Int, spec: MoveCommandSpec) -> CGPoint? {
         guard let window = characterWindows[scope] else { return nil }
         let currentFrame = window.frame
-
-        if spec.method == "cancel" {
-            cancelMoveWindowAsync(scope: spec.scopeID ?? scope)
-            return nil
-        }
 
         // SSP 互換: --base 省略時は screen（キャラがいるモニタの左上原点）。
         let baseRect = resolveMoveBaseRect(scope: scope, spec: spec, window: window) ?? currentFrame
@@ -816,7 +778,7 @@ extension GhostManager {
             x: spec.x,
             y: spec.y
         )
-        return (Int(origin.x.rounded()), Int(origin.y.rounded()))
+        return CGPoint(x: origin.x.rounded(), y: origin.y.rounded())
     }
 
     /// SSP の `\![move]` 座標を Cocoa のウィンドウ原点へ変換する。
@@ -866,6 +828,9 @@ extension GhostManager {
         case "me", "window", "current":
             return characterWindows[scope]?.frame
         default:
+            if let separator = base.lastIndex(of: "/"), let id = Int(base[base.index(after: separator)...]) {
+                return EventBridge.shared.moveBaseFrame(sakuraName: String(base[..<separator]), scope: id)
+            }
             if let value = Int(base) {
                 return characterWindows[value]?.frame
             }
@@ -911,7 +876,7 @@ extension GhostManager {
         if normalized.isEmpty || normalized.lowercased() == "fix" {
             return (nil, true)
         }
-        guard let value = Int(normalized) else { return nil }
+        guard let value = WindowMoveLimits.parse(normalized, in: WindowMoveLimits.coordinates) else { return nil }
         return (value, false)
     }
 
@@ -1187,6 +1152,25 @@ extension GhostManager {
         }
     }
     
+    /// Even without a saved position, honor the ghost's own free-layout defaults.
+    private func characterPlacement(scope: Int) -> (Int, Int)? {
+        if resourceManager.remembersWindowPositions {
+            guard let x = resourceManager.getCharDefaultLeft(scope: scope),
+                  let y = resourceManager.getCharDefaultTop(scope: scope) else { return nil }
+            return (x, y)
+        }
+        guard let config = ghostConfig else { return nil }
+        switch scope {
+        case 0 where (config.sakuraAlignment ?? config.alignmentToDesktop) == .free:
+            if let x = config.sakuraDefaultLeft, let y = config.sakuraDefaultTop { return (x, y) }
+        case 1 where (config.keroAlignment ?? config.alignmentToDesktop) == .free:
+            if let x = config.keroDefaultLeft, let y = config.keroDefaultTop { return (x, y) }
+        default:
+            if let x = config.charDefaultLeft[scope], let y = config.charDefaultTop[scope] { return (x, y) }
+        }
+        return nil
+    }
+
     /// Set window position for specific scope
     func setWindowPosition(x: Int, y: Int, scopeID: Int) {
         Log.debug("[GhostManager] Setting window position for scope \(scopeID) to (\(x), \(y))")
@@ -1218,10 +1202,7 @@ extension GhostManager {
                 window.isMovable = true
                 
                 // Restore default position if available
-                let savedX = self.resourceManager.getCharDefaultLeft(scope: scope)
-                let savedY = self.resourceManager.getCharDefaultTop(scope: scope)
-
-                if let x = savedX, let y = savedY, x != 0 || y != 0 {
+                if let (x, y) = self.characterPlacement(scope: scope), x != 0 || y != 0 {
                     let newFrame = Self.clampToVisibleScreens(
                         NSRect(x: CGFloat(x), y: CGFloat(y), width: window.frame.width, height: window.frame.height),
                         visibleFrames: NSScreen.screens.map(\.visibleFrame)
@@ -1306,7 +1287,7 @@ extension GhostManager {
             return
         }
 
-        if stickyIgnoreScopes.contains(masterScope) {
+        if windowMoves[masterScope]?.ignoreSticky == true {
             return
         }
         
@@ -1377,7 +1358,7 @@ extension GhostManager {
         // 応答スクリプトが返らない場合だけ標準の位置リセットを実行する。
         // EventBridge.request は未登録ゴースト／204応答を false として返すため、
         // イベント処理が利用できない場合も従来どおり既定処理へフォールバックする。
-        guard !EventBridge.shared.request(.OnResetWindowPos) else { return }
+        guard !EventBridge.shared.request(.OnResetWindowPos, to: self) else { return }
 
         DispatchQueue.main.async {
             // 保存位置は移動のたびに上書きされる「現在位置」なので、それへ戻しても
@@ -1584,6 +1565,7 @@ extension GhostManager {
     /// キャラクターウィンドウが所属スクリーンの可視フレーム外にはみ出している場合に見切れと判定する。
     /// - Returns: 該当スコープ ID を数値順にカンマ区切りした文字列（none → 空文字列）
     func mikireScopes() -> String {
+        guard !UserDefaults.standard.bool(forKey: "ghost.nomikire") else { return "" }
         let scopes = collectVisibleCharacterFrames()
         var hit: [Int] = []
         for (scope, frame, screenFrame) in scopes {
@@ -1599,6 +1581,7 @@ extension GhostManager {
     /// 同一ゴーストの他キャラウィンドウと矩形が交差している場合に重なりと判定する。
     /// - Returns: 該当スコープ ID を数値順にカンマ区切りした文字列（none → 空文字列）
     func kasanariScopes() -> String {
+        guard !UserDefaults.standard.bool(forKey: "ghost.nokasanari") else { return "" }
         let scopes = collectVisibleCharacterFrames()
         var hit: Set<Int> = []
         for i in 0..<scopes.count {
@@ -1614,14 +1597,114 @@ extension GhostManager {
         return hit.sorted().map(String.init).joined(separator: ",")
     }
 
+    func overlapRatio(scope: Int) -> Int {
+        let prefix = scope == 0 ? "sakura" : scope == 1 ? "kero" : "char\(scope)"
+        let shared = "seriko.overlap.ratio"
+        let key = "\(prefix).\(shared)"
+        return shellOverlapRatios[key] ?? shellOverlapRatios[shared]
+            ?? ghostConfig?.overlapRatios[key] ?? ghostConfig?.overlapRatios[shared] ?? 80
+    }
+
+    // Cache the nontransparent, top-left-relative bounds by image identity.
+    // Window movement must not rescan every surface on every 100ms check.
+    func opaqueBounds(_ image: NSImage) -> CGRect {
+        if let cached = overlapImageBounds.object(forKey: image) { return cached.rectValue }
+        let full = CGRect(origin: .zero, size: image.size)
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              cg.width > 0, cg.height > 0, cg.width <= 16_777_216 / cg.height,
+              let bitmap = CGContext(data: nil, width: cg.width, height: cg.height,
+                                     bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                     space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = bitmap.data else { return full }
+        bitmap.setBlendMode(.copy)
+        bitmap.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        var left = cg.width, right = -1, top = cg.height, bottom = -1
+        for row in 0..<cg.height {
+            let alpha = bytes.advanced(by: row * bitmap.bytesPerRow + 3)
+            var x = 0
+            while x < cg.width && alpha[x * 4] == 0 { x += 1 }
+            if x == cg.width { continue }
+            left = min(left, x)
+            var r = cg.width - 1
+            while r > x && alpha[r * 4] == 0 { r -= 1 }
+            right = max(right, r)
+            top = min(top, row)
+            bottom = row
+        }
+        let bounds: CGRect
+        if bottom >= top {
+            let sx = full.width / CGFloat(cg.width), sy = full.height / CGFloat(cg.height)
+            bounds = CGRect(x: CGFloat(left) * sx, y: CGFloat(top) * sy,
+                            width: CGFloat(right - left + 1) * sx, height: CGFloat(bottom - top + 1) * sy)
+        } else {
+            bounds = .null
+        }
+        overlapImageBounds.setObject(NSValue(rect: bounds), forKey: image)
+        return bounds
+    }
+
+    func overlapFrame(scope: Int, windowFrame: CGRect) -> CGRect {
+        var frame = windowFrame
+        if let vm = characterViewModels[scope], let image = vm.image, image.size.width > 0, image.size.height > 0 {
+            var bounds = opaqueBounds(image)
+            if bounds.isNull || bounds.width < 50 || bounds.height < 50 {
+                for layer in vm.overlays where layer.alpha > 0 {
+                    let layerBounds = opaqueBounds(layer.image)
+                    if !layerBounds.isNull {
+                        bounds = bounds.union(layerBounds.offsetBy(dx: layer.offset.x, dy: layer.offset.y))
+                    }
+                }
+            }
+            guard !bounds.isNull else { return .null }
+            let sx = frame.width / image.size.width, sy = frame.height / image.size.height
+            frame = CGRect(x: frame.minX + (bounds.minX + vm.serikoMoveOffset.x) * sx,
+                           y: frame.maxY - (bounds.maxY + vm.serikoMoveOffset.y) * sy,
+                           width: bounds.width * sx, height: bounds.height * sy)
+        }
+        let inset = (100 - CGFloat(overlapRatio(scope: scope))) / 200
+        return frame.insetBy(dx: frame.width * inset, dy: frame.height * inset)
+    }
+
+    var movingScopeIDs: [Int: String] {
+        var ids = windowMoves.mapValues(\.event)
+        for (scope, move) in windowMoves where !move.ignoreSticky {
+            for follower in stickyWindowRelationships[scope] ?? [] where ids[follower] == nil {
+                if stickyWindowOffsets[scope]?[follower] != nil { ids[follower] = move.event }
+            }
+        }
+        return ids
+    }
+
+    func allowsOverlapEvent(_ id: EventID, defaults: UserDefaults = .standard) -> Bool {
+        let key = (id == .OnOffscreen || id == .OnOtherOffscreen) ? "ghost.nomikire" : "ghost.nokasanari"
+        return !defaults.bool(forKey: key) || windowMoves.values.contains(where: \.forceOverlap)
+    }
+
+    /// Keep empty ID slots so Reference3 stays parallel to Reference2. A
+    /// Sakura name can contain hyphens, so never split the label on "-".
+    static func overlapReferences(current: String, previous: String, pairs: Bool,
+                                  moving: [(label: String, event: String)]) -> [String: String] {
+        let entries = (current + "\u{1}" + previous).split(separator: "\u{1}")
+        let matched = moving.filter { label, _ in
+            entries.contains { entry in
+                pairs ? entry.hasPrefix(label + "-") || entry.hasSuffix("-" + label) : entry == label
+            }
+        }
+        return ["Reference0": current, "Reference1": previous,
+                "Reference2": matched.map(\.label).joined(separator: "\u{1}"),
+                "Reference3": matched.map(\.event).joined(separator: "\u{1}")]
+    }
+
     /// 表示中のキャラウィンドウについて (scope, ウィンドウ矩形, 所属スクリーンの可視矩形) を集める。
     /// 非表示／ミニ化中／所属スクリーン不明のウィンドウは除外する。
     private func collectVisibleCharacterFrames() -> [(scope: Int, frame: CGRect, screenVisible: CGRect)] {
         var result: [(scope: Int, frame: CGRect, screenVisible: CGRect)] = []
         for (scope, window) in characterWindows {
             guard window.isVisible, !window.isMiniaturized else { continue }
-            let frame = window.frame
-            guard frame.width > 0, frame.height > 0 else { continue }
+            let frame = overlapFrame(scope: scope, windowFrame: window.frame)
+            guard !frame.isNull, frame.width > 0, frame.height > 0 else { continue }
             let screenVisible = (window.screen ?? NSScreen.main)?.visibleFrame ?? .zero
             guard screenVisible.width > 0, screenVisible.height > 0 else { continue }
             result.append((scope, frame, screenVisible))
@@ -1670,20 +1753,17 @@ extension GhostManager {
         let overlap = Self.overlapRef0(frames: frames)
         var events: [(id: EventID, params: [String: String])] = []
 
-        if let prev = lastOffscreenRef0 {
-            if prev != offscreen {
-                events.append((.OnOffscreen, ["Reference0": offscreen, "Reference1": prev]))
-            }
+        let moving = movingScopeIDs.sorted { $0.key < $1.key }.map { (label: String($0.key), event: $0.value) }
+        if let prev = lastOffscreenRef0, prev != offscreen, allowsOverlapEvent(.OnOffscreen) {
+            events.append((.OnOffscreen, Self.overlapReferences(current: offscreen, previous: prev,
+                                                               pairs: false, moving: moving)))
         }
         lastOffscreenRef0 = offscreen
-
-        if let prev = lastOverlapRef0 {
-            if prev != overlap {
-                events.append((.OnOverlap, ["Reference0": overlap, "Reference1": prev]))
-            }
+        if let prev = lastOverlapRef0, prev != overlap, allowsOverlapEvent(.OnOverlap) {
+            events.append((.OnOverlap, Self.overlapReferences(current: overlap, previous: prev,
+                                                             pairs: true, moving: moving)))
         }
         lastOverlapRef0 = overlap
-
         return events
     }
 }

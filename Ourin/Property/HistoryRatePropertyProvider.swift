@@ -8,6 +8,8 @@ public struct RateOfUseEntry {
     public let boottime: Int
     public let bootminute: Int
     public let percent: Int
+    // Session-only link to the existing path key. Never persist a UUID.
+    var ghostPath: String?
 
     public init(name: String, sakuraname: String = "", keroname: String = "",
                 boottime: Int = 0, bootminute: Int = 0, percent: Int = 0) {
@@ -100,13 +102,17 @@ final class RateOfUseStore {
         }
     }
 
-    func beginSession(identifier: String, name: String, sakuraname: String, keroname: String) {
+    /// Return the number of previous launches of this ghost, under the same
+    /// lock as the increment. Starting another ghost does not consume its first boot.
+    @discardableResult
+    func beginSession(identifier: String, name: String, sakuraname: String, keroname: String) -> Int {
         let key = normalizedIdentifier(identifier)
-        guard !key.isEmpty else { return }
+        guard !key.isEmpty else { return 0 }
         lock.lock()
         defer { lock.unlock() }
 
         var record = records[key] ?? StoredRecord(name: name, sakuraname: sakuraname, keroname: keroname)
+        let previous = record.bootCount
         updateMetadata(&record, name: name, sakuraname: sakuraname, keroname: keroname)
         if activeSessions[key] == nil {
             record.bootCount += 1
@@ -114,6 +120,7 @@ final class RateOfUseStore {
         }
         records[key] = record
         persistLocked()
+        return previous
     }
 
     func recordTalk(identifier: String, name: String, sakuraname: String, keroname: String, characterCount: Int) {
@@ -184,7 +191,7 @@ final class RateOfUseStore {
 
     func entries() -> [RateOfUseEntry] {
         snapshots().map {
-            RateOfUseEntry(
+            var entry = RateOfUseEntry(
                 name: $0.name,
                 sakuraname: $0.sakuraname,
                 keroname: $0.keroname,
@@ -192,6 +199,8 @@ final class RateOfUseStore {
                 bootminute: $0.activeMinutes,
                 percent: $0.percent
             )
+            entry.ghostPath = $0.id
+            return entry
         }
     }
 
@@ -222,10 +231,33 @@ final class RateOfUseStore {
 /// - history.headline.count / history.headline(name|path).prop / history.headline.index(n).prop
 /// - history.plugin.count / history.plugin(name|path|id).prop / history.plugin.index(n).prop
 final class HistoryPropertyProvider: PropertyProvider {
-    private let ghosts: [Ghost]
-    private let balloons: [Balloon]
+    private let lock = NSLock()
+    private var ghosts: [Ghost]
+    private var balloons: [Balloon]
     private let headlines: [Headline]
-    private let plugins: [PropertyPlugin]
+    private var plugins: [PropertyPlugin]
+    var installedPlugins: (() -> [PropertyPlugin])?
+
+    func record(_ ghost: Ghost) {
+        lock.lock()
+        defer { lock.unlock() }
+        ghosts.removeAll { $0.path == ghost.path }
+        ghosts.insert(ghost, at: 0)
+    }
+
+    func record(_ balloon: Balloon) {
+        lock.lock()
+        defer { lock.unlock() }
+        balloons.removeAll { $0.path == balloon.path }
+        balloons.insert(balloon, at: 0)
+    }
+
+    func record(_ plugin: PropertyPlugin) {
+        lock.lock()
+        defer { lock.unlock() }
+        plugins.removeAll { $0.path == plugin.path }
+        plugins.insert(plugin, at: 0)
+    }
 
     init(ghosts: [Ghost] = [], balloons: [Balloon] = [],
          headlines: [Headline] = [], plugins: [PropertyPlugin] = []) {
@@ -236,6 +268,10 @@ final class HistoryPropertyProvider: PropertyProvider {
     }
 
     func get(key: String) -> String? {
+        // Do not hold the lock while reading descriptors or querying the main-thread registry.
+        lock.lock()
+        let (ghosts, balloons, plugins) = (self.ghosts, self.balloons, self.plugins)
+        lock.unlock()
         if key == "ghost.count" { return String(ghosts.count) }
         if key == "balloon.count" { return String(balloons.count) }
         if key == "headline.count" { return String(headlines.count) }
@@ -255,26 +291,43 @@ final class HistoryPropertyProvider: PropertyProvider {
         }
 
         if let (identifier, prop) = PropertyAccess.named(key, prefix: "ghost", requiresDot: true),
-           let ghost = ghosts.first(where: { $0.name == identifier || $0.path == identifier }) {
+           let ghost = ghosts.first(where: { $0.name == identifier || $0.path == identifier }) ??
+            (UkagakaPackageIdentity.isUUID(identifier) ? ghosts.first { $0.packageIdentity?.uuid == identifier } : nil) {
             return ghostProperty(ghost, prop: prop)
         }
         if let (identifier, prop) = PropertyAccess.named(key, prefix: "balloon", requiresDot: true),
-           let balloon = balloons.first(where: { $0.name == identifier || $0.path == identifier }) {
+           let balloon = balloons.first(where: { $0.name == identifier || $0.path == identifier }) ??
+            (UkagakaPackageIdentity.isUUID(identifier) ? balloons.first { $0.packageIdentity?.uuid == identifier } : nil) {
             return balloonProperty(balloon, prop: prop)
         }
         if let (identifier, prop) = PropertyAccess.named(key, prefix: "headline", requiresDot: true),
            let headline = headlines.first(where: { $0.name == identifier || $0.path == identifier }) {
             return headlineProperty(headline, prop: prop)
         }
-        if let (identifier, prop) = PropertyAccess.named(key, prefix: "plugin", requiresDot: true),
-           let plugin = plugins.first(where: { $0.name == identifier || $0.path == identifier || $0.id == identifier }) {
-            return pluginProperty(plugin, prop: prop)
+        if let (identifier, prop) = PropertyAccess.named(key, prefix: "plugin", requiresDot: true) {
+            if let plugin = plugins.first(where: {
+                $0.name == identifier || $0.id == identifier
+                    || UkagakaPackageIdentity.samePath($0.path, identifier)
+                    || UkagakaPackageIdentity.samePath($0.executablePath, identifier)
+                    || UkagakaPackageIdentity.samePath($0.packagePath, identifier)
+            }) {
+                return pluginProperty(plugin, prop: prop)
+            }
+            guard !plugins.isEmpty, UkagakaPackageIdentity.isUUID(identifier) else { return nil }
+            let installed = installedPlugins?() ?? plugins
+            let paths = Set(installed.lazy.filter { $0.uuid == identifier }.map(\.path))
+            if let plugin = plugins.first(where: { paths.contains($0.path) }) {
+                return pluginProperty(plugin, prop: prop)
+            }
         }
 
         return nil
     }
 
     private func ghostProperty(_ ghost: Ghost, prop: String) -> String? {
+        if let field = UkagakaPackageIdentity.Field(rawValue: prop) {
+            return ghost.packageIdentity?.value(for: field)
+        }
         switch prop {
         case "name": return ghost.name
         case "sakuraname": return ghost.sakuraname
@@ -290,6 +343,9 @@ final class HistoryPropertyProvider: PropertyProvider {
     }
 
     private func balloonProperty(_ balloon: Balloon, prop: String) -> String? {
+        if let field = UkagakaPackageIdentity.Field(rawValue: prop) {
+            return balloon.packageIdentity?.value(for: field)
+        }
         switch prop {
         case "name": return balloon.name
         case "path": return balloon.path
@@ -309,8 +365,17 @@ final class HistoryPropertyProvider: PropertyProvider {
         }
     }
 
+    private func installedPlugin(_ record: PropertyPlugin) -> PropertyPlugin? {
+        guard let installedPlugins else { return record }
+        return installedPlugins().first { $0.path == record.path }
+    }
+
     private func pluginProperty(_ plugin: PropertyPlugin, prop: String) -> String? {
         switch prop {
+        case "uuid": return installedPlugin(plugin)?.uuid
+        case "uuid_base": return installedPlugin(plugin)?.uuidBase
+        case "metainfo": return installedPlugin(plugin)?.metainfo
+        case "githubrepo": return installedPlugin(plugin)?.githubrepo
         case "name": return plugin.name
         case "path": return plugin.path
         case "id": return plugin.id
@@ -329,7 +394,11 @@ final class HistoryPropertyProvider: PropertyProvider {
 final class RateOfUsePropertyProvider: PropertyProvider {
     private let entriesProvider: () -> [RateOfUseEntry]
 
-    init(entries: [RateOfUseEntry] = [], entriesProvider: (() -> [RateOfUseEntry])? = nil) {
+    private let installedGhosts: () -> [Ghost]
+
+    init(entries: [RateOfUseEntry] = [], entriesProvider: (() -> [RateOfUseEntry])? = nil,
+         installedGhosts: @escaping () -> [Ghost] = { [] }) {
+        self.installedGhosts = installedGhosts
         self.entriesProvider = entriesProvider ?? { entries }
     }
 
@@ -343,9 +412,19 @@ final class RateOfUsePropertyProvider: PropertyProvider {
             return value(entries[index], prop: prop)
         }
 
-        if let (name, prop) = PropertyAccess.named(key, requiresDot: true),
-           let entry = entries.first(where: { $0.name == name || $0.sakuraname == name }) {
+        guard let (name, prop) = PropertyAccess.named(key, requiresDot: true) else { return nil }
+        if let entry = entries.first(where: { $0.name == name || $0.sakuraname == name }) {
             return value(entry, prop: prop)
+        }
+        guard UkagakaPackageIdentity.isUUID(name) else { return nil }
+        for ghost in installedGhosts() where ghost.packageIdentity?.uuid == name {
+            let path = URL(fileURLWithPath: ghost.path).standardizedFileURL.path
+            if let entry = entries.first(where: { entry in
+                if let key = entry.ghostPath { return key == path }
+                return entry.name == ghost.name
+            }) {
+                return value(entry, prop: prop)
+            }
         }
 
         return nil

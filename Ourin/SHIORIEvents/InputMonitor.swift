@@ -4,11 +4,16 @@ import AppKit
 
 final class InputMonitor {
     static let shared = InputMonitor()
-    private init() {}
+    private let center: NotificationCenter
+
+    init(center: NotificationCenter = .default) {
+        self.center = center
+    }
 
     private var local: Any?
     private var global: Any?
-    private var handler: ((ShioriEvent)->Void)?
+    private var focusObservers: [NSObjectProtocol] = []
+    private var handler: ((ShioriEvent) -> Bool)?
     /// Called when a right-click (non-gesture) is detected on a ghost character window.
     /// The parameter is the screen-space click location.
     var rightClickMenuHandler: ((NSPoint) -> Void)?
@@ -20,17 +25,21 @@ final class InputMonitor {
 
     // Track mouse down events to detect clicks
     private var mouseDownLocation: CGPoint?
-    private var mouseDownTime: Date?
+    private var mouseDownScreenLocation: CGPoint?
+    private var mouseDownTime: TimeInterval?
+    private weak var mouseDownWindow: NSWindow?
     private var mouseDownButton: NSEvent.EventType?
     private var lastClickLocation: CGPoint?
-    private var lastClickTime: Date?
+    private var lastClickTime: TimeInterval?
+    private weak var lastClickWindow: NSWindow?
     private var lastClickButton: String?
     private var clickStreak: Int = 0
     private var gestureStartLocation: CGPoint?
     private var gestureLastLocation: CGPoint?
     private var dragStarted = false
     private var dragButton: String?
-    private var isPointerInsideGhostArea = false
+    private weak var pointerWindow: NSWindow?
+    private var pointerParams: [String: String] = [:]
     private var hoverTimer: Timer?
     private var hoverParams: [String: String] = [:]
     private var keyPressCounts: [UInt16: Int] = [:]
@@ -42,131 +51,216 @@ final class InputMonitor {
     private var selectionStart: NSPoint?
     private var currentSelectionRect: CGRect?
 
-    /// 監視を開始し、イベント発生時にハンドラへ通知する
-    func start(handler: @escaping (ShioriEvent)->Void) {
+    /// Separate from NSEvent monitor installation so focus transitions can be
+    /// handled without observing mouse events from other applications.
+    func startKeyboardMonitoring(handler: @escaping (ShioriEvent) -> Void) {
+        startInputMonitoring { event in
+            handler(event)
+            return false
+        }
+    }
+
+    /// The handler returns true when the event was consumed. Button release
+    /// and click fallbacks must use the reply from this very same window.
+    func startInputMonitoring(handler: @escaping (ShioriEvent) -> Bool) {
         self.handler = handler
+        guard focusObservers.isEmpty else { return }
+        focusObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                  object: nil, queue: .main) { _ in
+            EventBridge.shared.releaseGamepadKeys()
+        })
+        focusObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification,
+                                                  object: nil, queue: .main) { note in
+            if !(note.object is GhostInputWindow) { EventBridge.shared.releaseGamepadKeys() }
+        })
+        focusObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification,
+                                                  object: nil, queue: .main) { note in
+            guard note.object is GhostInputWindow else { return }
+            // Do not release between two ghost windows in the same application.
+            DispatchQueue.main.async {
+                if !(NSApp.keyWindow is GhostInputWindow) { EventBridge.shared.releaseGamepadKeys() }
+            }
+        })
+    }
+
+    /// 監視を開始し、イベント発生時にハンドラへ通知する
+    func start(handler: @escaping (ShioriEvent) -> Void) {
+        startWithReply { event in
+            handler(event)
+            return false
+        }
+    }
+
+    func startWithReply(handler: @escaping (ShioriEvent) -> Bool) {
+        startInputMonitoring(handler: handler)
         local = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]) { [weak self] ev in
             guard let self = self else { return ev }
-            self.updatePointerRegion(for: ev)
-            guard Self.shouldDispatchLocalEvent(ev.type, windowIdentifier: ev.window?.identifier?.rawValue) else { return ev }
-
-            // Selection mode owns mouse gestures while it is active. The event is
-            // still returned to AppKit so normal window tracking remains intact,
-            // but ordinary click/drag SHIORI events are not synthesized twice.
-            if self.selectionModeActive, self.handleSelectionModeEvent(ev) {
-                return ev
+            if ev.type == .keyDown || ev.type == .keyUp || ev.type == .flagsChanged {
+                // A nonactivating panel can hold keyboard focus while the
+                // menu bar still belongs to another app. Only accept events
+                // delivered directly to the local panel which has that focus.
+                let keyWindow = NSApp.keyWindow
+                let focusedPanel = keyWindow is GhostInputWindow && keyWindow?.isKeyWindow == true
+                return self.handleLocalKeyEvent(ev, activeWindow: NSApp.isActive || focusedPanel ? keyWindow : nil)
             }
+            return self.handleLocalMouseEvent(ev)
+        }
+        global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .scrollWheel]) { [weak self] _ in
+            // Never forward another application's position or modifiers.
+            self?.leavePointerWindow()
+        }
+    }
 
-            // マウスダウン・アップイベントの場合、ゴースト/バルーンウィンドウかどうかを判定する
-            if ev.type == .leftMouseDown || ev.type == .rightMouseDown || ev.type == .otherMouseDown ||
-               ev.type == .leftMouseUp || ev.type == .rightMouseUp || ev.type == .otherMouseUp {
-                if let window = ev.window {
-                    let windowId = window.identifier?.rawValue ?? ""
-                    NSLog("[InputMonitor] Click at (%f, %f) in window: %@", ev.locationInWindow.x, ev.locationInWindow.y, windowId)
-
-                    // ゴーストキャラクターウィンドウまたはバルーンウィンドウの場合、SHIORIに送信する
-                    if windowId.hasPrefix("GhostCharacterWindow") || windowId.hasPrefix("GhostBalloonWindow") {
-                        NSLog("[InputMonitor] Ghost/Balloon window clicked, dispatching to SHIORI")
-
-                        // Track mouse down for click detection
-                        if ev.type == .leftMouseDown || ev.type == .rightMouseDown || ev.type == .otherMouseDown {
-                            self.mouseDownLocation = ev.locationInWindow
-                            self.mouseDownTime = Date()
-                            self.mouseDownButton = ev.type
-                            self.dragStarted = false
-                            self.dragButton = self.mouseButtonName(for: ev)
-                            if ev.type == .rightMouseDown {
-                                self.gestureStartLocation = ev.locationInWindow
-                                self.gestureLastLocation = ev.locationInWindow
-                            }
-                        }
-
-                        // Detect click on mouse up
-                        if ev.type == .leftMouseUp || ev.type == .rightMouseUp || ev.type == .otherMouseUp {
-                            self.dispatchDragEndIfNeeded(ev)
-                            if let downLoc = self.mouseDownLocation,
-                               let downTime = self.mouseDownTime,
-                               let downButton = self.mouseDownButton {
-                                let upLoc = ev.locationInWindow
-                                let distance = hypot(upLoc.x - downLoc.x, upLoc.y - downLoc.y)
-                                let duration = Date().timeIntervalSince(downTime)
-
-                                // Check if it's a click (small movement, short duration, matching button)
-                                let isClick = distance < 5.0 && duration < 1.0 &&
-                                    ((downButton == .leftMouseDown && ev.type == .leftMouseUp) ||
-                                     (downButton == .rightMouseDown && ev.type == .rightMouseUp) ||
-                                     (downButton == .otherMouseDown && ev.type == .otherMouseUp))
-
-                                if isClick {
-                                    NSLog("[InputMonitor] Click detected, dispatching OnMouseClick")
-                                    self.dispatchClick(ev)
-
-                                    if ev.type == .rightMouseUp && windowId.hasPrefix("GhostCharacterWindow") {
-                                        let screenPoint = ev.window?.convertPoint(toScreen: ev.locationInWindow) ?? ev.locationInWindow
-                                        self.rightClickMenuHandler?(screenPoint)
-                                    }
-                                }
-
-                                // Reset tracking
-                                self.mouseDownLocation = nil
-                                self.mouseDownTime = nil
-                                self.mouseDownButton = nil
-                                self.dragButton = nil
-
-                                if ev.type == .rightMouseUp {
-                                    self.dispatchGestureIfNeeded(ev)
-                                    self.gestureStartLocation = nil
-                                    self.gestureLastLocation = nil
-                                }
-                            }
-                        }
-
-                        if ev.type == .rightMouseDragged {
-                            self.gestureLastLocation = ev.locationInWindow
-                        }
-                        if ev.type == .leftMouseDragged || ev.type == .rightMouseDragged || ev.type == .otherMouseDragged {
-                            self.dispatchDragStartIfNeeded(ev)
-                        }
-
-                        self.dispatch(ev)
-                        return ev
-                    }
-
-                    // その他のウィンドウの場合、hitTestでクリック位置にUI要素があるかチェック
-                    let hitView = window.contentView?.hitTest(ev.locationInWindow)
-                    if hitView != nil {
-                        // UI要素上のクリックなので、SHIORIイベントは送らずに通常のイベント処理に任せる
-                        NSLog("[InputMonitor] UI element clicked, passing to SwiftUI")
-                        return ev
-                    }
-                    NSLog("[InputMonitor] Background clicked, dispatching to SHIORI")
-                }
-            }
-
-            // 背景クリック、またはマウスダウン以外のイベントは通常通りディスパッチする
-            if ev.type == .leftMouseDragged || ev.type == .rightMouseDragged || ev.type == .otherMouseDragged {
-                self.dispatchDragStartIfNeeded(ev)
-            }
-            if ev.type == .leftMouseUp || ev.type == .rightMouseUp || ev.type == .otherMouseUp {
-                self.dispatchDragEndIfNeeded(ev)
-            }
-            self.dispatch(ev)
+    /// Shared by the AppKit monitor and synthetic in-process events. Only resolve
+    /// collisions against the manager that owns this particular window.
+    @discardableResult
+    func handleLocalMouseEvent(_ ev: NSEvent, manager: GhostManager? = nil) -> NSEvent? {
+        guard ev.type != .keyDown, ev.type != .keyUp, ev.type != .flagsChanged else { return ev }
+        guard let window = ev.window, let id = window.identifier?.rawValue,
+              Self.shouldDispatchLocalEvent(ev.type, windowIdentifier: id),
+              let scope = Int(id.split(separator: "_").last ?? ""), scope >= 0 else {
+            leavePointerWindow()
             return ev
         }
-        global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .scrollWheel]) { [weak self] ev in
-            self?.updatePointerRegion(for: ev)
-            // Global events belong to another application. They can end a
-            // ghost hover, but are never ghost-local movement or scrolling.
+        let character = id.hasPrefix("GhostCharacterWindow_")
+        let owner = manager ?? AppDelegate.resolve()?.allGhostManagers.first { $0.ownsInputWindow(window) }
+        guard let owner, (character ? owner.characterWindows[scope] : owner.balloonWindows[scope]) === window else {
+            leavePointerWindow()
+            return ev
         }
+        if owner.timeCriticalActive {
+            // EventBridge also filters these events. Do not cache a suppressed
+            // entry, otherwise the first movement after playback loses Enter.
+            leavePointerWindow(notify: false)
+            resetMouseTracking()
+            return ev
+        }
+        let params = mouseParams(for: ev, window: window, scope: scope, manager: character ? owner : nil)
+        if character {
+            updatePointerRegion(window: window, params: params)
+        } else {
+            leavePointerWindow()
+        }
+        if selectionModeActive, handleSelectionModeEvent(ev) { return ev }
+
+        switch ev.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            mouseDownWindow = window
+            mouseDownLocation = ev.locationInWindow
+            mouseDownScreenLocation = mouseScreenLocation(for: ev)
+            mouseDownTime = ev.timestamp
+            mouseDownButton = ev.type
+            dragStarted = false
+            dragButton = mouseButtonName(for: ev)
+            if ev.type == .rightMouseDown {
+                gestureStartLocation = ev.locationInWindow
+                gestureLastLocation = ev.locationInWindow
+            }
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+            if mouseDownWindow === window { dispatchDragEndIfNeeded(params) }
+            let handled = dispatch(ev, mouse: params)
+            if mouseDownWindow === window, let downLoc = mouseDownLocation,
+               let screenDown = mouseDownScreenLocation, let downTime = mouseDownTime, let downButton = mouseDownButton {
+                let upLoc = ev.locationInWindow
+                let screenUp = mouseScreenLocation(for: ev)
+                let duration = ev.timestamp - downTime
+                // A moving character can keep the same local grab point
+                // throughout a drag. Check pointer travel on the desktop too.
+                if hypot(upLoc.x - downLoc.x, upLoc.y - downLoc.y) < 5,
+                   hypot(screenUp.x - screenDown.x, screenUp.y - screenDown.y) < 5,
+                   (0..<1).contains(duration),
+                   dragButton == mouseButtonName(for: ev),
+                   (downButton == .leftMouseDown && ev.type == .leftMouseUp) ||
+                   (downButton == .rightMouseDown && ev.type == .rightMouseUp) ||
+                   (downButton == .otherMouseDown && ev.type == .otherMouseUp) {
+                    dispatchClick(ev, params: params, releaseHandled: handled)
+                    if ev.type == .rightMouseUp && character {
+                        rightClickMenuHandler?(window.convertPoint(toScreen: upLoc))
+                    }
+                }
+                if ev.type == .rightMouseUp { dispatchGestureIfNeeded(ev) }
+            }
+            resetMouseTracking(clearStreak: false)
+            return ev
+        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            if mouseDownWindow === window {
+                if ev.type == .rightMouseDragged { gestureLastLocation = ev.locationInWindow }
+                dispatchDragStartIfNeeded(params)
+            }
+        default: break
+        }
+        dispatch(ev, mouse: params)
+        return ev
+    }
+
+    private func resetMouseTracking(clearStreak: Bool = true) {
+        mouseDownWindow = nil
+        mouseDownLocation = nil
+        mouseDownScreenLocation = nil
+        mouseDownTime = nil
+        mouseDownButton = nil
+        dragStarted = false
+        dragButton = nil
+        gestureStartLocation = nil
+        gestureLastLocation = nil
+        if clearStreak {
+            lastClickWindow = nil
+            lastClickTime = nil
+            lastClickLocation = nil
+            lastClickButton = nil
+            clickStreak = 0
+        }
+    }
+
+    /// Use the local monitor's focus snapshot. A key event must never synthesize
+    /// mouse enter/leave, or restart a held button from an AppKit repeat.
+    func handleLocalKeyEvent(_ event: NSEvent, activeWindow: NSWindow?) -> NSEvent? {
+        // Settings, text entry dialogs and inactive panels may receive key
+        // events in this process. Their contents do not belong to any SHIORI.
+        guard let window = event.window as? GhostInputWindow, window === activeWindow else { return event }
+        var consumed = false
+        if let (vk, down) = Self.gamepadKey(event) {
+            consumed = EventBridge.shared.routeGamepadKey(
+                vk, down: down, window: window, isRepeat: event.type == .keyDown && event.isARepeat
+            )
+        }
+        dispatch(event)
+        return consumed ? nil : event
+    }
+
+    static func gamepadKey(_ event: NSEvent) -> (Int, Bool)? {
+        if event.type == .flagsChanged {
+            // NX_DEVICE{L,R}{SHIFT,CTL}KEYMASK distinguish simultaneous left and right presses.
+            let flags = event.modifierFlags.rawValue
+            switch event.keyCode {
+            case 56: return (160, flags & 0x02 != 0)
+            case 60: return (161, flags & 0x04 != 0)
+            case 59: return (162, flags & 0x01 != 0)
+            case 62: return (163, flags & 0x2000 != 0)
+            default: return nil
+            }
+        }
+        guard event.type == .keyDown || event.type == .keyUp,
+              let vk = SspKeyMapping.virtualKeyCode(forKeyCode: event.keyCode) else { return nil }
+        if event.type == .keyDown {
+            guard !event.modifierFlags.contains(.command) else { return nil }
+            if vk == 27, event.window?.styleMask.contains(.fullScreen) == true { return nil }
+        }
+        return (vk, event.type == .keyDown)
     }
 
     /// 監視を停止する
     func stop() {
+        for token in focusObservers { center.removeObserver(token) }
+        focusObservers.removeAll()
+        EventBridge.shared.releaseGamepadKeys()
         if let l = local { NSEvent.removeMonitor(l); local = nil }
         if let g = global { NSEvent.removeMonitor(g); global = nil }
         hoverTimer?.invalidate()
         hoverTimer = nil
-        isPointerInsideGhostArea = false
+        pointerWindow = nil
+        pointerParams = [:]
+        resetMouseTracking()
         SerikoCursorController.shared.reset()
         SerikoTooltipController.shared.hide()
         keyPressCounts.removeAll()
@@ -198,14 +292,17 @@ final class InputMonitor {
     /// `additionalParams` は `modifiers` のような Reference ではない補助ヘッダ、
     /// または既存互換用の値だけに限定する。位置引数の割り当ては
     /// `EventReferenceTable` に任せ、入力監視側で ReferenceN を再定義しない。
+    @discardableResult
     private func emitEvent(
         _ id: EventID,
+        from window: NSWindow?,
         refs: [String: String],
         additionalParams: [String: String] = [:]
-    ) {
+    ) -> Bool {
+        guard let window else { return true }
         var params = EventReferenceTable.params(forEvent: id.rawValue, refs: refs)
         params.merge(additionalParams, uniquingKeysWith: { _, new in new })
-        handler?(ShioriEvent(id: id, params: params))
+        return handler?(ShioriEvent(id: id, params: params, inputWindow: window)) ?? true
     }
 
     /// NSEvent を SHIORI イベントへ変換してハンドラに渡す
@@ -218,7 +315,8 @@ final class InputMonitor {
         }
     }
 
-    private func dispatch(_ ev: NSEvent) {
+    @discardableResult
+    private func dispatch(_ ev: NSEvent, mouse: [String: String]? = nil) -> Bool {
         // NSEvent の種類に応じてイベント ID を決定
         let id: EventID
         switch ev.type {
@@ -228,7 +326,7 @@ final class InputMonitor {
         case .leftMouseUp, .rightMouseUp, .otherMouseUp: id = .OnMouseUp
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: id = .OnMouseMove
         case .scrollWheel: id = .OnMouseWheel
-        default: return
+        default: return false
         }
 
         // SHIORI へ渡すパラメータを構築（UKADOC: ReferenceN 形式）
@@ -246,19 +344,25 @@ final class InputMonitor {
                 "keyCode": String(ev.keyCode)
             ]
         } else {
-            let includeButton = ev.type != .mouseMoved && ev.type != .scrollWheel
-            params = mouseParams(for: ev, includeButton: includeButton)
+            let includeButton = id == .OnMouseDown || id == .OnMouseUp
+            guard let mouse else { return false }
+            params = mouse
             if ev.type == .scrollWheel {
                 // OnMouseWheel: Reference2=ホイール回転量
                 params["Reference2"] = String(Int(ev.scrollingDeltaY))
             }
             references = Self.semanticMouseReferences(from: params, includeButton: includeButton)
+            if !includeButton { references["Reference5"] = "0" }
         }
-        updateSerikoCursor(for: ev, params: params)
+        if ev.type != .keyDown && ev.type != .keyUp { updateSerikoCursor(for: ev, params: params) }
 
         // 構築したイベントをハンドラに通知。ReferenceN の割り当ては
         // EventReferenceTable に集約し、発火側では意味ラベルだけを扱う。
-        emitEvent(id, refs: references, additionalParams: ["modifiers": params["modifiers"] ?? ""])
+        if id == .OnMouseDown || id == .OnMouseUp {
+            return emitButton(id, extended: id == .OnMouseDown ? .OnMouseDownEx : .OnMouseUpEx,
+                              event: ev, params: params)
+        }
+        let handled = emitEvent(id, from: ev.window, refs: references, additionalParams: ["modifiers": params["modifiers"] ?? ""])
 
         if ev.type == .keyDown {
             let count: Int
@@ -271,7 +375,7 @@ final class InputMonitor {
 
             // UKADOC: Reference0=キートップの文字, Reference1=Win32 仮想キーコード,
             // Reference2=押しっぱなしカウント, Reference3=窓ID, Reference4=修飾キー（"ctrl,alt" 形式）。
-            emitEvent(.OnKeyPress, refs: [
+            emitEvent(.OnKeyPress, from: ev.window, refs: [
                 "characters": SspKeyMapping.keyTop(
                     forKeyCode: ev.keyCode,
                     charactersIgnoringModifiers: ev.charactersIgnoringModifiers ?? ev.characters
@@ -285,16 +389,6 @@ final class InputMonitor {
             keyPressCounts.removeValue(forKey: ev.keyCode)
         }
 
-        if ev.type == .otherMouseDown {
-            emitEvent(.OnMouseDownEx,
-                      refs: Self.semanticMouseReferences(from: params, includeButton: true),
-                      additionalParams: ["modifiers": params["modifiers"] ?? ""])
-        } else if ev.type == .otherMouseUp {
-            emitEvent(.OnMouseUpEx,
-                      refs: Self.semanticMouseReferences(from: params, includeButton: true),
-                      additionalParams: ["modifiers": params["modifiers"] ?? ""])
-        }
-
         if ev.type == .mouseMoved || ev.type == .leftMouseDragged || ev.type == .rightMouseDragged || ev.type == .otherMouseDragged {
             scheduleHover(with: params)
         } else if ev.type == .leftMouseDown || ev.type == .rightMouseDown || ev.type == .otherMouseDown {
@@ -302,21 +396,40 @@ final class InputMonitor {
             hoverTimer = nil
             SerikoTooltipController.shared.hide()
         }
+        return handled
+    }
+
+    /// SSP's *Ex events use names. The older numeric middle button is a
+    /// compatibility fallback only. Extra side buttons have no numeric form.
+    @discardableResult
+    private func emitButton(_ id: EventID, extended: EventID, event: NSEvent,
+                            params: [String: String], count: Int? = nil) -> Bool {
+        let button = mouseButtonName(for: event)
+        let modifiers = ["modifiers": params["modifiers"] ?? ""]
+        var refs = Self.semanticMouseReferences(from: params, includeButton: true)
+        if let count { refs["clickCount"] = String(count) }
+        if isExtendedButton(button) {
+            refs["button"] = button
+            let handled = emitEvent(extended, from: event.window, refs: refs, additionalParams: modifiers)
+            guard !handled, button == "middle", id != .OnMouseDoubleClick, id != .OnMouseMultipleClick else {
+                return handled
+            }
+            refs["button"] = "2"
+        }
+        return emitEvent(id, from: event.window, refs: refs, additionalParams: modifiers)
     }
 
     /// Dispatch OnMouseClick event
-    private func dispatchClick(_ ev: NSEvent) {
-        let params = mouseParams(for: ev, includeButton: true)
+    private func dispatchClick(_ ev: NSEvent, params: [String: String], releaseHandled: Bool) {
         let button = mouseButtonName(for: ev)
-        let isExButton = isExtendedButton(button)
 
-        if let previousTime = lastClickTime,
+        if lastClickWindow === ev.window, let previousTime = lastClickTime,
            let previousLoc = lastClickLocation,
            let previousButton = lastClickButton {
             let current = mouseScreenLocation(for: ev)
-            let elapsed = Date().timeIntervalSince(previousTime)
+            let elapsed = ev.timestamp - previousTime
             let distance = hypot(current.x - previousLoc.x, current.y - previousLoc.y)
-            if elapsed <= 0.35 && distance < 5.0 && previousButton == button {
+            if elapsed >= 0 && elapsed <= NSEvent.doubleClickInterval && distance < 5.0 && previousButton == button {
                 clickStreak += 1
             } else {
                 clickStreak = 1
@@ -328,51 +441,18 @@ final class InputMonitor {
         let consumed = ev.window.map {
             ghostClickHandler?($0, params, clickStreak) ?? false
         } ?? false
-        if consumed {
-            lastClickTime = Date()
-            lastClickLocation = mouseScreenLocation(for: ev)
-            lastClickButton = button
-            return
-        }
-
-        let references = Self.semanticMouseReferences(from: params, includeButton: true)
-        emitEvent(.OnMouseClick,
-                  refs: references,
-                  additionalParams: ["modifiers": params["modifiers"] ?? ""])
-        if isExButton {
-            emitEvent(.OnMouseClickEx,
-                      refs: references,
-                      additionalParams: ["modifiers": params["modifiers"] ?? ""])
-        }
-
-        if clickStreak >= 2 {
-            if isExButton {
-                emitEvent(.OnMouseDoubleClickEx,
-                          refs: references,
-                          additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            } else {
-                emitEvent(.OnMouseDoubleClick,
-                          refs: references,
-                          additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            }
-        }
-        if clickStreak >= 3 {
-            var multipleReferences = references
-            // OnMouseMultipleClick: Reference7 = 連続クリック回数（UKADOC 準拠の位置引数）
-            multipleReferences["clickCount"] = String(clickStreak)
-            if isExButton {
-                emitEvent(.OnMouseMultipleClickEx,
-                          refs: multipleReferences,
-                          additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            } else {
-                emitEvent(.OnMouseMultipleClick,
-                          refs: multipleReferences,
-                          additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            }
-        }
-        lastClickTime = Date()
+        lastClickWindow = ev.window
+        lastClickTime = ev.timestamp
         lastClickLocation = mouseScreenLocation(for: ev)
         lastClickButton = button
+        if consumed || releaseHandled { return }
+        if clickStreak >= 3,
+           emitButton(.OnMouseMultipleClick, extended: .OnMouseMultipleClickEx, event: ev,
+                      params: params, count: clickStreak) { return }
+        emitButton(.OnMouseClick, extended: .OnMouseClickEx, event: ev, params: params)
+        if clickStreak.isMultiple(of: 2) {
+            emitButton(.OnMouseDoubleClick, extended: .OnMouseDoubleClickEx, event: ev, params: params)
+        }
     }
 
     private func dispatchGestureIfNeeded(_ ev: NSEvent) {
@@ -387,80 +467,86 @@ final class InputMonitor {
         } else {
             direction = dy >= 0 ? "up" : "down"
         }
-        handler?(ShioriEvent(id: .OnMouseGesture, refs: [
+        emitEvent(.OnMouseGesture, from: ev.window, refs: [
             "direction": direction,
             "startPosition": "\(Int(start.x)),\(Int(start.y))",
             "endPosition": "\(Int(end.x)),\(Int(end.y))"
-        ]))
+        ])
     }
 
-    private func updatePointerRegion(for ev: NSEvent) {
-        let inside = isGhostOrBalloonWindow(ev.window)
-        guard inside != isPointerInsideGhostArea else { return }
-        isPointerInsideGhostArea = inside
+    private func emitPointer(_ id: EventID, _ params: [String: String], from window: NSWindow?) {
+        let refs = Self.pointerEventReferences(from: params, for: id)
+        emitEvent(id, from: window, refs: refs, additionalParams: ["modifiers": params["modifiers"] ?? ""])
+    }
 
-        if inside {
-            let params = mouseParams(for: ev, includeButton: false)
-            let references = Self.pointerEventReferences(from: params)
-            emitEvent(.OnMouseEnter,
-                      refs: references,
-                      additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            emitEvent(.OnMouseEnterAll,
-                      refs: references,
-                      additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            scheduleHover(with: params)
-        } else {
-            hoverTimer?.invalidate()
-            hoverTimer = nil
-            let params = mouseParams(for: ev, includeButton: false)
-            let references = Self.pointerEventReferences(from: params)
-            emitEvent(.OnMouseLeave,
-                      refs: references,
-                      additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            emitEvent(.OnMouseLeaveAll,
-                      refs: references,
-                      additionalParams: ["modifiers": params["modifiers"] ?? ""])
-            SerikoCursorController.shared.reset()
-            SerikoTooltipController.shared.hide()
+    // UKADOC: *All tracks the character window, Enter/Leave a named collision.
+    private func updatePointerRegion(window: NSWindow, params: [String: String]) {
+        let entering = pointerWindow !== window
+        if entering { leavePointerWindow() }
+        let old = pointerParams["Reference4"] ?? ""
+        let new = params["Reference4"] ?? ""
+        pointerWindow = window
+        pointerParams = params
+        if entering { emitPointer(.OnMouseEnterAll, params, from: window) }
+        if old != new {
+            if !old.isEmpty {
+                var leaving = params
+                leaving["Reference4"] = old
+                emitPointer(.OnMouseLeave, leaving, from: window)
+            }
+            if !new.isEmpty { emitPointer(.OnMouseEnter, params, from: window) }
         }
+        if entering || old != new { scheduleHover(with: params) }
     }
 
-    private func dispatchDragStartIfNeeded(_ ev: NSEvent) {
+    private func leavePointerWindow(notify: Bool = true) {
+        guard !pointerParams.isEmpty else { return }
+        let previous = pointerParams
+        let previousWindow = pointerWindow
+        pointerWindow = nil
+        pointerParams = [:]
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+        if notify {
+            if previous["Reference4"]?.isEmpty == false { emitPointer(.OnMouseLeave, previous, from: previousWindow) }
+            emitPointer(.OnMouseLeaveAll, previous, from: previousWindow)
+        }
+        SerikoCursorController.shared.reset()
+        SerikoTooltipController.shared.hide()
+    }
+
+    private func dispatchDragStartIfNeeded(_ mouse: [String: String]) {
         guard !dragStarted else { return }
-        guard isGhostOrBalloonWindow(ev.window) else { return }
         dragStarted = true
-        var params = mouseParams(for: ev, includeButton: true)
+        var params = mouse
         if let dragButton {
             params["Reference5"] = buttonReference(for: dragButton)
         }
-        emitEvent(.OnMouseDragStart,
+        emitEvent(.OnMouseDragStart, from: mouseDownWindow,
                   refs: Self.semanticMouseReferences(from: params, includeButton: true),
                   additionalParams: ["modifiers": params["modifiers"] ?? ""])
     }
 
-    private func dispatchDragEndIfNeeded(_ ev: NSEvent) {
+    private func dispatchDragEndIfNeeded(_ mouse: [String: String]) {
         guard dragStarted else { return }
         dragStarted = false
-        var params = mouseParams(for: ev, includeButton: true)
+        var params = mouse
         if let dragButton {
             params["Reference5"] = buttonReference(for: dragButton)
         }
-        emitEvent(.OnMouseDragEnd,
+        emitEvent(.OnMouseDragEnd, from: mouseDownWindow,
                   refs: Self.semanticMouseReferences(from: params, includeButton: true),
                   additionalParams: ["modifiers": params["modifiers"] ?? ""])
     }
 
     private func scheduleHover(with params: [String: String]) {
-        guard isPointerInsideGhostArea else { return }
+        guard pointerWindow != nil else { return }
         hoverParams = params
         SerikoTooltipController.shared.hide()
         hoverTimer?.invalidate()
         hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
-            guard let self, self.isPointerInsideGhostArea else { return }
-            let references = Self.pointerEventReferences(from: self.hoverParams)
-            self.emitEvent(.OnMouseHover,
-                           refs: references,
-                           additionalParams: ["modifiers": self.hoverParams["modifiers"] ?? ""])
+            guard let self, self.pointerWindow != nil else { return }
+            self.emitPointer(.OnMouseHover, self.hoverParams, from: self.pointerWindow)
             if let scopeStr = self.hoverParams["Reference3"], let scope = Int(scopeStr),
                let region = self.hoverParams["Reference4"], !region.isEmpty {
                 SerikoCursorController.shared.update(scope: scope, region: region, kind: .hover)
@@ -493,14 +579,14 @@ final class InputMonitor {
         if isDown {
             selectionStart = point
             currentSelectionRect = .zero
-            emitEvent(.OnSelectModeMouseDown, refs: params)
+            emitEvent(.OnSelectModeMouseDown, from: ev.window, refs: params)
         } else if isDrag, let start = selectionStart {
             currentSelectionRect = selectionRect(from: start, to: point)
         } else if isUp {
             if let start = selectionStart {
                 currentSelectionRect = selectionRect(from: start, to: point)
             }
-            emitEvent(.OnSelectModeMouseUp, refs: params)
+            emitEvent(.OnSelectModeMouseUp, from: ev.window, refs: params)
         }
         return true
     }
@@ -529,9 +615,9 @@ final class InputMonitor {
 
     private func buttonNameFromNumber(_ number: Int) -> String {
         switch number {
-        case 2: return "wheel"
-        case 3: return "x1"
-        case 4: return "x2"
+        case 2: return "middle"
+        case 3: return "xbutton1"
+        case 4: return "xbutton2"
         default: return "button\(number)"
         }
     }
@@ -557,7 +643,7 @@ final class InputMonitor {
         switch name {
         case "left": return "0"
         case "right": return "1"
-        case "wheel": return "2"
+        case "middle": return "2"
         default: return name
         }
     }
@@ -570,37 +656,25 @@ final class InputMonitor {
     /// マウス系イベントの ReferenceN パラメータを構築する（UKADOC list_shiori_event 準拠）。
     /// Reference0=X座標 Reference1=Y座標 Reference2=ホイール回転量
     /// Reference3=キャラクターID Reference4=当たり判定識別子 Reference5=ボタン Reference6=デバイス種別
-    private func mouseParams(for ev: NSEvent, includeButton: Bool) -> [String: String] {
-        // ローカル座標（キャラクターウィンドウ内なら左上原点に変換）、それ以外はスクリーン座標
-        var x: Int
-        var y: Int
-        var scope = 0
-        var region = ""
-        if let window = ev.window, isGhostOrBalloonWindow(window) {
-            let point = ev.locationInWindow
-            x = Int(point.x)
-            // AppKit は左下原点なので、SSP 互換の左上原点に反転する
-            y = Int(window.frame.height - point.y)
-            if let id = window.identifier?.rawValue, id.hasPrefix("GhostCharacterWindow_") {
-                if let last = id.split(separator: "_").last, let s = Int(last) {
-                    scope = s
-                    // 当たり判定は左上原点のサーフェス座標で定義されるため、AppKit の左下原点から変換して渡す。
-                    let surfacePoint = Self.surfacePoint(fromWindowPoint: point, windowHeight: window.frame.height)
-                    if let gm = AppDelegate.resolve()?.ghostManager,
-                       let r = gm.collisionRegionName(at: surfacePoint, scope: s), !r.isEmpty {
-                        region = r
-                    }
-                }
+    private func mouseParams(for ev: NSEvent, window: NSWindow, scope: Int, manager: GhostManager?) -> [String: String] {
+        let size = window.contentView?.bounds.size ?? window.frame.size
+        let local = Self.surfacePoint(fromWindowPoint: ev.locationInWindow, windowHeight: size.height)
+        // Match CharacterHitTestingHostingView's inverse transform for hit testing.
+        // Reference0/1 remain local window coordinates.
+        var point = local
+        if let vm = manager?.characterViewModels[scope] {
+            let sx = CGFloat(vm.scaleX), sy = CGFloat(vm.scaleY)
+            if abs(sx) > .ulpOfOne, abs(sy) > .ulpOfOne {
+                point.x = (point.x - size.width / 2) / sx + size.width / 2
+                point.y = (point.y - size.height / 2) / sy + size.height / 2
             }
-        } else {
-            let screen = mouseScreenLocation(for: ev)
-            x = Int(screen.x)
-            y = Int(screen.y)
+            point.x -= vm.serikoMoveOffset.x
+            point.y -= vm.serikoMoveOffset.y
         }
-
+        let region = manager?.collisionRegionName(at: point, scope: scope) ?? ""
         var params: [String: String] = [
-            "Reference0": String(x),
-            "Reference1": String(y),
+            "Reference0": String(Int(local.x)),
+            "Reference1": String(Int(local.y)),
             "Reference2": "0",
             "Reference3": String(scope),
             "Reference4": region,
@@ -608,7 +682,7 @@ final class InputMonitor {
             // 補助情報（位置引数には混入しない）
             "modifiers": modifierString(for: ev)
         ]
-        if includeButton {
+        if ev.type != .mouseMoved && ev.type != .scrollWheel {
             params["Reference5"] = buttonReference(for: mouseButtonName(for: ev))
         }
         return params
@@ -641,17 +715,17 @@ final class InputMonitor {
 
     /// 入退場・hover イベント用の意味参照を作る。
     ///
-    /// UKADOC の固定仕様は R0..R4 だが、従来の InputMonitor は互換拡張として
-    /// `Reference6=mouse` も付与していた。表駆動化後もその wire 値を変えないため、
-    /// R6 だけは明示的な raw Reference として通過させる。
-    static func pointerEventReferences(from params: [String: String]) -> [String: String] {
-        var refs = semanticMouseReferences(
-            from: params,
-            includeButton: false,
-            includeDeviceType: false
-        )
-        if let deviceType = params["Reference6"] {
-            refs["Reference6"] = deviceType
+    /// 入退場のボタン・ホイール量は、起点になった入力の種類によらず常に 0。
+    static func pointerEventReferences(from params: [String: String], for id: EventID = .OnMouseEnter) -> [String: String] {
+        var refs = semanticMouseReferences(from: params, includeButton: false)
+        refs["wheelDelta"] = "0"
+        if id == .OnMouseHover {
+            // The legacy hover table ends at R4.
+            refs["Reference5"] = "0"
+            let device = refs.removeValue(forKey: "deviceType")
+            refs["Reference6"] = device
+        } else {
+            refs["button"] = "0"
         }
         return refs
     }
@@ -677,10 +751,5 @@ final class InputMonitor {
             kind = .up
         }
         SerikoCursorController.shared.update(scope: scope, region: region, kind: kind)
-    }
-
-    private func isGhostOrBalloonWindow(_ window: NSWindow?) -> Bool {
-        guard let id = window?.identifier?.rawValue else { return false }
-        return id.hasPrefix("GhostCharacterWindow") || id.hasPrefix("GhostBalloonWindow")
     }
 }

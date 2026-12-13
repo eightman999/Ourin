@@ -4,6 +4,67 @@ import Combine
 @testable import Ourin
 
 struct SurfaceOverlayOrderingTests {
+    @MainActor @Test
+    func hiddenCatalogPartsCanAnimateWithoutReplacingTheOwner() async throws {
+        let root = try TestGhostFixture.makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shell = try TestGhostFixture.makeShell(in: root)
+        try "option,DisableNoDefineSurfaces\n".write(
+            to: shell.appendingPathComponent("surfacetable.txt"), atomically: true, encoding: .utf8)
+        try """
+        surface0
+        {
+          collision0,0,0,16,16,body
+          animation7.interval,never
+          animation7.pattern0,base,1,300,50,60
+          animation7.pattern1,base,2,150
+          animation8.interval,never
+          animation8.pattern0,overlay,3,500,1,2
+        }
+        surface2
+        {
+          collision0,0,0,8,8,hand
+          animation9.interval,runonce
+          animation9.pattern0,overlay,3,200,0,0
+        }
+        surface4
+        {
+          animation0.pattern0,base,1,100,50,60
+        }
+        """.write(to: shell.appendingPathComponent("surfaces.txt"), atomically: true, encoding: .utf8)
+        for id in 0...3 {
+            try TestGhostFixture.writeSolidPNG(to: shell.appendingPathComponent("surface\(id).png"),
+                                               width: 16 + id, height: 16)
+        }
+        let manager = GhostManager(ghostURL: root)
+        defer { manager.shutdown() }
+        let vm = CharacterViewModel()
+        manager.characterViewModels[0] = vm
+        vm.image = try #require(manager.loadImage(surfaceId: 0, scope: 0))
+        manager.loadAnimationsForCurrentSurface(surfaceID: 0, scope: 0)
+        #expect(manager.surfaceTable?.disableNoDefineSurfaces == true)
+        #expect(manager.loadImage(surfaceId: 4, scope: 0)?.size == NSSize(width: 17, height: 16))
+        let point = CGPoint(x: 3, y: 3)
+        #expect(manager.collisionRegionName(at: point, scope: 0) == "body")
+        manager.playAnimation(id: 7, wait: false)
+        try await waitUntil { vm.baseFrame?.surfaceID == 1 }
+        #expect(vm.image?.size.width == 17)
+        #expect(manager.collisionRegionName(at: point, scope: 0) == nil)
+        try await waitUntil { vm.baseFrame?.surfaceID == 2 && manager.serikoExecutor.activeAnimations[7] == nil }
+        #expect(vm.image?.size.width == 18)
+        #expect(vm.currentSurfaceID == 0)
+        #expect(manager.serikoExecutor.definition(for: 9) == nil)
+        #expect(manager.collisionRegionName(at: point, scope: 0) == "hand")
+        manager.playAnimation(id: 8, wait: false)
+        try await waitUntil { vm.overlays.contains { $0.surfaceID == 3 } }
+        #expect(vm.baseFrame?.surfaceID == 2)
+        manager.handleAnimClear(id: 7)
+        try await waitUntil { vm.baseFrame == nil }
+        #expect(vm.image?.size.width == 16)
+        #expect(manager.collisionRegionName(at: point, scope: 0) == "body")
+        #expect(vm.overlays.map(\.surfaceID) == [3])
+    }
+
     @Test
     func surfaceTransparencyModeParsesUkadocValues() {
         #expect(SurfaceTransparencyMode.parse(nil) == .legacy)

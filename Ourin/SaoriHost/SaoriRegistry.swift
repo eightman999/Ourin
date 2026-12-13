@@ -3,25 +3,46 @@ import Foundation
 public final class SaoriRegistry {
     public private(set) var searchPaths: [URL]
     private var cache: [URL: SaoriLoader] = [:]
+    private var windowsAliases: [String: URL] = [:]
     private var ghostRoot: URL?
     private let fm: FileManager
+    private var hostedOnly = false
+    private var shellFiles: ShellDescriptorCopies?
 
     public init(searchPaths: [URL] = [], fileManager: FileManager = .default) {
         self.fm = fileManager
         self.searchPaths = searchPaths.isEmpty ? Self.defaultSearchPaths() : searchPaths
     }
 
+    /// SATORI already handles native modules. Its callback must never open a
+    /// library by path in the app process or search in another ghost.
+    convenience init(hostedUnder root: URL, shellFiles: ShellDescriptorCopies? = nil) {
+        self.init(searchPaths: [root])
+        hostedOnly = true
+        self.shellFiles = shellFiles
+        ghostRoot = root
+    }
+
     public func setSearchPaths(_ paths: [URL]) {
+        windowsAliases.removeAll()
         searchPaths = paths
     }
 
     func setGhostRoot(_ root: URL) {
+        if ghostRoot != root {
+            let keys = cache.keys.filter { ["hanayu.dll", "yaya.dll"].contains($0.lastPathComponent.lowercased()) }
+            for key in keys {
+                windowsAliases = windowsAliases.filter { $0.value != key }
+                cache.removeValue(forKey: key)?.unload()
+            }
+        }
         ghostRoot = root
     }
 
     /// - Parameter prioritized: true ならゴースト固有のパスとして既定パスより先に探す。
     public func addSearchPath(_ path: URL, prioritized: Bool = false) {
         if prioritized {
+            windowsAliases.removeAll()
             searchPaths.removeAll { $0 == path }
             searchPaths.insert(path, at: 0)
             return
@@ -49,6 +70,7 @@ public final class SaoriRegistry {
     /// 2. 同じくファイル名だけでの候補（旧来の basename 解決）。
     /// 3. 指定名そのもの。ただし Windows PE 形式（`MZ`）の `.dll` は読み込めないので除外する。
     public func resolveModuleURL(named name: String) -> URL? {
+        guard !hostedOnly else { return nil }
         let normalized = name.replacingOccurrences(of: "\\", with: "/")
         if normalized.hasPrefix("/") {
             return resolveAbsolute(normalized)
@@ -103,7 +125,9 @@ public final class SaoriRegistry {
                     return loader
                 }
             }
+            if let adapter = yayaLoader(named: name) { return adapter }
             if let builtin = builtinLoader(named: name) { return builtin }
+            if let loader = try windowsLoader(named: name) { return loader }
             throw NSError(
                 domain: "SaoriRegistry",
                 code: 404,
@@ -117,6 +141,92 @@ public final class SaoriRegistry {
         let loader = try SaoriLoader(url: url)
         cache[key] = loader
         return loader
+    }
+
+    /// Keep PE paths out of resolveModuleURL (its consumers use dlopen).
+    /// This fallback runs only after all native and built-in choices failed.
+    private func windowsName(_ name: String) -> String {
+        let path = name.replacingOccurrences(of: "\\", with: "/")
+        // YAYA FUNCTIONEX commonly omits .dll, unlike the installed file.
+        return (path as NSString).pathExtension.isEmpty && !path.hasSuffix("/") ? path + ".dll" : path
+    }
+
+    /// AYA-SAORI is a YAYA dictionary whose request() speaks SAORI/1.0.
+    /// The PE is only a marker. Don't run the main SHIORI as its own SAORI.
+    private func yayaLoader(named name: String) -> SaoriLoader? {
+        let relative = windowsName(name)
+        guard let root = ghostRoot?.standardizedFileURL.resolvingSymlinksInPath(),
+              (relative as NSString).lastPathComponent.lowercased() == "yaya.dll",
+              !relative.hasPrefix("/"), !relative.contains(":"), !relative.contains("\0"),
+              !relative.split(separator: "/").contains("..") else { return nil }
+        if let key = windowsAliases[relative], let cached = cache[key], cached.isLoaded { return cached }
+        for base in [root] + searchPaths {
+            let directory = base.standardizedFileURL.resolvingSymlinksInPath()
+            guard directory.pathComponents.starts(with: root.pathComponents),
+                  let marker = UkagakaModuleABI.resolveCaseInsensitive(relative, in: directory, fileManager: fm),
+                  marker.standardizedFileURL.path == marker.resolvingSymlinksInPath().path,
+                  UkagakaModuleABI.isWindowsPortableExecutable(at: marker) else { continue }
+            let folder = marker.deletingLastPathComponent()
+            guard folder.path != root.path || hostedOnly,
+                  let config = UkagakaModuleABI.resolveCaseInsensitive("yaya.txt", in: folder, fileManager: fm),
+                  config.resolvingSymlinksInPath().path == config.path,
+                  (try? config.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let key = cacheKey(for: marker)
+            if let existing = cache[key], existing.isLoaded {
+                windowsAliases[relative] = key
+                return existing
+            }
+            guard let adapter = YayaAdapter(),
+                  adapter.loadModule(root: folder, configName: config.lastPathComponent,
+                                     saoriRoot: root, shellFiles: shellFiles?.prepare()) else { continue }
+            let loader = SaoriLoader(builtinModuleURL: marker) { text in
+                guard let request = try? SaoriProtocol.parseRequest(text),
+                      (request.headerValue("SecurityLevel") ?? "local").lowercased() == "local" else {
+                    return "SAORI/1.0 311 Insecure\r\n\r\n"
+                }
+                return adapter.rawRequest(text, timeout: 3) ?? "SAORI/1.0 500 Internal Server Error\r\n\r\n"
+            }
+            windowsAliases[relative] = key
+            cache[key] = loader
+            return loader
+        }
+        return nil
+    }
+
+    private func windowsLoader(named name: String) throws -> SaoriLoader? {
+        guard let configuration = WindowsDLLConfiguration.current else { return nil }
+        let normalized = windowsName(name)
+        guard !normalized.split(separator: "/").contains("..") else { return nil }
+        if let key = windowsAliases[normalized], let loader = cache[key], loader.isLoaded { return loader }
+        for root in searchPaths {
+            let relative: String
+            if normalized.hasPrefix("/") {
+                let prefix = root.path + "/"
+                guard normalized.hasPrefix(prefix) else { continue }
+                relative = String(normalized.dropFirst(prefix.count))
+            } else {
+                relative = normalized
+            }
+            guard let module = configuration.resolve(relative, in: root, role: .saori) else { continue }
+            let key = cacheKey(for: module.url)
+            let loader: SaoriLoader
+            if let existing = cache[key], existing.isLoaded {
+                loader = existing
+            } else if configuration.backend == .emulator, module.url.lastPathComponent.lowercased() == "hanayu.dll",
+                      let entry = configuration.modules.first(where: { $0.role == .saori && $0.path == module.url.path }),
+                      entry.managed != true {
+                // resolve() has authenticated the physical path and main PE hash.
+                // Never call Windows load(), even when graph permission is absent.
+                let graph = try HanayuSaori.make(entry: entry, ghostRoot: ghostRoot)
+                loader = SaoriLoader(builtinModuleURL: module.url, handler: graph.handle)
+            } else {
+                loader = try SaoriLoader(windowsDLL: module)
+            }
+            cache[key] = loader
+            windowsAliases[normalized] = key
+            return loader
+        }
+        return nil
     }
 
     /// The bundled implementation is for the database beside the original
@@ -176,13 +286,17 @@ public final class SaoriRegistry {
 
     /// 既にロード済みのローダー（未ロードなら nil）。
     public func loadedModule(named name: String) -> SaoriLoader? {
-        guard let url = resolveModuleURL(named: name) ?? debesoMarker(named: name) else { return nil }
-        return cache[cacheKey(for: url)]
+        guard let url = resolveModuleURL(named: name) ?? debesoMarker(named: name)
+                ?? windowsAliases[windowsName(name)] else { return nil }
+        guard let loader = cache[cacheKey(for: url)], loader.isLoaded else { return nil }
+        return loader
     }
 
     public func unloadModule(named name: String) {
-        guard let url = resolveModuleURL(named: name) ?? debesoMarker(named: name) else { return }
+        guard let url = resolveModuleURL(named: name) ?? debesoMarker(named: name)
+                ?? windowsAliases[windowsName(name)] else { return }
         let key = cacheKey(for: url)
+        windowsAliases = windowsAliases.filter { $0.value != key }
         guard let loader = cache.removeValue(forKey: key) else { return }
         loader.unload()
     }
@@ -192,6 +306,7 @@ public final class SaoriRegistry {
             loader.unload()
         }
         cache.removeAll()
+        windowsAliases.removeAll()
     }
 
     private func cacheKey(for url: URL) -> URL {

@@ -1,0 +1,2 @@
+# Keep the vendor's trailing newline and bytes intact for the pinned SHA-256.
+ThirdPartyNotices.txt -text whitespace=-blank-at-eof

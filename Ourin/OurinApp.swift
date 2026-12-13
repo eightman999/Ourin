@@ -35,6 +35,21 @@ enum BootRecoveryMarker {
     }
 }
 
+enum OurinUserGuide {
+    static func url(language: String? = Locale.preferredLanguages.first) -> URL? {
+        let edition = language?.lowercased().hasPrefix("en") == true ? "en-us" : "ja-jp"
+        return Bundle.main.url(forResource: "USER_GUIDE_" + edition, withExtension: "html",
+                               subdirectory: "UserGuide")
+    }
+
+    static func open() {
+        guard let page = url(), NSWorkspace.shared.open(page) else {
+            NSSound.beep()
+            return
+        }
+    }
+}
+
 struct OurinApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     var body: some Scene {
@@ -51,6 +66,7 @@ struct OurinApp: App {
             }
             CommandGroup(after: .appSettings) {
                 Button("プラグインを探す・管理…") { PluginBrowserWindow.show() }
+                Button("桜鈴の使い方") { OurinUserGuide.open() }
             }
             CommandGroup(replacing: .appInfo) {
                 Button("About Ourin") {
@@ -140,6 +156,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     var externalServer: OurinExternalServer?
     /// PLUGIN Event 配送用ディスパッチャ
     var pluginDispatcher: PluginEventDispatcher?
+    private var unloadingPlugins = false
+    private var pluginTerminationCompletion: (() -> Void)?
     /// NAR インストーラ
     private let narInstaller = NarInstaller()
     /// The currently running ghost's manager (primary). 既存の単一ゴースト経路の互換のため維持。
@@ -160,6 +178,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     /// 起動中の全ゴースト（プライマリ＋追加）。FMO 集約・一括終了に使う。
     var allGhostManagers: [GhostManager] {
         ([ghostManager].compactMap { $0 }) + additionalGhosts
+    }
+
+    private func updateRunningGhosts() {
+        let active = allGhostManagers.filter { !$0.didShutdown }
+        PropertyManager.shared.updateRunningGhosts(paths: active.map { $0.ghostURL.path })
+        if let primary = active.first { PropertyManager.shared.bindCurrentGhostRuntime(primary) }
+    }
+
+    func refreshInstalledPackages() {
+        let paths = allGhostManagers.filter { !$0.didShutdown }.map { $0.ghostURL.path }
+        PropertyManager.shared.refreshInstalledPackages(activePaths: paths)
     }
 
     /// SHIORI 要求（SSTP/Web/Resource ブリッジ）の宛先ゴーストを解決する。
@@ -293,6 +322,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     private func resolveGhostManager(headers: [String: String]) -> GhostManager? {
+        if let session = headers[SstpGhostTarget.sessionHeader] {
+            // A recipient which exited after dispatch must not fall through to
+            // the primary ghost or another installation with the same name.
+            return allGhostManagers.first { $0.sstpUniqueID == session && !$0.didShutdown }
+        }
         if let target = Self.receiverTargetKey(headers: headers) {
             if let gm = allGhostManagers.first(where: {
                 ($0.ghostConfig?.name.lowercased() == target) ||
@@ -347,6 +381,72 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
+    private func startPlugins(in directories: [URL]) {
+        // プラグインを探索してロード
+        let registry = PluginRegistry()
+        registry.discoverAndLoad(in: directories)
+        pluginRegistry = registry
+        // プラグイン読み込み後にディスパッチャを開始
+        let dispatcher = PluginEventDispatcher(registry: registry)
+        pluginDispatcher = dispatcher
+        PropertyManager.shared.invalidatePluginList()
+        // EventBridge receives the target, caller and plugin ID directly from the dispatcher.
+        // An empty GET reply requests the plugin's fallback script, never another GET.
+        dispatcher.onFailure = { callerGhost, notifyOnly, reason, plugin, event, references in
+            callerGhost?.dispatchPluginEventFailure(
+                notifyOnly: notifyOnly,
+                reason: reason,
+                plugin: plugin,
+                event: event,
+                references: references
+            )
+        }
+    }
+
+    /// Each dispatcher owns timers, queues and charset negotiation for one
+    /// generation of plugins. Never let an old timer reach a reloaded DLL.
+    func reloadPlugins(in directories: [URL] = PluginRegistry.searchPaths()) {
+        guard !closeAllSequenceActive, !unloadingPlugins, pluginDispatcher != nil, pluginRegistry != nil else { return }
+        unloadPlugins(reload: directories)
+    }
+
+    /// Storage belongs to the plugin generation that opened it. If quit
+    /// interrupts reload, wait for that unload and never start its replacement.
+    func stopPluginsForTermination(whenReady: @escaping () -> Void) {
+        guard pluginTerminationCompletion == nil else { return }
+        pluginTerminationCompletion = whenReady
+        if !unloadingPlugins { unloadPlugins(reload: nil) }
+    }
+
+    private func unloadPlugins(reload directories: [URL]?) {
+        let old = pluginDispatcher
+        let registry = pluginRegistry
+        unloadingPlugins = true
+        pluginDispatcher = nil
+        pluginRegistry = nil
+        PropertyManager.shared.invalidatePluginList()
+        let finish = { [weak self] in
+            registry?.unloadAll()
+            guard let self else { return }
+            self.unloadingPlugins = false
+            if let completion = self.pluginTerminationCompletion {
+                self.pluginTerminationCompletion = nil
+                completion()
+                return
+            }
+            guard let directories, !self.closeAllSequenceActive,
+                  self.pluginDispatcher == nil, self.pluginRegistry == nil else { return }
+            self.startPlugins(in: directories)
+            self.notifyPluginCatalogs()
+            NotificationCenter.default.post(name: .ourinPluginsDidReload, object: nil)
+        }
+        if let old {
+            old.stop(finishPending: directories == nil, whenIdle: finish)
+        } else {
+            finish()
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.current = self
         if BasewareUpdateHelper.runIfRequested() {
@@ -370,6 +470,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             NSApplication.shared.terminate(nil)
             return
         }
+        // Freeze approvals for the whole session, even when no DLL is used at startup.
+        _ = WindowsDLLConfiguration.current
+
         // 前回のクラッシュ等で親を失った yaya_core だけを片付ける。
         ProcessKiller.killOrphanedYaya()
 
@@ -425,36 +528,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             object: nil
         )
 
-        // プラグインを探索してロード
-        let registry = PluginRegistry()
-        registry.discoverAndLoad()
-        pluginRegistry = registry
-        // プラグイン読み込み後にディスパッチャを開始
-        pluginDispatcher = PluginEventDispatcher(registry: registry)
-        // プラグインが返した Script:/Event: をホスト（アクティブゴースト）へ配線する
-        pluginDispatcher?.onScript = { [weak self] script, options in
-            DispatchQueue.main.async {
-                self?.ghostManager?.runPluginScript(script, options: options.union(["plugin-script"]))
-            }
-        }
-        pluginDispatcher?.onEmitEvent = { event, refs, options in
-            let notifyOnly = options.contains("notify")
-            if Thread.isMainThread {
-                return EventBridge.shared.dispatchPluginResponseEvent(event, params: refs, notifyOnly: notifyOnly, scriptOptions: options)
-            }
-            return DispatchQueue.main.sync {
-                EventBridge.shared.dispatchPluginResponseEvent(event, params: refs, notifyOnly: notifyOnly, scriptOptions: options)
-            }
-        }
-        pluginDispatcher?.onFailure = { callerGhost, notifyOnly, reason, plugin, event, references in
-            callerGhost?.dispatchPluginEventFailure(
-                notifyOnly: notifyOnly,
-                reason: reason,
-                plugin: plugin,
-                event: event,
-                references: references
-            )
-        }
+        startPlugins(in: PluginRegistry.searchPaths())
         // HEADLINE モジュールも探索してロード
         let hRegistry = HeadlineRegistry()
         hRegistry.discoverAndLoad()
@@ -469,6 +543,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             guard let self else { return nil }
             // 宛先ランタイムはメインスレッドで解決する（ghostManager / additionalGhosts はメインで更新される）。
             guard let runtime = self.shioriRuntimeForShioriRequest(headers: headers) else { return nil }
+            let headers = headers.filter { $0.key.caseInsensitiveCompare(SstpGhostTarget.sessionHeader) != .orderedSame }
             // IPC 自体は呼び出し元キュー（SSTP バックグラウンド等）で同期実行する。
             // 直列リスナーキューを長時間塞がないよう短めのタイムアウトにする。
             let res: ShioriRuntimeResponse?
@@ -493,7 +568,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
         // ユーザーが選択したゴースト、またはデフォルトのゴーストを起動
         let startupGhostKey = "OurinStartupGhost"
-        if let ghostName = UserDefaults.standard.string(forKey: startupGhostKey), !ghostName.isEmpty {
+        if let target = Self.requestedStartupGhost(in: CommandLine.arguments) {
+            runNamedGhost(name: target)
+        } else if UserDefaults.standard.bool(forKey: "OurinChooseGhostAtStartup"),
+                  !NarRegistry.shared.installedItems(ofType: "ghost").isEmpty {
+            GhostExplorerWindow.show(startup: true)
+        } else if let ghostName = UserDefaults.standard.string(forKey: startupGhostKey), !ghostName.isEmpty {
             self.runNamedGhost(name: ghostName)
         } else {
             self.installDefaultGhost()
@@ -526,8 +606,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             return .terminateLater
         }
         guard !allGhostManagers.isEmpty else {
-            return .terminateNow
+            guard pluginDispatcher != nil || pluginRegistry != nil || unloadingPlugins else {
+                return .terminateNow
+            }
+            closeAllSequenceActive = true
+            finishCloseAllSequence()
+            return .terminateLater
         }
+        // Snapshot the primary and additional ghosts before OnCloseAll removes them.
+        GhostExplorerCatalog.rememberRunning(allGhostManagers.map(\.ghostURL))
         let reason = basewareUpdateTerminationRequested ? "update" : "user"
         let eventID = basewareUpdateTerminationRequested ? EventID.OnClose.rawValue : EventID.OnCloseAll.rawValue
         if beginCloseAllSequence(reason: reason, eventID: eventID) {
@@ -568,12 +655,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         NotificationCenter.default.removeObserver(self, name: .fmoNeedsRefresh, object: nil)
         // 終了時に共有メモリとセマフォを開放
         fmo?.cleanup()
-        pluginRegistry?.unloadAll()
+        if pluginDispatcher != nil || pluginRegistry != nil { stopPluginsForTermination {} }
         headlineRegistry?.unloadAll()
         eventBridge?.stop()
         externalServer?.stop()
-        // PLUGIN ディスパッチャ停止
-        pluginDispatcher?.stop()
         // ゴーストをシャットダウン（追加ゴースト→プライマリ）
         terminateAllAdditionalGhosts()
         ghostManager?.shutdown()
@@ -653,8 +738,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
+    static func requestedStartupGhost(in arguments: [String]) -> String? {
+        var options = arguments.dropFirst().makeIterator()
+        while let item = options.next(), item != "--" {
+            let name: String
+            if item == "--ghost" {
+                guard let next = options.next(), !next.hasPrefix("--") else { return nil }
+                name = next
+            } else if item.hasPrefix("--ghost=") {
+                name = String(item.dropFirst("--ghost=".count))
+            } else { continue }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return nil
+    }
+
     func runNamedGhost(name: String) {
-        guard let ghost = NarRegistry.shared.installedItems(ofType: "ghost").first(where: { $0.name == name }) else {
+        guard let ghost = NarRegistry.shared.ghost(matching: name) else {
             NSLog("Could not find ghost named \(name)")
             DispatchQueue.main.async {
                 let title = NSLocalizedString("Ghost not found", comment: "Alert title when ghost is missing")
@@ -910,14 +1011,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         NSLog("[runGhost] Creating GhostManager for: \(root.path)")
         let newManager = GhostManager(ghostURL: root)
         self.ghostManager = newManager
-        PropertyManager.shared.setActiveGhost(path: root.path)
+        updateRunningGhosts()
         let bootRecovery = pendingBootRecovery
         pendingBootRecovery = nil
         NSLog("[runGhost] Starting GhostManager")
-        newManager.start(bootRequest: bootRequest, bootRecovery: bootRecovery) { [weak self] _, result in
-            guard result.succeeded,
-                  let self,
-                  let version = self.pendingBasewareUpdateVersion else { return }
+        newManager.start(bootRequest: bootRequest, bootRecovery: bootRecovery) { [weak self] manager, result in
+            guard result.succeeded, let self else { return }
+            PropertyManager.shared.recordGhostUse(manager)
+            guard let version = self.pendingBasewareUpdateVersion else { return }
             EventBridge.shared.request(
                 .OnBasewareUpdated,
                 params: EventReferenceTable.params(forEvent: EventID.OnBasewareUpdated.rawValue,
@@ -966,7 +1067,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         NSLog("[launchAdditionalGhost] launching: \(root.path)")
         let manager = GhostManager(ghostURL: root)
         additionalGhosts.append(manager)
-        manager.start(bootRequest: bootRequest, completion: completion)
+        updateRunningGhosts()
+        manager.start(bootRequest: bootRequest) { manager, result in
+            if result.succeeded { PropertyManager.shared.recordGhostUse(manager) }
+            completion?(manager, result)
+        }
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
         return manager
     }
@@ -978,8 +1083,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         bootRequest: GhostBootRequest? = nil,
         completion: ((GhostManager, GhostBootResult) -> Void)? = nil
     ) -> GhostManager? {
-        guard let item = NarRegistry.shared.installedItems(ofType: "ghost")
-            .first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+        guard let item = NarRegistry.shared.ghost(matching: name) else {
             NSLog("[launchAdditionalGhost] not found: \(name)")
             return nil
         }
@@ -1012,6 +1116,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
 
         source.shutdown()
+        updateRunningGhosts()
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
         return true
     }
@@ -1021,6 +1126,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         guard let idx = additionalGhosts.firstIndex(where: { $0 === manager }) else { return }
         additionalGhosts.remove(at: idx)
         manager.shutdown()
+        updateRunningGhosts()
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
     }
 
@@ -1029,6 +1135,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         let managers = additionalGhosts
         additionalGhosts.removeAll()
         for m in managers { m.shutdown() }
+        updateRunningGhosts()
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
     }
 
@@ -1070,14 +1177,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     private func finishCloseAllSequence() {
-        guard closeAllSequenceActive else { return }
+        guard closeAllSequenceActive, pluginTerminationCompletion == nil else { return }
         pendingCloseAllManagers.removeAll()
         // 応答スクリプトをすべて再生し終えた後でだけ、ランタイムを破棄する。
         let primary = ghostManager
         terminateAllAdditionalGhosts()
         primary?.shutdown()
-        closeAllSequenceActive = false
-        NSApp.reply(toApplicationShouldTerminate: true)
+        stopPluginsForTermination { [weak self] in
+            // Even if every plugin was idle, return .terminateLater before
+            // replying. The main run loop remains available for pending dialogs.
+            DispatchQueue.main.async {
+                self?.closeAllSequenceActive = false
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
     }
 
     /// Show DevTools window on macOS < 13
@@ -1113,6 +1226,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
 extension Notification.Name {
     static let devToolsReload = Notification.Name("devToolsReload")
+    static let ourinPluginsDidReload = Notification.Name("ourinPluginsDidReload")
     static let fmoNeedsRefresh = Notification.Name("fmoNeedsRefresh")
 }
 

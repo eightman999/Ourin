@@ -265,6 +265,10 @@ class AnimationEngine {
     /// surfaceID -> animationID -> regions. These regions are only returned
     /// while the corresponding animation is active.
     private var animationCollisions: [Int: [Int: [CollisionRegion]]] = [:]
+    // A base frame can refer to a different surface without starting that
+    // surface's animations. Retain the group selectors, not a copy per ID.
+    private var frameCollisionLines: [(ids: Set<Int>, line: String)] = []
+    private var frameResourceDirectory: URL?
     private var points: [Int: [String: CGPoint]] = [:]
 
     private struct LoadedSurfaceKey: Equatable {
@@ -533,15 +537,21 @@ class AnimationEngine {
         collisions[surfaceID] = []
         animationCollisions[surfaceID] = [:]
         points[surfaceID] = [:]
+        frameCollisionLines.removeAll(keepingCapacity: true)
+        frameResourceDirectory = resourceDirectory
 
         for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let trimmed = SerikoParser.stripComment(from: line).trimmingCharacters(in: .whitespaces)
 
             // Parse surface definition (supports groups: surface0,3,5,6)
-            if trimmed.hasPrefix("surface") && !trimmed.contains("{") {
+            if trimmed.hasPrefix("surface") {
                 let ids = SerikoParser.parseSurfaceIDs(from: trimmed)
                 currentSurfaceIDs = Set(ids)
                 continue
+            }
+
+            if trimmed.hasPrefix("collision") {
+                frameCollisionLines.append((currentSurfaceIDs, trimmed))
             }
 
             // Only process animations for the target surface
@@ -625,14 +635,13 @@ class AnimationEngine {
             }
             
             // End of surface block
-            if trimmed == "}" && currentAnimationID != nil && !animationPatterns.isEmpty {
-                let animation = AnimationDefinition(
-                    id: currentAnimationID!,
-                    interval: animationInterval,
-                    patterns: animationPatterns
-                )
-                animations[currentAnimationID!] = animation
-                
+            if trimmed == "}" {
+                if let id = currentAnimationID, !animationPatterns.isEmpty {
+                    animations[id] = AnimationDefinition(
+                        id: id, interval: animationInterval, patterns: animationPatterns
+                    )
+                }
+                currentSurfaceIDs.removeAll()
                 currentAnimationID = nil
                 animationPatterns = []
                 animationInterval = .never
@@ -699,11 +708,19 @@ class AnimationEngine {
     /// Get collision regions for a surface. Animation-only regions are
     /// prepended in animation ID order so they take precedence over the base
     /// surface when regions overlap.
-    func getCollisions(for surfaceID: Int, activeAnimationIDs: Set<Int> = []) -> [CollisionRegion] {
+    func baseFrameCollisions(for surfaceID: Int) -> [CollisionRegion] {
+        frameCollisionLines.compactMap { entry in
+            guard entry.ids.contains(surfaceID) else { return nil }
+            return parseCollisionLine(entry.line, resourceDirectory: frameResourceDirectory)
+        }
+    }
+
+    func getCollisions(for surfaceID: Int, activeAnimationIDs: Set<Int> = [],
+                       baseFrame: [CollisionRegion]? = nil) -> [CollisionRegion] {
         let activeRegions = activeAnimationIDs.sorted().flatMap {
             animationCollisions[surfaceID]?[$0] ?? []
         }
-        return activeRegions + (collisions[surfaceID] ?? [])
+        return activeRegions + (baseFrame ?? collisions[surfaceID] ?? [])
     }
     
     /// Get point definition for a surface

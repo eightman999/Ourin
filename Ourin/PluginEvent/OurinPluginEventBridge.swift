@@ -31,24 +31,7 @@ final class OurinPluginEventBridge {
     }
 
     func resolveTargets(spec: String) -> [Plugin] {
-        let token = spec.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { return [] }
-        if token.caseInsensitiveCompare("random") == .orderedSame {
-            guard let random = registry.plugins.randomElement() else { return [] }
-            return [random]
-        }
-        if token.caseInsensitiveCompare("lastinstalled") == .orderedSame {
-            guard let last = registry.plugins.last else { return [] }
-            return [last]
-        }
-        return registry.plugins.filter { plugin in
-            if let meta = registry.metas[plugin] {
-                return meta.id.caseInsensitiveCompare(token) == .orderedSame
-                    || meta.name.caseInsensitiveCompare(token) == .orderedSame
-                    || meta.filename.caseInsensitiveCompare(token) == .orderedSame
-            }
-            return plugin.url.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(token) == .orderedSame
-        }
+        registry.resolveTargets(spec: spec)
     }
 
     func dispatch(
@@ -154,8 +137,9 @@ final class OurinPluginEventBridge {
 
     static func transportAction(from response: PluginResponse, notifyOnly: Bool) -> PluginTransportAction? {
         if notifyOnly { return nil }
-        let scriptSource = response.script ?? response.value ?? ""
-        let script = scriptSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        // PLUGIN/2.0 uses Script for playback. Value is data (e.g. version or a
+        // property). Playing it could interrupt a ghost's pending boot script.
+        let script = response.script?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let refs = references(from: response.otherHeaders)
         let eventName = headerValue("Event", in: response.otherHeaders)?
             .trimmingCharacters(in: .whitespacesAndNewlines)

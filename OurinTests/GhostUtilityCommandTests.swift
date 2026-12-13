@@ -183,6 +183,26 @@ struct GhostUtilityCommandTests {
     }
 
     @Test @MainActor
+    func characterAndBalloonUseTheSameDesktopGroupWithoutTakingFocus() throws {
+        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-ghost-space-test"))
+        defer { _ = manager.shutdown() }
+        manager.setupWindows()
+        _ = manager.getBalloonVM(for: 0)
+        for window in [try #require(manager.characterWindows[0]), try #require(manager.balloonWindows[0])] {
+            #expect(!window.isKeyWindow)
+            #expect(window is NSPanel)
+            #expect(window.styleMask.contains(.nonactivatingPanel))
+            #expect(window.canBecomeKey)
+            #expect(!window.hidesOnDeactivate)
+            #expect(window.collectionBehavior.contains(.canJoinAllSpaces))
+            #expect(window.collectionBehavior.contains(.fullScreenAuxiliary))
+            if #available(macOS 13, *) {
+                #expect(window.collectionBehavior.contains(.canJoinAllApplications))
+            }
+        }
+    }
+
+    @Test @MainActor
     func startupKeepsUnloadedCharacterScopesHidden() {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-startup-empty-scope-test"))
         defer { _ = manager.shutdown() }
@@ -451,7 +471,7 @@ struct GhostUtilityCommandTests {
     }
 
     @Test @MainActor
-    func communicateBoxUsesEchoReferenceLayout() {
+    func communicateBoxSendsUserAndSentenceWithoutAnEchoExtension() {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-communicatebox-reference-test"))
         let runtime = CapturingUtilityRuntime()
         manager.shioriRuntime = runtime
@@ -466,7 +486,7 @@ struct GhostUtilityCommandTests {
         #expect(handled == false)
         #expect(runtime.requests.last?.method == "GET")
         #expect(runtime.requests.last?.id == EventID.OnCommunicate.rawValue)
-        #expect(runtime.requests.last?.refs == ["user", "", "ECHO/1.0", sentence])
+        #expect(runtime.requests.last?.refs == ["user", sentence])
     }
 
     @Test @MainActor

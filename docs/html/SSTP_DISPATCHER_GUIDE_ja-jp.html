@@ -158,7 +158,19 @@
 <li><code>INSTALL</code></li>
 </ul>
 <p>非対応メソッドは <code>400</code> を返します。</p>
-<h2 id="_2">ディスパッチフロー</h2>
+<h2 id="_2">同名のゴーストを区別する（開発版）</h2>
+<p><code>EXECUTE</code> の <code>Command</code> に <code>GetGhostUUIDList</code>、<code>GetShellUUIDList</code>、<code>GetBalloonUUIDList</code> を指定すると、対応する名前の一覧と同じ順で UUID が返ります。シェルの一覧は宛先のゴーストに属するものです。インストール済みでも起動していないゴーストにリクエストは届きません。</p>
+<p>例えば、確認した配布版のルストリカが起動中なら、次の要求で使用中のシェル名を取得できます。各行を CRLF で区切り、最後に空行を付けます。</p>
+<pre class="codehilite"><code class="language-text">EXECUTE SSTP/1.4
+Sender: OurinExample
+Charset: UTF-8
+ReceiverGhostUUID: m4n64KPs99B4GodmLythlw==
+Command: GetShellName
+</code></pre>
+
+<p>宛先を複数指定した場合は <code>ReceiverGhostHWnd</code>、<code>ReceiverGhostUUID</code>、<code>ReceiverGhostName</code> の順で最初に一致した相手を選びます。UUID だけを指定して該当する相手がいないときは <code>404</code> です。<code>ReceiverGhostName</code> と <code>IfGhost</code> にも UUID を使えます。同じ UUID が複数ある場合は表示中のゴーストを優先し、その中で先に起動した相手を選びます。</p>
+<p><a href="https://ukatech.shillest.net/ukadoc-spec/list_propertysystem.html#uuid">UUID の計算方法</a>はゴースト、シェル、バルーン、プラグインで共通です。大文字と小文字を区別し、末尾の <code>==</code> も含めて渡します。UUID は宛先の特定に使います。DLL の実行許可や送信者の認証には使えません。</p>
+<h2 id="_3">ディスパッチフロー</h2>
 <p>主要エントリー：</p>
 <ul>
 <li><code>SSTPDispatcher.dispatch(request:)</code></li>
@@ -222,7 +234,7 @@
 </tr>
 </tbody>
 </table>
-<h2 id="_3">ヘッダープロパゲーション</h2>
+<h2 id="_4">ヘッダープロパゲーション</h2>
 <p>Dispatcher が保持/正規化するもの：</p>
 <ul>
 <li><code>Charset</code></li>
@@ -232,7 +244,7 @@
 <li>オプション <code>SecurityOrigin</code></li>
 </ul>
 <p><code>X-SSTP-PassThru</code> はレスポンスで保持されます。</p>
-<h2 id="_4">メソッド固有動作</h2>
+<h2 id="_5">メソッド固有動作</h2>
 <ul>
 <li><code>NOTIFY</code> は SHIORI から <code>ValueNotify</code> が返された場合は <code>200</code>、それ以外は <code>204</code> を返す</li>
 <li><code>EXECUTE</code> は <code>Command</code> ヘッダーを検証し、ない場合は <code>400</code> を返す</li>
@@ -254,7 +266,7 @@
 <li><code>5xx</code> サーバー能力エラー</li>
 <li><code>512 Invisible</code></li>
 </ul>
-<h2 id="_5">テスト</h2>
+<h2 id="_6">テスト</h2>
 <ul>
 <li><code>OurinTests/SSTPDispatcherTests.swift</code></li>
 <li><code>OurinTests/SSTPResponseTests.swift</code></li>
@@ -262,9 +274,9 @@
 <p>テストはルーティング、マッピング、プロパゲーション、wire フォーマットを検証します。</p>
 <h2 id="referencen">ReferenceN の保持</h2>
 <p><code>mapShioriResponse</code> は SHIORI 応答の <code>Reference0</code> から <code>ReferenceN</code> をすべて SSTP 応答ヘッダへ反映します（旧実装では <code>Reference0</code> のみが取り出されていました）。UKADOC の規定では SHIORI 応答の <code>ReferenceN</code> は SSTP 応答へそのまま転送します。</p>
-<h2 id="_6">現在のステータス</h2>
+<h2 id="_7">現在のステータス</h2>
 <p><strong>ステータス</strong>: 稼働中ゴーストとのエンドツーエンド統合完了 / 2026-08-12</p>
-<h3 id="_7">実装済みコンポーネント</h3>
+<h3 id="_8">実装済みコンポーネント</h3>
 <h4 id="sstpdispatcherswift">✅ <strong>SSTPDispatcher.swift</strong> (完全)</h4>
 <p>以下を含む完全に機能するリクエストパーサーとディスパッチャー：
 - すべての SSTP メソッド (SEND, NOTIFY, COMMUNICATE, EXECUTE, GIVE, INSTALL) をパース
@@ -288,7 +300,7 @@
 - Charset、Sender、Script、Data ハンドリング
 - X-SSTP-PassThru 保持</p>
 <hr />
-<h2 id="_8">動作上の注意</h2>
+<h2 id="_9">動作上の注意</h2>
 <ul>
 <li>Dispatcher は意図的にステートレスです。</li>
 <li>SHIORI マッピングは寛容です：非 <code>SHIORI/</code> レスポンステキストはスクリプトペイロードとして扱われます。</li>
@@ -296,7 +308,7 @@
 <li>マルチライン ghost Value（改行を含む Sakura Script 等）は <code>BridgeShioriResponse</code> で構造化したまま保持され、<code>serializeWire</code> が wire 化する際に CR/LF を除去します。Sakura Script の改行は <code>\n</code> トークンで表現されるため、生の改行除去は表示上安全です。</li>
 </ul>
         <div class="footer">
-            <p>Generated: 2026-08-15 | <a href="../SSTP_DISPATCHER_GUIDE_ja-jp.md">Source (MD)</a></p>
+            <p>Generated: 2026-12-13 | <a href="../SSTP_DISPATCHER_GUIDE_ja-jp.md">Source (MD)</a></p>
         </div>
     </div>
 </body>

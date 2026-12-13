@@ -26,9 +26,11 @@ enum HeadlineBalloonSelection {
 struct ContentView: View {
     enum Section: String, CaseIterable, Identifiable {
         case general = "General"
+        case advanced = "詳細設定"
         case shioriResource = "SHIORI Resource"
         case plugins = "プラグインを探す・管理"
         case pluginsEvents = "Plugins & Events"
+        case windowsDLL = "Windows DLL"
         case external = "External"
         case headline = "Headline / Balloon"
         case narInstall = "NAR Install"
@@ -76,12 +78,16 @@ struct ContentView: View {
         switch selection {
         case .general:
             GeneralSettingsView()
+        case .advanced:
+            AdvancedSettingsView()
         case .shioriResource:
             ShioriResourceView()
         case .plugins:
             PluginBrowserView()
         case .pluginsEvents:
             PluginEventView()
+        case .windowsDLL:
+            WindowsDLLSettingsView()
         case .external:
             ExternalEventsView()
         case .headline:
@@ -100,10 +106,7 @@ struct ContentView: View {
     private func reload() {
         logger.info("reload triggered")
         ResourceBridge.shared.invalidateAll()
-        if let app = AppDelegate.resolve() {
-            app.pluginRegistry?.unloadAll()
-            app.pluginRegistry?.discoverAndLoad()
-        }
+        AppDelegate.resolve()?.reloadPlugins()
     }
 
     private func startSelectedGhost() {
@@ -572,8 +575,11 @@ fileprivate struct GeneralSettingsView: View {
     @State private var acceptCP932 = true
     @State private var autoStart = false
     @State private var autoUpdate = true
+    @State private var detectOffscreen = true
+    @State private var detectOverlap = true
     @State private var rosettaStatus = "Unknown"
     @State private var startupGhost = ""
+    @State private var chooseGhostAtStartup = false
     @State private var availableGhosts: [String] = []
     @State private var logOutputPath = ""
     @State private var enableFileLogging = false
@@ -581,6 +587,7 @@ fileprivate struct GeneralSettingsView: View {
 
     private let logger = CompatLogger(subsystem: "jp.ourin.devtools", category: "settings")
     private let startupGhostKey = "OurinStartupGhost"
+    private let chooseGhostKey = "OurinChooseGhostAtStartup"
     private let logOutputPathKey = "OurinLogOutputPath"
     private let enableFileLoggingKey = "OurinEnableFileLogging"
     private let acceptCP932Key = "OurinAcceptCP932"
@@ -656,10 +663,22 @@ fileprivate struct GeneralSettingsView: View {
                                 Text(ghost).tag(ghost)
                             }
                         }
+                        .labelsHidden()
                         .pickerStyle(MenuPickerStyle())
                         .frame(minWidth: 150)
+                        Button("ゴースト一覧…") { GhostExplorerWindow.show() }
                         Spacer()
                     }
+                    Toggle("ゴーストを起動時に選択する", isOn: $chooseGhostAtStartup)
+                }
+
+                Group {
+                    Text("キャラクターの位置判定").font(.headline)
+                    Toggle("画面からの見切れを判定する", isOn: $detectOffscreen)
+                    Toggle("キャラクター同士の重なりを判定する", isOn: $detectOverlap)
+                    Text("判定をオフにしても、ゴーストが移動中の通知を指定した場合は、そのゴーストにだけ通知します。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 Group {
@@ -679,6 +698,7 @@ fileprivate struct GeneralSettingsView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .padding(.leading, 100)
+                    SpeechControls()
                 }
 
                 Group {
@@ -753,6 +773,10 @@ fileprivate struct GeneralSettingsView: View {
                 autoUpdate = saved
             }
         }
+
+        chooseGhostAtStartup = UserDefaults.standard.bool(forKey: chooseGhostKey)
+        detectOffscreen = !UserDefaults.standard.bool(forKey: "ghost.nomikire")
+        detectOverlap = !UserDefaults.standard.bool(forKey: "ghost.nokasanari")
 
         // 自動起動はSMAppServiceの実状態を優先して表示する（macOS 13以降）
         if #available(macOS 13.0, *) {
@@ -853,6 +877,9 @@ fileprivate struct GeneralSettingsView: View {
         UserDefaults.standard.set(acceptCP932, forKey: acceptCP932Key)
         UserDefaults.standard.set(defaultEncoding, forKey: defaultEncodingKey)
         UserDefaults.standard.set(startupGhost, forKey: startupGhostKey)
+        UserDefaults.standard.set(chooseGhostAtStartup, forKey: chooseGhostKey)
+        UserDefaults.standard.set(!detectOffscreen, forKey: "ghost.nomikire")
+        UserDefaults.standard.set(!detectOverlap, forKey: "ghost.nokasanari")
         UserDefaults.standard.set(enableFileLogging, forKey: enableFileLoggingKey)
         UserDefaults.standard.set(logOutputPath, forKey: logOutputPathKey)
         logger.info("Settings saved: \(settings)")
@@ -888,12 +915,16 @@ fileprivate struct GeneralSettingsView: View {
         acceptCP932 = true
         autoStart = false
         autoUpdate = true
+        chooseGhostAtStartup = false
+        detectOffscreen = true
+        detectOverlap = true
         if let firstGhost = availableGhosts.first {
             startupGhost = firstGhost
         }
         enableFileLogging = false
         logOutputPath = NSHomeDirectory() + "/Library/Logs/Ourin/ourin.log"
         UserDefaults.standard.removeObject(forKey: startupGhostKey)
+        UserDefaults.standard.removeObject(forKey: chooseGhostKey)
         UserDefaults.standard.removeObject(forKey: enableFileLoggingKey)
         UserDefaults.standard.removeObject(forKey: logOutputPathKey)
         UserDefaults.standard.removeObject(forKey: acceptCP932Key)
@@ -1268,6 +1299,7 @@ fileprivate struct PluginEventView: View {
             eventInjector.frame(minWidth: 400)
         }
         .onAppear(perform: loadPlugins)
+        .onReceive(NotificationCenter.default.publisher(for: .ourinPluginsDidReload)) { _ in loadPlugins() }
     }
 
     private var pluginList: some View {
@@ -1361,7 +1393,9 @@ fileprivate struct PluginEventView: View {
                 id: "\(entry.id)|\(entry.path)",
                 pluginID: entry.id,
                 name: entry.name,
-                status: entry.executionState == .native ? "Native" : "Legacy metadata",
+                status: entry.executionState == .windowsDLL ?
+                    (WindowsDLLConfiguration.current?.backend == .wine ? "Windows DLL (Wine)" : "Windows DLL (内蔵)") :
+                    (entry.executionState == .native ? "Native" : "Legacy metadata"),
                 charset: entry.charset,
                 packagePath: entry.packagePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "",
                 executablePath: URL(fileURLWithPath: entry.executablePath).lastPathComponent,

@@ -8,7 +8,7 @@ import Foundation
 public struct SurfaceTable: Equatable {
     /// `option,DisableNoDefineSurfaces` の有無。
     /// true の場合、`surfaces.txt` にも `surfacetable.txt` にも定義がないサーフェスIDは
-    /// 描画対象から除外する（UKADOC）。
+    /// サーフィステストの一覧から除外する。SERIKO のコマには使用できる。
     public let disableNoDefineSurfaces: Bool
     /// グループリスト（出現順）。
     public let groups: [SurfaceGroup]

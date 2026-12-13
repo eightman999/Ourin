@@ -57,20 +57,18 @@ enum SurfaceTestCatalog {
         nameAliases: [String: Int] = [:]
     ) -> [SurfaceTestGroup] {
         var groups: [SurfaceTestGroup] = []
-        var listedIDs = Set<Int>()
+        // A disabled group must not reappear under unclassified files.
+        let listedIDs = surfaceTable?.definedSurfaceIDs ?? []
 
         if let surfaceTable {
             for (groupIndex, group) in surfaceTable.groups.enumerated() {
                 // UKADOC: __disabled はサーフィステストの一覧から除外する。
                 guard group.name != "__disabled" else { continue }
-                let entries = group.entries.compactMap { entry -> SurfaceTestEntry? in
-                    // __parts はパーツ用サーフェスであり、通常の一覧名を持たない。
-                    guard entry.name != "__parts" else { return nil }
-                    listedIDs.insert(entry.surfaceID)
+                let entries = group.entries.map { entry in
                     return SurfaceTestEntry(
                         id: "table-\(groupIndex)-\(entry.surfaceID)-\(entry.name)",
                         surfaceID: entry.surfaceID,
-                        name: entry.name,
+                        name: entry.name == "__parts" ? "" : entry.name,
                         preferredScope: group.scope
                     )
                 }
@@ -84,7 +82,8 @@ enum SurfaceTestCatalog {
             }
         }
 
-        let allIDs = definitionIDs.union(imageIDs)
+        let allIDs = surfaceTable?.disableNoDefineSurfaces == true
+            ? definitionIDs : definitionIDs.union(imageIDs)
         let unlistedIDs = allIDs.subtracting(listedIDs).sorted()
         if !unlistedIDs.isEmpty {
             let aliasesByID = Dictionary(grouping: nameAliases, by: { $0.value })

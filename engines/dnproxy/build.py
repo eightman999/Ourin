@@ -87,13 +87,17 @@ def main():
         for folder in ['Interfaces','Logger','Crawler','Probe','Host']:
             shutil.copyfile(HERE/'locks'/(folder+('.'+args.runtime if args.self_contained else '')+'.packages.lock.json'),work/folder/'packages.lock.json')
         config=work/'NuGet.Config';config.write_text('<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>')
-        runtime_args=['--runtime',args.runtime,'-p:SelfContained=true','-p:RuntimeFrameworkVersion=10.0.12'] if args.self_contained else []
+        if args.self_contained:
+            # Restore must use just the target RID. Inferring the SDK host's
+            # RID as well breaks a locked cross-architecture restore (NU1004).
+            env['RuntimeIdentifier'] = args.runtime
+        runtime_args=['--runtime',args.runtime,'-p:SelfContained=true','-p:RuntimeFrameworkVersion=10.0.16'] if args.self_contained else []
         subprocess.run([args.dotnet,'restore',str(project),'--locked-mode','--configfile',str(config)]+runtime_args,cwd=work,env=env,check=True,timeout=300)
         subprocess.run([args.dotnet,'publish',str(project),'-c','Release','--no-restore','--self-contained',str(args.self_contained).lower(),'-o',str(output)]+runtime_args,cwd=work,env=env,check=True,timeout=300)
         shutil.copyfile(dn/'LICENSE',output/'LICENSE.DNProxy.CC0.txt')
         shutil.copyfile(ghost/'readme.txt',output/'LICENSE.Crawler.NYSDL.txt')
         shutil.copyfile(HERE/'UPSTREAM.json',output/'UPSTREAM.json')
-        (output/'BUILD.json').write_text(json.dumps({'sdk':version,'target':'net10.0','self_contained':args.self_contained,'runtime':args.runtime if args.self_contained else None,'runtime_version':'10.0.12' if args.self_contained else None,'contract':'IShiori30 load/unload + public string request(string)','external_nuget_dependencies':pin['external_nuget_dependencies']},indent=2)+'\n')
+        (output/'BUILD.json').write_text(json.dumps({'sdk':version,'target':'net10.0','self_contained':args.self_contained,'runtime':args.runtime if args.self_contained else None,'runtime_version':'10.0.16' if args.self_contained else None,'contract':'IShiori30 load/unload + public string request(string)','external_nuget_dependencies':pin['external_nuget_dependencies']},indent=2)+'\n')
         (output/'dnutil.Logger.ported.cs').write_text((work/'Logger/Logger.cs').read_text())
         hashes={str(file.relative_to(work/'Crawler')):hashlib.sha256(file.read_bytes()).hexdigest() for file in (work/'Crawler').rglob('*.cs')}
         (output/'CRAWLER_SOURCES.json').write_text(json.dumps(hashes,indent=2)+'\n')

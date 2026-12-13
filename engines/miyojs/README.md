@@ -10,6 +10,21 @@ python3 engines/miyojs/verify_plugins.py build/engines/script-plugins
 
 `miyojs/`・`sanajk/`・`sana/`・`phiori/`はそれぞれ独立した出力です。各ディレクトリにlauncher、実エンジン、必要なruntime・ライブラリを含みます。`script-engines-manifest.json`をOurinのプラグインpackagerへ渡します。ビルド側のNode/Ruby/Pythonを選ぶには`--node`・`--ruby`・`--python`を指定できます。
 
+## Apple Silicon と Intel の両方で使う
+
+2026-12-13 の開発版では Node.js 26.15.0、Ruby 4.0.10、Python 3.14.11 をそれぞれの CPU 向けに同梱しています。MiyoJS・SanaJK の実行ファイルは macOS 13.5 以降、Sana・phiori は macOS 11 以降向けです。Ourin 本体の最低 OS も適用されます。動作確認は macOS 26 上の arm64 と Rosetta 2 です。
+
+[配布元と SHA-256](../portable_script_runtimes.py) にある 6 ファイルを記載の名前で `$ARCHIVES` に置きます。展開前にハッシュを照合します。Python のインストーラは展開するだけで、システムへのインストールは行いません。
+
+```sh
+python3 engines/package-script-engines.py --portable-archives "$ARCHIVES" --destination "$OUT/script"
+python3 engines/package-plugins.py --stage "$OUT/script" --output "$OUT/pack"
+python3 engines/miyojs/verify_plugins.py "$OUT/pack/packages" --packaged-arch arm64
+python3 engines/miyojs/verify_plugins.py "$OUT/pack/packages" --packaged-arch x86_64
+```
+
+`runtime/osx-arm64` と `runtime/osx-x64` に、CPU ごとの実行ファイル、ライセンスと `RUNTIME.json` を格納します。検証では両方の起動用スクリプトを通し、dyld の読み込み先を照合します。開発時の固定ツールと、利用者が実際に起動するランタイムはそれぞれ記録します。
+
 ## 固定入力
 
 - MiyoJS 2.0.3: [上流](https://github.com/Narazaka/miyojs)、revisionとnpm artifactのSHA256は`UPSTREAM.json`。

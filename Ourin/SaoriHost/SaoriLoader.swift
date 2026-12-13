@@ -42,6 +42,32 @@ public final class SaoriLoader {
     private var loadFn: SaoriLoadFn?
     private var unloadFn: SaoriUnloadFn?
     private var requestFn: SaoriRequestFn?
+    private var windowsDLL: WindowsDLL?
+    private(set) var versionHandshaken = false
+    private(set) var negotiatedCharset: String?
+
+    func didReceiveVersion(_ response: SaoriResponse) {
+        versionHandshaken = true
+        // Some legacy Windows SAORIs always consume the encoding they advertise
+        // in GET Version, even when the sender specifies another Charset.
+        guard windowsDLL != nil else { return }
+        negotiatedCharset = Self.windowsVersionCharset(response)
+    }
+
+    static func windowsVersionCharset(_ response: SaoriResponse) -> String? {
+        guard let label = response.headerValue("Charset") else { return nil }
+        // AYASAORI's version handler may set its code page to the empty
+        // string. That selects the guest ACP (932) for the next request,
+        // before the dictionary gets to read that request's Charset header.
+        if label.isEmpty, response.headerValue("Sender")?.lowercased() == "ayasaori" {
+            return "Shift_JIS"
+        }
+        guard !label.isEmpty, label.lowercased() != "binary",
+              SaoriProtocol.stringEncoding(for: label) != nil else { return nil }
+        return label
+    }
+
+    var isLoaded: Bool { windowsDLL?.isLoaded ?? (handle != nil || builtinHandler != nil) }
     /// Ourin 内蔵の互換 SAORI（`BuiltinSaori`）。dlopen せず要求文を直接処理する。
     private var builtinHandler: ((String) -> String)?
 
@@ -49,6 +75,12 @@ public final class SaoriLoader {
     init(builtinModuleURL url: URL, handler: @escaping (String) -> String) {
         self.moduleURL = url
         self.builtinHandler = handler
+    }
+
+    init(windowsDLL: WindowsDLL) throws {
+        self.moduleURL = windowsDLL.url
+        guard windowsDLL.load() else { throw SaoriLoaderError.moduleLoadFailed(moduleURL.path) }
+        self.windowsDLL = windowsDLL
     }
 
     public init(url: URL) throws {
@@ -111,12 +143,10 @@ public final class SaoriLoader {
         if let builtinHandler {
             return builtinHandler(requestText)
         }
-        guard let requestFn else {
-            throw SaoriLoaderError.requestFailed
-        }
         let encoded = try SaoriProtocol.encode(requestText, charset: charset)
         // 共通 ABI: *len に入力長を入れて呼び、戻り値の長さを受け取る。入力領域はモジュールが free する。
-        guard let data = UkagakaModuleABI.callRequest(requestFn, data: encoded) else {
+        let response = windowsDLL?.request(encoded) ?? requestFn.flatMap { UkagakaModuleABI.callRequest($0, data: encoded) }
+        guard let data = response else {
             throw SaoriLoaderError.requestFailed
         }
         // 応答は応答側の Charset ヘッダを優先して復号する（未指定なら要求の Charset）。
@@ -134,6 +164,10 @@ public final class SaoriLoader {
     }
 
     public func unload() {
+        versionHandshaken = false
+        negotiatedCharset = nil
+        windowsDLL?.unload()
+        windowsDLL = nil
         _ = unloadFn?()
         closeHandle()
         loadFn = nil

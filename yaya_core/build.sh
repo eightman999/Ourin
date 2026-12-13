@@ -26,8 +26,9 @@ fi
 mkdir -p build
 cd build
 
-# Configure with CMake
-cmake ..
+# This helper is also copied into builds targeting older Macs. Without
+# an explicit floor, a standalone rebuild inherits the developer's OS.
+cmake -DCMAKE_OSX_DEPLOYMENT_TARGET="11.0" ..
 
 # Build
 cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)

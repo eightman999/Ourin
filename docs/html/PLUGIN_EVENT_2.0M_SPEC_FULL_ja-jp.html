@@ -146,11 +146,11 @@
             <a href="index.html">← 目次に戻る</a>
         </div>
         <h1 id="plugin-event-20mmacos-ukadoc">PLUGIN Event — <strong>2.0M（macOS）</strong> 仕様書（UKADOC準拠・完全版）</h1>
-<p><strong>Status:</strong> Draft / Ourin (macOS 10.15+ / Universal 2: arm64+x86_64)<br />
-<strong>Updated:</strong> 2025-07-27 (JST)<br />
+<p><strong>Status:</strong> Draft / Ourin (macOS, arm64 / x86_64)
+<strong>Updated:</strong> 2026-12-13 (JST)
 <strong>互換方針:</strong> UKADOC「PLUGIN Eventリスト」の<strong>イベントID／意味／Reference順</strong>を踏襲。<strong>OS依存値のみ macOS ネイティブ</strong>へ置換。<br />
-<strong>文字コード:</strong> 既定 <strong>UTF‑8</strong>（互換で CP932/SJIS 受理→内部 UTF‑8 正規化）。<code>version</code> 応答の <code>Charset:</code> 指定があれば切り替え。<br />
-<strong>改行:</strong> <code>CRLF</code> を厳守（受理）。内部処理は <code>LF</code> 正規化可。<br />
+<strong>文字コード</strong>　最初は <code>descript.txt</code> の <code>charset</code>、以後は <code>version</code> 応答の <code>Charset</code> に従う。指定がない場合は Shift_JIS。
+<strong>改行</strong>　ヘッダー行を CRLF で区切り、最後に空行を置く。
 <strong>用語:</strong> 「バイト値1区切り」= <strong>0x01 (SOH)</strong> 区切り。</p>
 <hr />
 <h2 id="_1">目次</h2>
@@ -188,7 +188,7 @@
 <h2 id="2-plugin20">2. 通信・符号化・改行（PLUGIN/2.0 準拠）</h2>
 <ul>
 <li>リクエスト/レスポンスは <strong>PLUGIN/2.0</strong> のヘッダ書式に準拠（<code>GET/NOTIFY PLUGIN/2.0</code>、<code>ID:</code>、<code>ReferenceN:</code>、<code>Charset:</code> 等）。  </li>
-<li>改行は <strong>CR+LF</strong>。<code>Charset:</code> 指定があればそれに従う（既定: 2.0M では UTF‑8）。</li>
+<li>ヘッダーの末尾は <code>\r\n\r\n</code>。ホストからの要求は <code>Sender</code> を空欄にするか省略する。ゴーストから呼んだ場合はゴースト名を入れる。</li>
 </ul>
 <h2 id="3-macosmdiff">3. macOS置換（M‑Diff）</h2>
 <ul>
@@ -207,7 +207,7 @@
 <h3 id="42-installedplugin-notify">4.2 <code>installedplugin</code> <strong>[NOTIFY]</strong></h3>
 <ul>
 <li><strong>意味</strong>: インストール済プラグインの列挙。  </li>
-<li><strong>Ref</strong>*: 0x01 区切り <code>プラグイン名,プラグインID</code>。</li>
+<li><strong>Ref</strong>*　1 プラグインごとに 1 個の Reference を使い、名前と ID を 0x01 で区切る。</li>
 </ul>
 <h3 id="43-installedghostname-notify">4.3 <code>installedghostname</code> <strong>[NOTIFY]</strong></h3>
 <ul>
@@ -241,6 +241,9 @@
 <li><strong>間隔</strong>: <code>descript.txt</code> の <code>secondchangeinterval</code> に従う（秒）。</li>
 </ul>
 <h3 id="410-onotherghosttalk">4.10 <code>OnOtherGhostTalk</code></h3>
+<p><code>descript.txt</code> の <code>otherghosttalk,before</code> で発話直前、<code>after</code> / <code>true</code> / <code>1</code> で発話直後の通知を受け取る。省略、<code>false</code>、<code>0</code> では通知しない。
+開発版は空の項目も含めて Ref0〜5 を送る。発話を中断した場合は、直後の通知の Ref2 に <code>break</code> が入る。通常の発話には <code>owned</code> を付けない。パスワード入力への応答は転送しない。</p>
+<p>入力欄で「こんにちは」と送った例では、Ref3 が <code>OnCommunicate</code>、Ref5 が <code>user</code>、バイト値 1、<code>こんにちは</code> を順に連結した値になる。プラグインが会話や入力内容を外部へ送信する場合は、利用者に送信先と目的を明示する。</p>
 <ul>
 <li><strong>Ref0</strong>: ゴースト名。  </li>
 <li><strong>Ref1</strong>: 本体側名。  </li>
@@ -296,15 +299,15 @@
 <li><strong>無印</strong>: <code>GET</code> の場合は <code>PLUGIN/2.0 200 OK</code> で <code>Script:</code> 等を返せる（<code>Target/Event/Reference</code> 可）。</li>
 </ul>
 <h2 id="6">6. 例: フレーミング</h2>
+<p>以下はウィンドウ 1 枚の例。複数枚の ID はバイト値 1 で区切る。</p>
 <pre class="codehilite"><code>GET PLUGIN/2.0
 ID: OnGhostBoot
 Charset: UTF-8
-Sender: Ourin
-Reference0: 12345,67890
+Reference0: 12345
 Reference1: 里々さん
 Reference2: default.shell
 Reference3: ourin-ghost-uuid
-Reference4: /Users/you/Library/Application Support/Ourin/Ghosts/Satori
+Reference4: /Example/Ourin/ghost/sample/
 
 ###
 
@@ -314,10 +317,11 @@ Script: \0\s[0]OK\e
 
 <h2 id="7">7. 変更履歴</h2>
 <ul>
+<li>2026-12-13　ホストの Sender、文字コードの決定、発話元と中断時の通知を明記。</li>
 <li>2025-07-27: 初版（完全版、macOS置換つき）。</li>
 </ul>
         <div class="footer">
-            <p>Generated: 2026-08-15 | <a href="../PLUGIN_EVENT_2.0M_SPEC_FULL_ja-jp.md">Source (MD)</a></p>
+            <p>Generated: 2026-12-13 | <a href="../PLUGIN_EVENT_2.0M_SPEC_FULL_ja-jp.md">Source (MD)</a></p>
         </div>
     </div>
 </body>

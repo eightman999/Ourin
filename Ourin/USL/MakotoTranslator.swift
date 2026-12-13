@@ -77,6 +77,9 @@ struct ScriptTranslationContext: Equatable {
     var sender: String
     var securityLevel: String
     var securityOrigin: String?
+    /// Password dialogs can raise arbitrary event IDs. Keep this decision
+    /// with the input source instead of guessing from a name or script.
+    var isPrivateInput: Bool
 
     init(
         reasons: Set<String> = [],
@@ -85,7 +88,8 @@ struct ScriptTranslationContext: Equatable {
         isSSTP: Bool = false,
         sender: String = "Ourin",
         securityLevel: String = "local",
-        securityOrigin: String? = nil
+        securityOrigin: String? = nil,
+        isPrivateInput: Bool = false
     ) {
         self.reasons = reasons
         self.eventID = eventID
@@ -94,6 +98,7 @@ struct ScriptTranslationContext: Equatable {
         self.sender = sender
         self.securityLevel = securityLevel
         self.securityOrigin = securityOrigin
+        self.isPrivateInput = isPrivateInput
     }
 
     static let baseware = ScriptTranslationContext()

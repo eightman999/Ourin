@@ -146,7 +146,7 @@
             <a href="index.html">← 目次に戻る</a>
         </div>
         <h1 id="shiori">SHIORIランタイム互換性マトリクス</h1>
-<p><strong>更新日:</strong> 2026-10-25
+<p><strong>更新日:</strong> 2026-12-13
 <strong>位置付け:</strong> SHIORIランタイム選択・ロード・障害隔離の正本。仕様語彙はUKADOC SHIORI/3.0およびghost <code>descript.txt</code>に従う。</p>
 <h2 id="_1">状態定義</h2>
 <ul>
@@ -155,6 +155,17 @@
 <li><strong>実ゴースト</strong>: 配布ゴーストで起動・会話・終了を確認済み</li>
 <li><strong>隔離</strong>: ハング/クラッシュがOurin本体へ波及しない</li>
 </ul>
+<h2 id="2026-12-13">2026-12-13 開発版での追加確認</h2>
+<ul>
+<li><strong>追加の栞 21 種</strong>　<a href="../SHIORI_ENGINE_PLUGINS_ja-jp.md#cpu-別の構成">CPU 別の構成</a>を用意した。14 種は Universal 2、D.N.Proxy・Kanahebi・Rosalind はプロセスの CPU に合わせて同梱の .NET ホストを選択する。MiyoJS・SanaJK・Sana・phiori は同梱の Node.js・Ruby・Python を切り替える。</li>
+<li><strong>Crave The Grave（Haine）v1.5.3</strong>　<a href="../../engines/haine/README.md">専用の栞</a>をローカルでビルドし、<code>haine.plugin</code> を導入する。起動時に <code>haine.dll</code> の SHA-256 を照合し、同じ版の Rust 実装を SHIOLINK 子プロセスで実行する。arm64 で初回トーク、保存・再起動、頭のダブルクリックと「話の続き」の選択を確認した。<a href="../COMPATIBILITY_CURRENT_ja-jp.md">試験範囲と制限</a></li>
+<li><strong>里々から YAYA の SAORI を呼ぶ作品</strong>　「ロスト・ユー・サムウェア」の単体 NAR で内蔵エンジン同士の呼び出しと、初回設定、メニュー、終了・再起動を確認。ゴーストの DLL を実行する許可は不要。詳細は<a href="../COMPATIBILITY_CURRENT_ja-jp.md">配布物ごとの確認記録</a>を参照。</li>
+<li><strong>Windows DLL</strong>　別プロセスの実行部で、選択式の確認画面と、同じフォルダかその下にある同じ CPU 向けの依存 DLL を扱う。ネイティブ DLL の未バインドの RVA 形式の遅延インポートは起動時に解決する。IL 専用の .NET モジュールは一部の静的メソッドと命令に限る。明示的に許可した署名なしの補助 DLL から公開静的メソッドを直接呼ぶ例を確認した。対応する <code>MessageBox.Show</code> は専用の表示許可がある場合に限り macOS の確認画面へ渡す。各機能の明示許可と<a href="../../engines/windows-dll/README.md">対応する形式</a>を確認する。D.N.Proxy などの追加エンジンにはそれぞれ別の動作条件がある。</li>
+</ul>
+<h2 id="2026-12-02">2026-12-02 開発版の確認</h2>
+<p>灯・ese-shiori・偽栞・忍・翡翠・結奈・美坂を通常のNative/XPC経路へ接続した。里珠は同梱ランチャーを介し、対象ゴーストと割り当て済みループバック接続に隔離してなゆきテンプレートの起動・会話・終了・再起動を確認した。公式YAYAはTc608-6に更新した（2026-12-06にTc608-8へ更新）。作者原本の文5.8.0.240、Pasta v0.6.5、Minato v0.5.0を子プロセスで実行する。arm64のアプリで21種の実行用プラグインを一時導入し、ロード、要求、終了、再ロードを確認した。<a href="../COMPATIBILITY_CURRENT_ja-jp.md">最新の版別・作品別検証記録</a></p>
+<p>KAGARIではConnect6、オセロ、五目並べ、コリドール、バックギャモンの終局と、麻雀の打牌・リーチ・ツモの応答と表示を確認した。隔離した2体のポーカーは本番の桜スクリプト再生とSSTPの配送処理を経て終局し、ショーダウンのカード4色を実ウィンドウで確認した。よみびとみならいは川柳の生成と縦配置、tkytkは作者配布の山茱萸しゃしゃぶの起動、クリック、終了と表示を確認した。<a href="../COMPATIBILITY_CURRENT_ja-jp.md#公開マトリクスの実配布ゴースト">作品別の検証記録と残件</a></p>
+<p>作者配布の現行Emily/Phase4.5とスチームにしき2012-11-14版は、OS隔離下での起動、クリック、終了、別プロセスでのデータ復元を確認した。通常のNARインストーラで導入した後、両作品のキャラクター窓とバルーンを表示し、Emilyのメニュー画像を画素で照合した。<a href="../COMPATIBILITY_CURRENT_ja-jp.md#公開マトリクスの実配布ゴースト">作品別の検証記録と残件</a></p>
 <h2 id="_2">ランタイム</h2>
 <table>
 <thead>
@@ -183,9 +194,27 @@
 <td><code>satori.dll</code>, <code>satoriya.dll</code>, <code>satori_core</code></td>
 <td style="text-align: right;">済</td>
 <td style="text-align: right;">実辞書＋外部SAORI fixture</td>
-<td style="text-align: right;"><code>9-1</code>で済</td>
+<td style="text-align: right;"><code>9-1</code>、ロスト・ユー・サムウェアで確認</td>
 <td style="text-align: right;">済</td>
 <td>固定版SATORIをUniversal 2 helperとして同梱</td>
+</tr>
+<tr>
+<td>華和梨</td>
+<td>macOS 13 以降で <code>kawari.dll</code>、<code>kosui.dll</code>、華和梨の設定がある <code>shiori.dll</code></td>
+<td style="text-align: right;">済</td>
+<td style="text-align: right;">済</td>
+<td style="text-align: right;">ikaga の起動</td>
+<td style="text-align: right;">Native XPC</td>
+<td>追加の栞を選択していないときに同梱ライブラリで辞書を読む</td>
+</tr>
+<tr>
+<td>Windows DLL（実験版）</td>
+<td>設定でパス・用途・ハッシュを許可した x86 / x64 の栞。既定は内蔵の栞を優先</td>
+<td style="text-align: right;">済</td>
+<td style="text-align: right;">実 DLL＋自作 DLL</td>
+<td style="text-align: right;">YAYA 3 件、里々 1 件で初回・通常起動、終了と専用セーブの再読込</td>
+<td style="text-align: right;">別プロセス</td>
+<td>Wine 不要。<code>ourin-dll-emulator</code> 同梱版が対象。辞書も個別に許可し、専用保存は任意。<a href="../../engines/windows-dll/README.md">制限と旧 Wine 構成</a></td>
 </tr>
 <tr>
 <td>Native Bundle</td>
@@ -225,7 +254,80 @@
 </tr>
 </tbody>
 </table>
-<h2 id="2026-10-25">2026-10-25 開発版での追加検証</h2>
+<h2 id="2026-10-30-shiori">2026-10-30 開発版のSHIORIエンジンプラグイン</h2>
+<p>追加エンジンは、実行環境を含む <strong><code>.plugin</code></strong> として導入する。Finderで1項目として選択でき、ZIPの展開は不要。YAYA・里々・KAGARIの既存内蔵経路は維持する。以下は開発中の作業ツリーの結果であり、配布中のアプリへの収録状況はリリースノートで確認する。</p>
+<p><strong>生成済み22パッケージは、実行用17と開発用サンプル5。</strong> 外部公開は行っていない。通常のSHIORIエンジンと、PLUGINイベントAPI用プラグインは別に扱う。</p>
+<table>
+<thead>
+<tr>
+<th>パッケージ</th>
+<th>接続・実行環境</th>
+<th>今回の成果物・制限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>公式YAYA Tc607-2</td>
+<td>Native / XPC、C longのmulti-instance ABI</td>
+<td>Universal2・macOS13以降。導入時は<code>yaya.dll</code>を公式エンジンへ、未導入時は既存の独自互換VMへ接続</td>
+</tr>
+<tr>
+<td>AYA5互換（公式YAYA Tc607-2）</td>
+<td>Native / XPC、<code>aya.dll</code> / <code>aya5.dll</code></td>
+<td>Universal2・macOS13以降。AYA5設定名探索とCP932往復。原本AYA5やAYA1〜4の実装ではない</td>
+</tr>
+<tr>
+<td>なし栞 1.0.4-alpha系（macOS移植）</td>
+<td>SHIOLINK、1ゴースト1子process</td>
+<td>Universal2・macOS13以降。許諾済みmainの実interpreter、<code>ghost.json</code> / <code>nashi_save.json</code>。版応答1.0.0は上流のまま</td>
+</tr>
+<tr>
+<td>華和梨（KAWARI）</td>
+<td>Native / XPC</td>
+<td>Universal2。実エンジン、保存・再ロード。GUIで導入・割当・自動選択復帰・ダブルクリックを確認</td>
+</tr>
+<tr>
+<td>Aosora</td>
+<td>Native / XPC、instance-ID ABI</td>
+<td>Universal2。終了時保存のPOSIX境界を修正。ローカル個人利用用</td>
+</tr>
+<tr>
+<td>aktk / dktrtk / krht</td>
+<td>SHIOLINK、mruby / AngelScript / Tcl同梱</td>
+<td>arm64。追加言語runtimeのインストール不要</td>
+</tr>
+<tr>
+<td>emo-rs / emo-rs-lua54</td>
+<td>Native / XPC、LuaJIT / Lua 5.4</td>
+<td>arm64。<code>emo.dll</code>はLua 5.4版を自動選択、LuaJIT版は明示割当</td>
+</tr>
+<tr>
+<td>D.N.Proxy / Kanahebi / Rosalind</td>
+<td>SHIOLINK、.NETと依存同梱</td>
+<td>arm64、今回のBrotli依存によりmacOS 26.0以降</td>
+</tr>
+<tr>
+<td>MiyoJS / SanaJK</td>
+<td>SHIOLINK、Node.js同梱</td>
+<td>arm64、macOS 13.5以降</td>
+</tr>
+<tr>
+<td>Sana / phiori</td>
+<td>SHIOLINK、Ruby / Python同梱</td>
+<td>arm64、今回のruntimeはmacOS 26.0以降</td>
+</tr>
+<tr>
+<td>cshiori / shioridll-nim / shiorigo / csaori / lib_skeleton</td>
+<td>コンパイル済み開発用サンプル</td>
+<td>任意のWindowsゴースト向けには自動選択しない。NimのみUniversal2、他はarm64</td>
+</tr>
+</tbody>
+</table>
+<p>今回の関連6suiteは <strong>46 test PASS、skip 0</strong>。実行用17パッケージすべてで、実際の<code>.plugin</code>導入から通常Factory、要求、終了、再ロードを確認した。新3種はGUI導入と実キャラクターのダブルクリックから期待応答・スクリプト再生tokenまで確認。バルーン文字画像そのものは別途取得していない。公式YAYA上流の未改変smokeはarm64/Rosetta各110項目、なし栞上流のbehaviorは81項目が成功。Intel実機・最低OS実機・全第三者ゴースト・任意SAORIの網羅検証は未実施。</p>
+<p>ゴースト自身のmacOSモジュールと明示的な<code>SHIOLINK.ourin.ini</code>を優先し、曖昧な自動選択は行わない。Ourin側での割当・解除は元ゴーストの辞書や<code>descript.txt</code>を書き換えない。許諾未確認のものを再配布可能とは扱わない。</p>
+<p>導入・生成・利用条件は<a href="../SHIORI_ENGINE_PLUGINS_ja-jp.md">SHIORIエンジンプラグイン</a>、最新の検証は<a href="../SHIORI_ADDITIONS_2026-10-30.md">追加3種の記録</a>、以前の19パッケージの検証は<a href="../SHIORI_PLUGIN_VERIFICATION_2026-10-29.md">初期プラグイン記録</a>を参照。</p>
+<h2 id="2026-10-25">2026-10-25 開発版での追加検証（当時の記録）</h2>
+<p>以下は初期の同梱方式とその時点の検証記録。現在の追加プラグイン方式・GUI確認は前節を参照する。</p>
 <p>公開版 v0.0.1.21 には以下の新しい同梱エンジン・SHIOLINK拡張は含まれない。</p>
 <table>
 <thead>
@@ -258,7 +360,7 @@
 </tbody>
 </table>
 <p>KAGARIのLuaSocket／luautf8／luachild／lua-iconvは検証用にmacOSビルドしたが、配布ゴースト固有の追加依存まで同梱したものではない。Windows DLLやLinux ELFはmacOSで直接実行しない。</p>
-<p>証拠: <a href="REAL_GHOST_VERIFICATION_2026-10-25_unknown.html">実ゴースト検証</a>、<a href="kagari-mosu-report_unknown.html">もすの検証</a>、<a href="KAWARI_KAGARI_ENGINES_ja-jp.html">エンジン導入</a>。<a href="KNOWN_ISSUES_ja-jp.html">既知の問題</a>と<a href="BUG_REPORT_GUIDE_ja-jp.html">報告手順</a>も参照。</p>
+<p>証拠: <a href="REAL_GHOST_VERIFICATION_2026-10-25_unknown.html">実ゴースト検証</a>、<a href="../delegation/kagari-mosu-report.md">もすの検証</a>、<a href="KAWARI_KAGARI_ENGINES_ja-jp.html">エンジン導入</a>。<a href="KNOWN_ISSUES_ja-jp.html">既知の問題</a>と<a href="BUG_REPORT_GUIDE_ja-jp.html">報告手順</a>も参照。</p>
 <h2 id="p0">P0受け入れ条件</h2>
 <ul>
 <li>[x] <code>GhostShioriRuntime</code>に<code>load/request/unload</code>とロード状態がある</li>
@@ -363,7 +465,7 @@
 <li>YAYA/里々等の上流を取り込む場合は固定リビジョンとLICENSE/NOTICEを同時に保持する。</li>
 </ul>
         <div class="footer">
-            <p>Generated: 2026-10-25 | <a href="../SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.md">Source (MD)</a></p>
+            <p>Generated: 2026-12-13 | <a href="../SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.md">Source (MD)</a></p>
         </div>
     </div>
 </body>

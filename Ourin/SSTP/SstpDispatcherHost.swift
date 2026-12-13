@@ -12,10 +12,20 @@ protocol SstpDispatcherHost: Sendable {
     /// UI 効果を適用する。実装は適切なスレッド（通常はメイン）へディスパッチしてよい。
     /// 不正な値は SSTPDispatcher 側で弾かれるため、ここへは検証済みの効果のみ届く。
     func apply(_ effect: SstpUIEffect)
+    func notify(_ event: EventID, refs: [String: String], sessionID: String?)
 
     /// GetFMO 用に現在起動中のゴーストレコードを収集する（ローカルセキュリティ時のみ呼ばれる）。
     func collectFmoRecords() -> [FmoGhostRecord]
 
     /// EXECUTE GetCollision 用。params は scope / surface 等（空なら現在サーフェス）。
     func collectCollisionList(params: [String]) -> String
+    func collectCollisionList(params: [String], requestHeaders: [String: String]) -> String
+}
+
+extension SstpDispatcherHost {
+    func notify(_ event: EventID, refs: [String: String], sessionID: String?) {}
+
+    func collectCollisionList(params: [String], requestHeaders: [String: String]) -> String {
+        collectCollisionList(params: params)
+    }
 }

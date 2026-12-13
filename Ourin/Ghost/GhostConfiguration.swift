@@ -94,6 +94,20 @@ public struct GhostConfiguration {
 
     // MARK: - Position Configuration
 
+    var overlapRatios: [String: Int] = [:]
+
+    static func overlapRatios(from entries: [String: String]) -> [String: Int] {
+        var ratios: [String: Int] = [:]
+        for (key, value) in entries where key == "seriko.overlap.ratio" || key.hasSuffix(".seriko.overlap.ratio") {
+            guard let ratio = Int(value), (10...200).contains(ratio) else {
+                Log.info("[GhostConfiguration] Invalid \(key), expected integer 10...200")
+                continue
+            }
+            ratios[key] = ratio
+        }
+        return ratios
+    }
+
     /// Overall alignment to desktop (seriko.alignmenttodesktop)
     public var alignmentToDesktop: AlignmentToDesktop?
 
@@ -353,6 +367,7 @@ public struct GhostConfiguration {
         config.keroBalloonDefaultSurface = dict["kero.balloon.defaultsurface"].flatMap(Int.init)
 
         // Position configuration
+        config.overlapRatios = overlapRatios(from: dict)
         config.desktopAlignmentDescriptors = dict.filter {
             $0.key == "seriko.alignmenttodesktop" || $0.key.hasSuffix(".seriko.alignmenttodesktop")
         }

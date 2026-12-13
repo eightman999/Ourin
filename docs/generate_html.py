@@ -8,6 +8,7 @@ import re
 from html import escape
 from pathlib import Path
 from datetime import datetime
+from string import Template
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 try:
@@ -339,6 +340,21 @@ def rewrite_local_links(html_body, source_md, current_lang, markdown_index,
     return attribute_pattern.sub(replace_attribute, html_body)
 
 
+def render_user_guide(lang, title, body, headings, switcher):
+    """A standalone edition also shipped in the app. No JS or remote assets."""
+    template = Template((DOCS_DIR / "user_guide.html.tmpl").read_text(encoding="utf-8"))
+    chapters = []
+    for root in headings:
+        for heading in root['children']:
+            if heading['level'] == 2:
+                chapters.append(f'<a href="#{escape(heading["id"], quote=True)}">{escape(heading["name"])}</a>')
+    return template.substitute(
+        lang=lang, title=escape(title), languages=switcher, body=body,
+        chapters=''.join(chapters), guide='説明書' if lang == 'ja' else 'User guide',
+        contents='目次' if lang == 'ja' else 'Contents', back='先頭へ' if lang == 'ja' else 'Back to top',
+    )
+
+
 def convert_md_to_html(md_file, output_dir, markdown_index=None, generated_outputs=None):
     """Convert a markdown file to HTML with language support"""
     try:
@@ -402,6 +418,8 @@ def convert_md_to_html(md_file, output_dir, markdown_index=None, generated_outpu
             date=datetime.now().strftime('%Y-%m-%d'),
             source_link=source_link,
         )
+        if base_name == 'USER_GUIDE':
+            html = render_user_guide(lang_code, title, html_body, md.toc_tokens, lang_switcher)
         
         # Write output
         output_file = output_dir / get_output_filename(md_file)

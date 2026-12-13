@@ -91,6 +91,125 @@ std::string normalizeEncodingNameVM(std::string enc) {
     return "AUTO";
 }
 
+// YAYA uses small integer IDs rather than Win32 code page numbers. Keep
+// this table shared by GETSTRBYTES and the two conversion functions.
+// See Tc608-8 manifest.h and ccct.cpp (CharsetTextToIDStrict).
+struct YayaCharset {
+    int id;
+    const char* label;
+    const char* encoding;
+    std::string_view aliases;
+};
+
+constexpr YayaCharset yayaCharsets[] = {
+    {0, "Shift_JIS", "CP932", "|shiftjis|sjis|xsjis|mskanji|csshiftjis|cp932|ms932|windows932|windows31j|cswindows31j|xmscp932|"},
+    {1, "UTF-8", "UTF-8", "|utf8|utf8n|cp65001|csutf8|"},
+    {2, "EUC_JP", "EUC-JP", "|eucjp|xeucjp|ujis|cseucpkdfmtjapanese|cp20932|cp51932|eucjpms|"},
+    {3, "BIG5", "BIG5", "|big5|csbig5|cp950|ms950|windows950|"},
+    {4, "GB2312", "GBK", "|gb2312|csgb2312|euccn|xeuccn|gbk|cp936|ms936|windows936|"},
+    {5, "EUC_KR", "CP949", "|euckr|cseuckr|ksc5601|ksc56011987|uhc|cp949|ms949|windows949|"},
+    {6, "ISO-2022-JP", "ISO-2022-JP", "|iso2022jp|jis|csiso2022jp|cp50220|cp50221|cp50222|"},
+    // The emulated Japanese Windows locale uses ACP 932 for these modes.
+    {126, "binary", "CP932", "|binary|"},
+    {127, "default", "CP932", "||default|ansi|osnative|"}
+};
+
+const YayaCharset* findYayaCharset(const Value& value) {
+    if (value.getType() == Value::Type::Integer || value.getType() == Value::Type::Real) {
+        const auto id = value.asInt64();
+        for (const auto& charset : yayaCharsets) {
+            if (id == charset.id) return &charset;
+        }
+    } else if (value.getType() == Value::Type::String) {
+        std::string key = "|";
+        for (unsigned char c : value.asString()) {
+            if (c == '-' || c == '_' || c == '.' || c == ' ' || c == '\t') continue;
+            if (c >= 128 || c == '|' || key.size() > 32) return nullptr;
+            key += static_cast<char>(std::tolower(c));
+        }
+        key += '|';
+        for (const auto& charset : yayaCharsets) {
+            if (charset.aliases.find(key) != std::string_view::npos) return &charset;
+        }
+    }
+    return nullptr;
+}
+
+int encodedByteCount(const std::string& text, const char* encoding) {
+    if (!encoding) return 0;
+    const auto nul = text.find('\0');
+    size_t left = nul == std::string::npos ? text.size() : nul;
+    if (left == 0 || std::strcmp(encoding, "UTF-8") == 0) return static_cast<int>(left);
+    iconv_t cd = iconv_open(encoding, "UTF-8");
+    if (cd == (iconv_t)-1) return 0;
+    char* in = const_cast<char*>(text.data());
+    size_t count = 0;
+    while (left > 0) {
+        const size_t before = left;
+        char buffer[256];
+        size_t available = sizeof(buffer);
+        char* out = buffer;
+        const auto rc = iconv(cd, &in, &left, &out, &available);
+        count += sizeof(buffer) - available;
+        if (rc != (size_t)-1 || errno == E2BIG) {
+            if (left == before) { count = 0; break; }
+            continue;
+        }
+        if (errno != EILSEQ || left == 0) {
+            count = 0;
+            break;
+        }
+        // Like the Windows code page conversion, substitute one '?' per
+        // unrepresentable Unicode scalar, then continue counting the suffix.
+        ++count;
+        do { ++in; --left; } while (left && (static_cast<unsigned char>(*in) & 0xc0) == 0x80);
+    }
+    if (count > 0) {
+        // Stateful encodings, notably ISO-2022-JP, switch back to ASCII.
+        char reset[16];
+        char* out = reset;
+        size_t available = sizeof(reset);
+        if (iconv(cd, nullptr, nullptr, &out, &available) == (size_t)-1) count = 0;
+        else count += sizeof(reset) - available;
+    }
+    iconv_close(cd);
+    return static_cast<int>(count);
+}
+
+// YAYA expands the arguments after the key by one level. Keep Ourin’s
+// earlier array-first form for callers which pass the array explicitly.
+Value searchArrayValues(const Value::Array& parameters, bool all) {
+    const auto& args = parameters.size() == 1 && parameters[0].isArray()
+        ? parameters[0].asArray() : parameters;
+    if (args.size() < 2) return all ? Value(Value::Array{}) : Value(-1);
+    if (args.front().isArray()) {
+        const auto& items = args.front().asArray();
+        const auto start = all && args.size() >= 3 ? std::max(0, args[2].asInt()) : 0;
+        for (size_t i = static_cast<size_t>(start); i < items.size(); ++i) {
+            if (items[i] == args[1]) return Value(static_cast<int>(i));
+        }
+        return Value(-1);
+    }
+    Value::Array found;
+    int index = -1;
+    auto match = [&](const Value& value) {
+        ++index;
+        if (!(args.front() == value)) return false;
+        if (all) found.emplace_back(index);
+        return !all;
+    };
+    for (size_t i = 1; i < args.size(); ++i) {
+        if (args[i].isArray()) {
+            for (const auto& value : args[i].asArray()) {
+                if (match(value)) return Value(index);
+            }
+        } else if (match(args[i])) {
+            return Value(index);
+        }
+    }
+    return all ? Value(std::move(found)) : Value(-1);
+}
+
 // iconv による汎用エンコーディング変換 (from -> to)。失敗時は false。
 bool convertEncodingVM(const std::string& input, const char* fromCode, const char* toCode, std::string& output) {
     iconv_t cd = iconv_open(toCode, fromCode);
@@ -232,6 +351,29 @@ void appendUtf8(std::string& out, uint32_t cp) {
         out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
         out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
     }
+}
+
+// Windows YAYA uses page 50222 for JIS. SO and SI surround a run of
+// halfwidth kana and leave the surrounding ISO-2022-JP state unchanged.
+int yayaByteCount(const std::string& text, const YayaCharset& charset) {
+    if (charset.id != 6 || text.find('\xef') == std::string::npos) {
+        return encodedByteCount(text, charset.encoding);
+    }
+    std::string unshifted;
+    unshifted.reserve(text.size());
+    bool shifted = false;
+    int extra = 0;
+    for (const auto cp : decodeUtf8(text)) {
+        if (cp == 0) break;
+        if (cp >= 0xff61 && cp <= 0xff9f) {
+            extra += shifted ? 1 : 3;
+            shifted = true;
+        } else {
+            appendUtf8(unshifted, cp);
+            shifted = false;
+        }
+    }
+    return extra + encodedByteCount(unshifted, charset.encoding);
 }
 
 // 全角英数字・記号・空白を半角へ変換する（ZEN2HAN）。
@@ -1235,6 +1377,29 @@ Value VM::callUser(const std::string& functionName, std::vector<FunctionDecl>& d
     } localScope{*this};
     localScopes_.back().functionName = &functionName;
 
+    // User functions receive a single, one-level expansion of array
+    // arguments. Builtins keep the original arrays (e.g. ARRAYSIZE).
+    // A reference still owns exactly its original range in the expanded list.
+    if (std::any_of(args.begin(), args.end(), [](const Value& v) { return v.isArray(); })) {
+        Value::Array expanded;
+        auto ref = referenceArguments.begin();
+        for (size_t i = 0; i < args.size(); ++i) {
+            auto& arg = args[i];
+            if (ref != referenceArguments.end() && ref->argumentIndex == i) {
+                ref->argumentIndex = expanded.size();
+                if (arg.isArray()) ref->arrayWidth = arg.asArray().size();
+                ++ref;
+            }
+            if (arg.isArray()) {
+                const auto& items = arg.asArray();
+                expanded.insert(expanded.end(), items.begin(), items.end());
+            } else {
+                expanded.push_back(std::move(arg));
+            }
+        }
+        args = std::move(expanded);
+    }
+
     // Set _argv / _argc for this function call (now goes to local scope)
     {
         const int argc = static_cast<int>(args.size());
@@ -1290,11 +1455,15 @@ Value VM::callUser(const std::string& functionName, std::vector<FunctionDecl>& d
         const Value* found = localScopes_.back().values.find(kArgvId);
         const Value calleeArguments = found ? *found : Value();
         for (const auto& reference : referenceArguments) {
-            if (calleeArguments.getType() != Value::Type::Array ||
-                reference.argumentIndex >= calleeArguments.asArray().size()) {
-                continue;
+            if (!calleeArguments.isArray()) continue;
+            const auto& argv = calleeArguments.asArray();
+            if (reference.arrayWidth) {
+                const auto begin = std::min(reference.argumentIndex, argv.size());
+                const auto end = std::min(begin + *reference.arrayWidth, argv.size());
+                writeReference(reference.target, Value(Value::Array(argv.begin() + begin, argv.begin() + end)));
+            } else if (reference.argumentIndex < argv.size()) {
+                writeReference(reference.target, calleeArguments.arrayGet(reference.argumentIndex));
             }
-            writeReference(reference.target, calleeArguments.arrayGet(reference.argumentIndex));
         }
     }
 
@@ -2575,7 +2744,7 @@ Value VM::execCall(const AST::CallNode* call, bool wantResult) {
         if (argNode && argNode->type == AST::NodeType::UnaryOp) {
             if (auto reference = tryResolveReference(argNode)) {
                 args.push_back(readReference(*reference));
-                referenceArguments.push_back(ReferenceArgument{index, *reference});
+                referenceArguments.push_back(ReferenceArgument{index, *reference, std::nullopt});
                 continue;
             }
         }
@@ -3495,11 +3664,15 @@ void VM::registerBuiltins() {
     };
 
     builtins_["STRFORM"] = [](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value();
-        if (args[0].getType() != Value::Type::String) return args[0];
-        const auto format = args[0].asString();
-        if (format.find('$') != std::string::npos) return Value(formatStrform(format, args));
-        return Value(formatPrintf(format, args, 1));
+        const bool packed = args.size() == 1 && args[0].isArray();
+        const auto& parts = packed ? args[0].asArray() : args;
+        if (parts.empty()) return Value();
+        if (parts[0].getType() != Value::Type::String) return parts[0];
+        const auto format = parts[0].asString();
+        // AYASAORI passes a single argument array and uses YAYA's '$'
+        // conversions. The legacy printf extension only applies to scalars.
+        if (packed || format.find('$') != std::string::npos) return Value(formatStrform(format, parts));
+        return Value(formatPrintf(format, parts, 1));
     };
     
     // GETTIME[index] - Get current time component
@@ -3530,10 +3703,13 @@ void VM::registerBuiltins() {
         return Value(variables_.find(varName) != variables_.end() ? 1 : 0);
     };
     
-    // ISFUNC(funcname) - Check if function exists
+    // ISFUNC distinguishes user functions (1) from built-in functions (2).
+    // AYA SAORI wrappers use this to dispatch FSIZE to the user function fsize.
     builtins_["ISFUNC"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value(0);
-        return Value(hasFunction(args[0].asString()) ? 1 : 0);
+        const auto name = args[0].asString();
+        if (builtins_.find(name) != builtins_.end()) return Value(2);
+        return Value(hasFunction(name) ? 1 : 0);
     };
     
     // EVAL(funcname) - Execute a function by name
@@ -4002,15 +4178,19 @@ void VM::registerBuiltins() {
     
     // ===== Array Operations =====
     
-    // SPLIT(str, delim) - Split string into array
+    // AYASAORI forwards both parameters together as SPLIT(REQ.ARGS).
+    // Coercing that array to a scalar would randomly select a single element.
     builtins_["SPLIT"] = [this](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value(std::vector<Value>());
-        std::string str = args[0].asString();
-        // 区切りが省略された場合は SETDELIM で設定したカレント区切りを使う（YAYA 準拠）
-        std::string delim = (args.size() >= 2) ? args[1].asString() : arrayDelimiter_;
+        const bool packed = args.size() == 1 && args[0].isArray();
+        const auto& parts = packed ? args[0].asArray() : args;
+        if (parts.empty() || (packed && parts.size() != 2)) return Value(Value::Array{});
+        const auto str = parts[0].asString();
+        // Retain Ourin's legacy SETDELIM and limit extensions for scalar calls.
+        const auto delim = parts.size() >= 2 ? parts[1].asString() : arrayDelimiter_;
+        if (packed && delim.empty()) return Value(Value::Array{Value(str)});
 
         // Optional third parameter: max number of splits (0 = unlimited)
-        int maxSplits = (args.size() >= 3) ? args[2].asInt() : 0;
+        int maxSplits = (parts.size() >= 3) ? parts[2].asInt() : 0;
 
         static int split_call_count = 0;
         split_call_count++;
@@ -4058,20 +4238,9 @@ void VM::registerBuiltins() {
         return Value(result);
     };
     
-    // ASEARCH(array, value) - Search array for value, return index (-1 if not found)
+    // ASEARCH(key, values...) - first match or -1
     builtins_["ASEARCH"] = [](const std::vector<Value>& args) -> Value {
-        if (args.size() < 2) return Value(-1);
-        if (args[0].getType() != Value::Type::Array) return Value(-1);
-        
-        const auto& arr = args[0].asArray();
-        const Value& searchVal = args[1];
-        
-        for (size_t i = 0; i < arr.size(); i++) {
-            if (arr[i] == searchVal) {
-                return Value(static_cast<int>(i));
-            }
-        }
-        return Value(-1);
+        return searchArrayValues(args, false);
     };
     
     // ASORT(option, values...) - YAYA のソート。
@@ -4469,13 +4638,34 @@ void VM::registerBuiltins() {
         namespace fs = std::filesystem;
         std::replace(path.begin(), path.end(), '\\', '/');
         const fs::path candidate(path);
-        if (candidate.is_absolute() || ghostRootPath_.empty()) return candidate.lexically_normal().string();
-        return (fs::path(ghostRootPath_) / candidate).lexically_normal().string();
+        const auto full = (candidate.is_absolute() || ghostRootPath_.empty() ?
+            candidate : fs::path(ghostRootPath_) / candidate).lexically_normal();
+        if (hostedRoot_.empty()) return full.string();
+        if (path.find('\0') != std::string::npos) return {};
+        std::error_code ec;
+        const auto actual = fs::weakly_canonical(full, ec);
+        if (ec || actual.empty()) return {};
+        const auto it = hostedFiles_.find(actual.string());
+        if (it != hostedFiles_.end()) return it->second;
+        // A SAORI must not use an absolute path, '..' or a symlink to
+        // inspect files outside its host's dictionary tree.
+        auto relative = actual.lexically_relative(hostedRoot_);
+        if (relative.empty() || *relative.begin() == "..") return {};
+        return actual.string();
     };
     // 書き込みはモジュールのルート配下だけに限る（読み込みは他ゴーストのフォルダも参照できる）。
     auto isInsideRoot = [this](const std::string& fullPath) -> bool {
         if (ghostRootPath_.empty()) return true;
         namespace fs = std::filesystem;
+        if (!hostedRoot_.empty()) {
+            if (fullPath.empty()) return false;
+            for (const auto& file : hostedFiles_) {
+                if (fullPath != file.second) continue;
+                std::error_code ec;
+                return fs::is_regular_file(fs::symlink_status(fullPath, ec)) && !ec &&
+                       fs::canonical(fullPath, ec) == fs::path(fullPath) && !ec;
+            }
+        }
         std::string root = fs::path(ghostRootPath_).lexically_normal().string();
         if (!root.empty() && root.back() != '/') root += '/';
         return fullPath.compare(0, root.size(), root) == 0;
@@ -5290,32 +5480,33 @@ void VM::registerBuiltins() {
     
     // CHARSETLIB/CHARSETLIBEX are registered later (Phase 8) with real state.
 
-    // CHARSETTEXTTOID(text) - Convert charset name to numeric ID (Phase 10).
-    builtins_["CHARSETTEXTTOID"] = [](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value(0);
-        std::string n = args[0].asString();
-        std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c){ return std::tolower(c); });
-        if (n == "utf-8" || n == "utf8") return Value(65001);
-        if (n == "shift_jis" || n == "shift-jis" || n == "sjis" || n == "cp932" || n == "windows-31j") return Value(932);
-        if (n == "euc-jp" || n == "eucjp") return Value(20932);
-        if (n == "iso-2022-jp" || n == "jis") return Value(50220);
-        if (n == "us-ascii" || n == "ascii") return Value(20127);
-        return Value(0);
+    builtins_["CHARSETTEXTTOID"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || args[0].getType() != Value::Type::String) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value();
+        }
+        if (const auto* charset = findYayaCharset(args[0])) return Value(charset->id);
+        lastError_ = 12;
+        return Value(-1);
     };
 
-    // CHARSETIDTOTEXT(id) - Convert numeric charset ID to name (Phase 10).
-    builtins_["CHARSETIDTOTEXT"] = [](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value("UTF-8");
-        switch (args[0].asInt()) {
+    builtins_["CHARSETIDTOTEXT"] = [this](const std::vector<Value>& args) -> Value {
+        if (args.empty() || (args[0].getType() != Value::Type::Integer && args[0].getType() != Value::Type::Real)) {
+            lastError_ = args.empty() ? 8 : 9;
+            return Value();
+        }
+        if (const auto* charset = findYayaCharset(args[0])) return Value(charset->label);
+        // Preserve Windows code page inputs accepted by earlier Ourin builds.
+        switch (args[0].asInt64()) {
             case 65001: return Value("UTF-8");
             case 932: return Value("Shift_JIS");
             case 20932: return Value("EUC-JP");
             case 50220: return Value("ISO-2022-JP");
             case 20127: return Value("US-ASCII");
-            default: return Value("UTF-8");
+            default: return Value("default");
         }
     };
-    
+
     // ZEN2HAN(str) - Convert full-width ASCII/space to half-width
     builtins_["ZEN2HAN"] = [](const std::vector<Value>& args) -> Value {
         if (args.empty()) return Value("");
@@ -5654,29 +5845,18 @@ void VM::registerBuiltins() {
         return Value(std::vector<Value>{Value(drive), Value(parent), Value(name), Value(extension)});
     };
     
-    // GETSTRBYTES(str) - Get string byte length
-    builtins_["GETSTRBYTES"] = [](const std::vector<Value>& args) -> Value {
-        if (args.empty()) return Value(0);
-        return Value(static_cast<int>(args[0].asString().length()));
+    // GETSTRBYTES(str[, charset])
+    builtins_["GETSTRBYTES"] = [this](const std::vector<Value>& args) -> Value {
+        const auto& values = args.size() == 1 && args[0].isArray() ? args[0].asArray() : args;
+        if (values.empty()) { lastError_ = 8; return Value(0); }
+        const auto* charset = values.size() > 1 ? findYayaCharset(values[1]) : &yayaCharsets[0];
+        if (!charset) { lastError_ = 12; return Value(0); }
+        return Value(yayaByteCount(values[0].asString(), *charset));
     };
     
-    // ASEARCHEX(array, value, start) - Array search from position
+    // ASEARCHEX(key, values...) - all matching indices
     builtins_["ASEARCHEX"] = [](const std::vector<Value>& args) -> Value {
-        if (args.size() < 2) return Value(-1);
-        if (args[0].getType() != Value::Type::Array) return Value(-1);
-        
-        const auto& arr = args[0].asArray();
-        const Value& searchVal = args[1];
-        int start = (args.size() >= 3) ? args[2].asInt() : 0;
-        
-        if (start < 0) start = 0;
-        
-        for (size_t i = start; i < arr.size(); i++) {
-            if (arr[i] == searchVal) {
-                return Value(static_cast<int>(i));
-            }
-        }
-        return Value(-1);
+        return searchArrayValues(args, true);
     };
 
     // ASEARCHPOS(array, value, start) - 配列内を start 位置から検索し最初に見つかった
@@ -5820,7 +6000,7 @@ void VM::registerBuiltins() {
     // REQUESTLIB(filename, request_text[, charset]) - Request from SAORI library.
     // Phase 8: parses the SAORI HTTP-like response, sets Result as the return value,
     // and stores extra Value0/Value1... in valueex (accessible via valueex builtin).
-    builtins_["REQUESTLIB"] = [this](const std::vector<Value>& args) -> Value {
+    const auto requestLibrary = [this](const std::vector<Value>& args, bool generated) -> Value {
         saoriValueex_.clear();
         if (args.size() < 2) return Value("");
         if (!callback_) return Value("");
@@ -5830,6 +6010,11 @@ void VM::registerBuiltins() {
         params["module"] = module;
         params["request"] = args[1].asString();
         params["charset"] = saoriRequestCharset(module, args.size() >= 3 ? args[2].asString() : "UTF-8");
+        // Only host-generated FUNCTIONEX requests use the module's advertised
+        // charset. Preserve raw REQUESTLIB and explicit CHARSETLIB[EX] choices.
+        if (generated && saoriCharset_.empty() && !saoriModuleCharsets_.count(saoriModuleKey(module))) {
+            params["negotiateCharset"] = true;
+        }
 
         auto result = callback_->pluginOperation("saori_request", params);
         bool ok = result.value("ok", false);
@@ -5921,6 +6106,9 @@ void VM::registerBuiltins() {
         }
         return Value(resultValue);
     };
+    builtins_["REQUESTLIB"] = [requestLibrary](const std::vector<Value>& args) {
+        return requestLibrary(args, false);
+    };
 
     // CHARSETLIB(charset) - Set the default charset used for subsequent SAORI requests.
     builtins_["CHARSETLIB"] = [this](const std::vector<Value>& args) -> Value {
@@ -5961,7 +6149,7 @@ void VM::registerBuiltins() {
     // FUNCTIONLOAD(path) / FUNCTIONEX(path, args...) / SAORI(path, args...) - yaya-dic SAORI wrappers.
     // These mirror the standard yaya_base helpers so ghosts that call them directly still work.
     builtins_["FUNCTIONLOAD"] = builtins_["LOADLIB"];
-    builtins_["FUNCTIONEX"] = [this](const std::vector<Value>& args) -> Value {
+    builtins_["FUNCTIONEX"] = [this, requestLibrary](const std::vector<Value>& args) -> Value {
         // Dictionary wrappers can forward their entire _argv as a single value.
         const auto& forwarded = args.size() == 1 && args.front().getType() == Value::Type::Array
             ? args.front().asArray() : args;
@@ -5974,7 +6162,7 @@ void VM::registerBuiltins() {
         }
         req += "\r\n";
         std::vector<Value> libArgs = { Value(module), Value(req) };
-        return callBuiltin("TOAUTOEX", {builtins_["REQUESTLIB"](libArgs)});
+        return callBuiltin("TOAUTOEX", {requestLibrary(libArgs, true)});
     };
     builtins_["SAORI"] = builtins_["FUNCTIONEX"];
     

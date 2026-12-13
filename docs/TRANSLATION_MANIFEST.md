@@ -128,3 +128,10 @@ real translation.
 | Known issues | [KNOWN_ISSUES_ja-jp.md](KNOWN_ISSUES_ja-jp.md) | [KNOWN_ISSUES_en-us.md](KNOWN_ISSUES_en-us.md) | Complete; constraints and verification layers aligned |
 | Bug reporting | [BUG_REPORT_GUIDE_ja-jp.md](BUG_REPORT_GUIDE_ja-jp.md) | [BUG_REPORT_GUIDE_en-us.md](BUG_REPORT_GUIDE_en-us.md) | Complete; diagnostics, reproducibility and redaction aligned |
 | Bundled KAWARI/KAGARI | [KAWARI_KAGARI_ENGINES_ja-jp.md](KAWARI_KAGARI_ENGINES_ja-jp.md) | [KAWARI_KAGARI_ENGINES_en-us.md](KAWARI_KAGARI_ENGINES_en-us.md) | Complete; build, ABI and verification limits aligned |
+
+## 2026-12-13 additions
+
+| Document | Japanese | English | Translation status |
+|---|---|---|---|
+| Ourin user guide | [USER_GUIDE_ja-jp.md](USER_GUIDE_ja-jp.md) | [USER_GUIDE_en-us.md](USER_GUIDE_en-us.md) | Complete. First launch, Lost You Somewhere, Haine v1.5.3 setup and saves, DLL permissions, diagnostics and limits aligned |
+| Documentation index | [README_ja-jp.md](README_ja-jp.md) | [README_en-us.md](README_en-us.md) | Updated the guide links, including the Haine section, and development build notes in both languages |

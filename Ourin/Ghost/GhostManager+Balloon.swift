@@ -41,11 +41,34 @@ func anchorEventParameters(for anchor: BalloonAnchorRange) -> [String: String] {
 
 extension GhostManager {
     // MARK: - Balloon helpers
+    /// A bundled font belongs to this balloon or ghost, never to the system font registry.
+    func setBalloonFont(_ vm: BalloonViewModel, name: String, directory: URL?) {
+        vm.fontName = name
+        vm.embeddedFont = nil
+        guard let directory, !name.contains("/"), !name.contains("\\"), !name.contains(":"),
+              !name.contains("\0"), !name.hasPrefix("."),
+              ["ttf", "otf"].contains((name as NSString).pathExtension.lowercased()) else { return }
+        let url = directory.appendingPathComponent(name)
+        if let font = vm.embeddedFontCache.object(forKey: url as NSURL) {
+            vm.embeddedFont = font
+            return
+        }
+        guard let fields = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              fields.isRegularFile == true, fields.isSymbolicLink == false,
+              let size = fields.fileSize, (1...16_777_216).contains(size),
+              let bytes = try? Data(contentsOf: url), bytes.count == size,
+              let provider = CGDataProvider(data: bytes as CFData), let face = CGFont(provider) else { return }
+        let font = CTFontCreateWithGraphicsFont(face, 12, nil, nil) as NSFont
+        vm.embeddedFontCache.totalCostLimit = 24 * 1024 * 1024
+        vm.embeddedFontCache.setObject(font, forKey: url as NSURL, cost: size)
+        vm.embeddedFont = font
+    }
+
     func getBalloonVM(for scope: Int) -> BalloonViewModel {
         if let vm = balloonViewModels[scope] { return vm }
         let vm = BalloonViewModel()
         vm.scope = scope
-        vm.fontName = balloonConfig?.fontName ?? ""
+        setBalloonFont(vm, name: balloonConfig?.fontName ?? "", directory: activeBalloonDirectoryURL)
         vm.fontSize = CGFloat(balloonConfig?.fontHeight ?? 12)
         vm.fontColor = balloonConfig?.fontColor ?? .textColor
         // アンカー装飾の既定値をバルーン設定（descript.txt の anchor.pen.color / anchor.font.color）から取る。
@@ -71,17 +94,14 @@ extension GhostManager {
             imageLoader: balloonImageLoader
         )
         let hc = NSHostingController(rootView: view)
-        let win = NSWindow(contentViewController: hc)
+        let win = GhostInputWindow(ghostContent: hc)
         win.isReleasedWhenClosed = false
         win.isOpaque = false
         win.backgroundColor = NSColor.clear
-        win.styleMask = [NSWindow.StyleMask.borderless]
         win.hasShadow = false
         // Balloon windows: highest level, above everything (ghost + other apps)
         // Use popUpMenu (101) to ensure balloons are always on top
         win.level = NSWindow.Level.popUpMenu
-        win.hidesOnDeactivate = false
-        win.collectionBehavior = [NSWindow.CollectionBehavior.canJoinAllSpaces, NSWindow.CollectionBehavior.fullScreenAuxiliary]
 
         // Enable dragging the balloon window by its content
         win.isMovableByWindowBackground = true
@@ -501,7 +521,7 @@ extension GhostManager {
             }
             _ = EventBridge.shared.requestCustom(id, params: params, to: self)
             if pluginOrigin {
-                forwardEventToPlugins(id: id, references: references)
+                forwardEventToPlugins(id: id, references: references, originPluginID: anchor.originPluginID)
             }
         case .anchorSelect(let id, let clickedText, let selectedReferences):
             // UKADOC: OnAnchorSelectEx は Reference0=クリックされたテキスト, Reference1=ID, Reference2+=引数。
@@ -511,6 +531,7 @@ extension GhostManager {
                 text: clickedText,
                 range: anchor.range,
                 pluginOrigin: anchor.pluginOrigin,
+                originPluginID: anchor.originPluginID,
                 visited: anchor.visited
             )
             let handledByEx = EventBridge.shared.requestCustom(
@@ -527,64 +548,111 @@ extension GhostManager {
                 )
             }
             if pluginOrigin {
-                forwardEventToPlugins(id: "OnAnchorSelect", references: [id])
-                forwardEventToPlugins(id: "OnAnchorSelectEx", references: [clickedText, id] + selectedReferences)
+                forwardEventToPlugins(id: "OnAnchorSelectEx", references: [clickedText, id] + selectedReferences,
+                                      originPluginID: anchor.originPluginID)
+                if !handledByEx {
+                    forwardEventToPlugins(id: "OnAnchorSelect", references: [id], originPluginID: anchor.originPluginID)
+                }
             }
         }
     }
 
-    /// 実際のアンカー文字列へポインタが入った／外れたときのイベントを発火する。
-    /// スクリプトの `\_a` 開始時はまだ表示テキストが確定していないため、ここでは発火しない。
+    /// リンク・選択肢の消去時にも古い Hover が届かないようにする。
+    func cancelBalloonHover(scope: Int) {
+        localEventTimers.removeValue(forKey: "anchor-hover-\(scope)")?.invalidate()
+        hoveredAnchorsByScope.removeValue(forKey: scope)
+    }
+
+    /// \q と \__q も本文上のアンカーとして描画するが、\_a とはイベントも
+    /// 参照列も異なる。ID と追加引数は、その選択肢の登録時の値を使う。
     func onBalloonAnchorHover(_ anchor: BalloonAnchorRange, fromScope scope: Int, hovering: Bool) {
-        let timerKey = "anchor-hover-\(scope)"
-        let key = "\(anchor.id)|\(anchor.range.location)|\(anchor.range.length)"
+        guard !didShutdown else { return }
+        let previous = hoveredAnchorsByScope[scope]
+        let same = previous?.range == anchor.range && previous?.id == anchor.id
+            && previous?.choiceIndex == anchor.choiceIndex && previous?.references == anchor.references
+            && previous?.text == anchor.text
+        guard hovering != same else { return }
+        if let previous {
+            cancelBalloonHover(scope: scope)
+            // UKADOC: 離れた項目に対する Enter は Reference なしで送る。
+            let event = previous.choiceIndex == nil ? "OnAnchorEnter" : "OnChoiceEnter"
+            _ = EventBridge.shared.requestCustom(event, params: [:], to: self)
+        }
+        guard hovering, !didShutdown else { return }
 
-        if hovering {
-            if hoveredAnchorKeysByScope[scope] == key {
-                return
-            }
-
-            localEventTimers[timerKey]?.invalidate()
-            localEventTimers.removeValue(forKey: timerKey)
-            if hoveredAnchorKeysByScope[scope] != nil {
-                // SwiftUI の再構成で入退場順が入れ替わっても、前のアンカーを閉じる。
-                _ = EventBridge.shared.requestCustom("OnAnchorEnter", params: [:], to: self)
-            }
-            hoveredAnchorKeysByScope[scope] = key
-
-            _ = EventBridge.shared.requestCustom(
-                "OnAnchorEnter",
-                params: anchorEventParameters(for: anchor),
-                to: self
-            )
-
-            let timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
-                guard let self, self.hoveredAnchorKeysByScope[scope] == key else { return }
-                _ = EventBridge.shared.requestCustom(
-                    "OnAnchorHover",
-                    params: anchorEventParameters(for: anchor),
-                    to: self
-                )
-                self.localEventTimers.removeValue(forKey: timerKey)
-            }
-            localEventTimers[timerKey] = timer
+        let params: [String: String]
+        let prefix: String
+        if let index = anchor.choiceIndex {
+            guard pendingChoices.indices.contains(index), inlineChoiceIndices.contains(index),
+                  balloonViewModels[scope]?.anchors.contains(anchor) == true else { return }
+            let refs = choiceEventReferences(for: pendingChoices[index])
+            params = Dictionary(uniqueKeysWithValues: refs.enumerated().map { ("Reference\($0.offset)", $0.element) })
+            prefix = "OnChoice"
         } else {
-            guard hoveredAnchorKeysByScope[scope] == key else { return }
-            localEventTimers[timerKey]?.invalidate()
-            localEventTimers.removeValue(forKey: timerKey)
-            hoveredAnchorKeysByScope.removeValue(forKey: scope)
-            // UKADOC: アンカーから外れた OnAnchorEnter は Reference なし。
-            _ = EventBridge.shared.requestCustom("OnAnchorEnter", params: [:], to: self)
+            params = anchorEventParameters(for: anchor)
+            prefix = "OnAnchor"
+        }
+        hoveredAnchorsByScope[scope] = anchor
+        _ = EventBridge.shared.requestCustom(prefix + "Enter", params: params, to: self)
+        // Enter itself may have replaced the script and its choices.
+        guard hoveredAnchorsByScope[scope] == anchor, !didShutdown else { return }
+        let timerKey = "anchor-hover-\(scope)"
+        localEventTimers[timerKey] = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] timer in
+            guard let self, self.localEventTimers[timerKey] === timer else { return }
+            self.localEventTimers.removeValue(forKey: timerKey)
+            guard !self.didShutdown, self.hoveredAnchorsByScope[scope] == anchor else { return }
+            _ = EventBridge.shared.requestCustom(prefix + "Hover", params: params, to: self)
         }
     }
 
     private func scheduleBalloonTimeout(for scope: Int) {
-        let key = "balloon-timeout-\(scope)"
         cancelBalloonTimeout(for: scope)
-        guard let vm = balloonViewModels[scope], vm.balloonTimeout > 0 else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval: vm.balloonTimeout, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            let balloonVM = self.getBalloonVM(for: scope)
+        localEventTimers.removeValue(forKey: "surface-restore")?.invalidate()
+        pendingBalloonTimeouts[scope] = balloonViewModels[scope]?.balloonTimeout
+        if !hasPendingScriptPlayback { finishTalkTiming() }
+    }
+
+    func cancelTalkTimers() {
+        pendingBalloonTimeouts.removeAll(keepingCapacity: true)
+        for key in localEventTimers.keys where key == "surface-restore" || key.hasPrefix("balloon-timeout-") {
+            localEventTimers.removeValue(forKey: key)?.invalidate()
+        }
+    }
+
+    /// UKADOC OnSurfaceRestore: once per talk, 15 seconds after the talk
+    /// timeout. Changing a pose (including a restore response) is not a talk.
+    func finishTalkTiming() {
+        guard !pendingBalloonTimeouts.isEmpty else { return }
+        let settings = pendingBalloonTimeouts
+        pendingBalloonTimeouts.removeAll(keepingCapacity: true)
+        // Choices have their own timeout and must remain clickable.
+        guard !didShutdown, !terminateAfterPlayback, closeSequenceCompletion == nil,
+              pendingChoices.isEmpty, pendingClick == nil, vanishSelectedCompletion == nil else { return }
+        var lastTimeout: TimeInterval = 0
+        for (scope, duration) in settings where duration.isFinite && duration > 0 {
+            guard balloonViewModels[scope]?.text.isEmpty == false else { continue }
+            startBalloonTimeout(for: scope, duration: duration)
+            lastTimeout = max(lastTimeout, duration)
+        }
+        let key = "surface-restore"
+        localEventTimers.removeValue(forKey: key)?.invalidate()
+        localEventTimers[key] = Timer.scheduledTimer(withTimeInterval: lastTimeout + 15, repeats: false) { [weak self] timer in
+            guard let self, self.localEventTimers[key] === timer else { return }
+            self.localEventTimers.removeValue(forKey: key)
+            guard !self.didShutdown, !self.hasPendingScriptPlayback, self.pendingChoices.isEmpty else { return }
+            EventBridge.shared.request(.OnSurfaceRestore, refs: [
+                "sakuraSurface": String(self.characterViewModels[0]?.currentSurfaceID ?? 0),
+                "keroSurface": String(self.characterViewModels[1]?.currentSurfaceID ?? 0)
+            ], to: self)
+        }
+    }
+
+    private func startBalloonTimeout(for scope: Int, duration: TimeInterval) {
+        let key = "balloon-timeout-\(scope)"
+        let timer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] timer in
+            guard let self, self.localEventTimers[key] === timer else { return }
+            self.localEventTimers.removeValue(forKey: key)
+            guard !self.didShutdown, let balloonVM = self.balloonViewModels[scope], !balloonVM.text.isEmpty else { return }
             let displayedScript = balloonVM.text
             balloonVM.resetBalloonContent()
             // UKADOC: OnBalloonTimeout R0=タイムアウト時に表示されていたスクリプト、R1=残り時間。
@@ -599,12 +667,12 @@ extension GhostManager {
                 ],
                 to: self
             )
-            self.localEventTimers.removeValue(forKey: key)
         }
         localEventTimers[key] = timer
     }
 
     private func cancelBalloonTimeout(for scope: Int) {
+        pendingBalloonTimeouts[scope] = nil
         let key = "balloon-timeout-\(scope)"
         localEventTimers[key]?.invalidate()
         localEventTimers.removeValue(forKey: key)
@@ -896,85 +964,7 @@ extension GhostManager {
             return nil
         }
         
-        // Apply transparency if not opaque
-        if !isOpaque {
-            // For PNG with alpha channel, use self alpha if specified
-            if useSelfAlpha {
-                // The image already has alpha, so just use it as-is
-            } else {
-                // Default behavior (SSP互換): アルファチャンネルを持たない画像は
-                // 左上(0,0)ピクセルの色を透過色として扱う（レガシー画像仕様）。
-                if let rep = image.representations.first as? NSBitmapImageRep,
-                   rep.pixelsWide > 0 && rep.pixelsHigh > 0,
-                   !rep.hasAlpha,
-                   let keyed = applyTopLeftPixelChromakey(to: image) {
-                    return keyed
-                }
-            }
-        }
-
-        return image
-    }
-
-    /// アルファチャンネルを持たない古いバルーン画像向けに、左上(0,0)ピクセルの色を透明化する（SSP互換のレガシー透過仕様）。
-    private func applyTopLeftPixelChromakey(to image: NSImage) -> NSImage? {
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let width = cg.width
-        let height = cg.height
-        guard width > 0, height > 0 else { return nil }
-
-        let bytesPerPixel = 4
-        let bytesPerRow = width * bytesPerPixel
-        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            return nil
-        }
-
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        // 左上(0,0)ピクセルの色を透過色として取得
-        let keyRed = pixels[0]
-        let keyGreen = pixels[1]
-        let keyBlue = pixels[2]
-
-        var changed = false
-        for offset in stride(from: 0, to: pixels.count, by: bytesPerPixel) {
-            let red = pixels[offset]
-            let green = pixels[offset + 1]
-            let blue = pixels[offset + 2]
-            if red == keyRed && green == keyGreen && blue == keyBlue {
-                pixels[offset] = 0
-                pixels[offset + 1] = 0
-                pixels[offset + 2] = 0
-                pixels[offset + 3] = 0
-                changed = true
-            }
-        }
-        guard changed else { return nil }
-
-        guard let outputContext = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ), let outputCG = outputContext.makeImage() else {
-            return nil
-        }
-
-        return NSImage(cgImage: outputCG, size: image.size)
+        return isOpaque || useSelfAlpha ? image : RetinaImageLoader.applyingLegacyTransparency(to: image)
     }
 
     /// Handle cursor position move - \_l[x,y]
@@ -990,9 +980,10 @@ extension GhostManager {
             : CGPoint(x: vm.cursorX, y: vm.cursorY)
         var center = CGPoint.zero
         if x.lowercased() == "centerx" || y.lowercased() == "centery" {
-            let image = BalloonView.loadBackgroundImage(loader: balloonImageLoader, index: vm.balloonID, scope: vm.scope)
-            let size = BalloonView.balloonSize(for: image, config: balloonConfig)
-            let textRect = BalloonView.textLayoutRect(for: balloonConfig, size: size, alignment: vm.textAlign)
+            let background = BalloonView.background(loader: balloonImageLoader, index: vm.balloonID,
+                                                    scope: vm.scope, config: balloonConfig)
+            let size = BalloonView.balloonSize(for: background.image, config: background.config)
+            let textRect = BalloonView.textLayoutRect(for: background.config, size: size, alignment: vm.textAlign)
             center = CGPoint(x: size.width / 2 - textRect.minX, y: size.height / 2 - textRect.minY)
         }
         let newX = x.lowercased() == "centerx" ? center.x
@@ -1227,7 +1218,7 @@ extension GhostManager {
     /// Reset font to default values
     func resetFontDefaults(vm: BalloonViewModel) {
         let config = balloonConfig
-        vm.fontName = config?.fontName ?? ""
+        setBalloonFont(vm, name: config?.fontName ?? "", directory: activeBalloonDirectoryURL)
         vm.fontSize = CGFloat(config?.fontHeight ?? 12)
         vm.fontWeight = .regular
         vm.fontItalic = false
@@ -1289,6 +1280,7 @@ extension GhostManager {
             var lineStart: Int?
 
             if args.isEmpty {
+                self.cancelBalloonHover(scope: self.currentScope)
                 vm.resetBalloonContent()
                 Log.debug("[GhostManager] Cleared all text")
                 return
@@ -1298,6 +1290,7 @@ extension GhostManager {
             // 旧 `char=N` / `line=N` 形式も後方互換で受理する。
             switch args.first?.lowercased() {
             case "all":
+                self.cancelBalloonHover(scope: self.currentScope)
                 vm.resetBalloonContent()
                 Log.debug("[GhostManager] Cleared all text")
                 return

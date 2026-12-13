@@ -12,6 +12,7 @@ struct PluginEncodingTests {
             references: ["Reference0": "日本語"]
         )
         let wire = PluginProtocolBuilder.buildRequest(request)
+        #expect(wire.hasSuffix("\r\n\r\n"))
         let data = PluginWireCodec.encodeRequest(wire, charset: request.charset)
 
         #expect(String(data: data, encoding: .utf8) == nil)
@@ -32,6 +33,7 @@ struct PluginEncodingTests {
             ]
         )
         let wire = PluginProtocolBuilder.buildResponse(response)
+        #expect(wire.hasSuffix("\r\n\r\n"))
         let data = EncodingAdapter.encode(wire, charset: "Shift_JIS")
         let decoded = try #require(PluginWireCodec.decodeResponse(data, requestCharset: "UTF-8"))
         let parsed = try PluginProtocolParser.parseResponse(decoded)

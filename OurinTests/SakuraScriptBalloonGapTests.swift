@@ -911,6 +911,100 @@ private func waitForBalloonText(
 @Suite(.serialized, .eventBridgeIsolated)
 struct BalloonAnchorRangeTests {
     @MainActor
+    @Test(arguments: [0, 1])
+    func timerAppendClearsOnlyTheTargetBalloonAndKeepsUnchangedActions(menuScope: Int) async throws {
+        let manager = GhostManager(ghostURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let runtime = InputOptionsRuntime()
+        manager.shioriRuntime = runtime
+        let token = EventBridge.shared.register(runtime: runtime, ghostManager: manager)
+        defer { EventBridge.shared.unregister(token); _ = manager.shutdown() }
+        manager.choiceTimeout = 60
+        let noteScope = 1 - menuScope
+        let menu = "\\_q\\\(noteScope)detail\\\(menuScope)\\q[One,OnFirst,123]\\_q\\e"
+        manager.runScript(menu)
+        try await waitUntil { !manager.hasPendingScriptPlayback }
+        let vm = manager.getBalloonVM(for: menuScope)
+        let detail = manager.getBalloonVM(for: noteScope)
+        let first = try #require(vm.anchors.first { $0.choiceIndex == 0 })
+        let deadline = try #require(manager.inlineChoiceTimer)
+        #expect(detail.text == "detail")
+        runtime.responses["OnExpireNote"] = "\\C\\\(noteScope)\\c\\e"
+        manager.scheduleLocalEventTimer(intervalMs: 20, repeatSpec: "1", event: "OnExpireNote",
+                                        references: [], notifyOnly: false)
+        try await waitUntil { detail.text.isEmpty && !manager.hasPendingScriptPlayback }
+        #expect(vm.text == "One")
+        #expect(vm.anchors == [first])
+        #expect(manager.inlineChoiceTimer === deadline && deadline.isValid)
+        #expect(manager.choiceSourceScript == menu)
+        manager.onBalloonAnchorClicked(first, fromScope: menuScope)
+        #expect(!deadline.isValid)
+        #expect(runtime.requests.filter { $0.id == "OnFirst" }.map(\.refs) == [["123"]])
+    }
+
+    @MainActor
+    @Test func appendThatReplacesTheMenuInvalidatesItsActions() async throws {
+        let manager = GhostManager(ghostURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { _ = manager.shutdown() }
+        manager.choiceTimeout = 60
+        manager.runTranslatedScript(#"\1\q[Old,OnOld]\e"#)
+        try await waitUntil { !manager.hasPendingScriptPlayback }
+        let previous = try #require(manager.inlineChoiceTimer)
+        manager.runTranslatedScript(#"\C\1\c\_qNew\_q\e"#)
+        try await waitUntil { !manager.hasPendingScriptPlayback }
+        #expect(!previous.isValid)
+        #expect(manager.pendingChoices.isEmpty && manager.inlineChoiceIndices.isEmpty)
+        #expect(manager.getBalloonVM(for: 1).text == "New")
+    }
+
+    @MainActor
+    @Test func inlineChoicesUseChoiceHoverAndKeepTheOriginalMenuAndDeadline() async throws {
+        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-inline-choice-hover"))
+        let runtime = InputOptionsRuntime()
+        manager.shioriRuntime = runtime
+        let token = EventBridge.shared.register(runtime: runtime, ghostManager: manager)
+        defer {
+            EventBridge.shared.unregister(token)
+            _ = manager.shutdown()
+        }
+        manager.choiceTimeout = 60
+        runtime.responses["OnChoiceHover"] = #"\C\1\c\_qdetail\_q\e"#
+        let menu = #"\0\_q\q[One,OnFirst,1,2]\__q[OnSecond,3,4]Two\__q\_q\e"#
+        manager.runScript(menu)
+        try await waitUntil { !manager.hasPendingScriptPlayback }
+        let vm = manager.getBalloonVM(for: 0)
+        let one = try #require(vm.anchors.first { $0.choiceIndex == 0 })
+        let two = try #require(vm.anchors.first { $0.choiceIndex == 1 })
+        let deadline = try #require(manager.inlineChoiceTimer)
+        runtime.requests.removeAll()
+        manager.onBalloonAnchorHover(one, fromScope: 0, hovering: true)
+        manager.onBalloonAnchorHover(one, fromScope: 0, hovering: true)
+        manager.onBalloonAnchorHover(two, fromScope: 0, hovering: true)
+        manager.onBalloonAnchorHover(one, fromScope: 0, hovering: false)
+        #expect(runtime.requests.map(\.id) == ["OnChoiceEnter", "OnChoiceEnter", "OnChoiceEnter"])
+        #expect(runtime.requests.map(\.refs) == [["One", "OnFirst", "1", "2"], [], ["Two", "OnSecond", "3", "4"]])
+        try await waitUntil {
+            !manager.hasPendingScriptPlayback && manager.getBalloonVM(for: 1).text == "detail"
+        }
+        let hovers = runtime.requests.filter { $0.id == "OnChoiceHover" }
+        #expect(hovers.map(\.refs) == [["Two", "OnSecond", "3", "4"]])
+        #expect(hovers.first?.method == "GET")
+        #expect(manager.getBalloonVM(for: 1).text == "detail")
+        #expect(vm.text == "OneTwo")
+        #expect(vm.anchors == [one, two])
+        #expect(manager.inlineChoiceTimer === deadline)
+        #expect(manager.choiceSourceScript == menu)
+        manager.onBalloonAnchorHover(two, fromScope: 0, hovering: false)
+        #expect(runtime.lastRequest?.id == "OnChoiceEnter")
+        #expect(runtime.lastRequest?.refs == [])
+        manager.onBalloonAnchorHover(one, fromScope: 0, hovering: true)
+        manager.onBalloonAnchorClicked(one, fromScope: 0)
+        #expect(manager.localEventTimers["anchor-hover-0"] == nil)
+        #expect(!deadline.isValid)
+        #expect(runtime.requests.contains { $0.id == "OnFirst" && $0.refs == ["1", "2"] })
+        #expect(!runtime.requests.contains { $0.id.hasPrefix("OnAnchor") })
+    }
+
+    @MainActor
     @Test func anchorSegmentsSplitSingleLineRanges() {
         let vm = BalloonViewModel()
         vm.text = "Click here and there now."

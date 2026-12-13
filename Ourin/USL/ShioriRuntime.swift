@@ -10,6 +10,7 @@ enum ShioriRuntimeKind: String, Codable, Equatable {
     case native
     case shiolink
     case rishu
+    case windowsDLL
 }
 
 /// descript.txtのshiori.*をワイヤ境界まで保持する通信設定。
@@ -115,6 +116,10 @@ protocol GhostShioriRuntime: AnyObject {
     var kind: ShioriRuntimeKind { get }
     var isLoaded: Bool { get }
     var resourceManager: ResourceManager? { get set }
+    /// Some runtimes lazily initialize a dictionary during raise, embed,
+    /// property callbacks or OnTranslate. They can handle these requests off main.
+    var deferredScriptTimeout: TimeInterval? { get }
+    var deferredRaiseTimeout: TimeInterval? { get }
 
     @discardableResult
     func load(context: ShioriRuntimeLoadContext) -> Bool
@@ -131,6 +136,9 @@ protocol GhostShioriRuntime: AnyObject {
 }
 
 extension GhostShioriRuntime {
+    var deferredScriptTimeout: TimeInterval? { nil }
+    var deferredRaiseTimeout: TimeInterval? { deferredScriptTimeout }
+
     func request(method: String, id: String, refs: [String] = [], timeout: TimeInterval) -> ShioriRuntimeResponse? {
         request(method: method, id: id, headers: [:], refs: refs, timeout: timeout)
     }

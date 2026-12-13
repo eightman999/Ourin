@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
@@ -77,6 +78,9 @@ def port(source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--arch', choices=['arm64', 'x86_64'], default=platform.machine())
+    parser.add_argument('--ruby-version', choices=['4.0.7', '4.0.9'], default='4.0.7',
+                        help='Require this exact Ruby host version (Rake 13.3.1)')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/engines/aktk')
     parser.add_argument('--ruby', type=Path, default=Path('/opt/homebrew/opt/ruby/bin/ruby'))
     parser.add_argument('--rake', type=Path, default=Path('/opt/homebrew/opt/ruby/bin/rake'))
@@ -86,7 +90,7 @@ def main():
     pin = json.loads((HERE / 'UPSTREAM.json').read_text())
     ruby_version = subprocess.check_output([str(args.ruby), '--version'], text=True).strip()
     rake_version = subprocess.check_output([str(args.ruby), str(args.rake), '--version'], text=True).strip()
-    if 'ruby 4.0.7 ' not in ruby_version or rake_version != 'rake, version 13.3.1':
+    if not ruby_version.startswith('ruby ' + args.ruby_version + ' ') or rake_version != 'rake, version 13.3.1':
         raise ValueError('Ruby/Rake differ from the recorded local build tools')
     output = args.output.resolve(); output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='ourin-aktk-build-') as tmp:
@@ -94,17 +98,20 @@ def main():
         extract(pin['aktk'], upstream, args.archive)
         extract(pin['mruby'], sdk, args.mruby_archive)
         config = root / 'mruby-config.rb'; shutil.copyfile(HERE / config.name, config)
-        subprocess.run([str(args.ruby), str(args.rake)], cwd=sdk,
-                       env={**os.environ, 'MRUBY_CONFIG': str(config)}, check=True, timeout=240)
+        target = 'host' if args.arch == platform.machine() else args.arch
+        subprocess.run([str(args.ruby), str(args.rake), '-j2'], cwd=sdk,
+                       env={**os.environ, 'MRUBY_CONFIG': str(config), 'OURIN_MRUBY_TARGET': target},
+                       check=True, timeout=240)
         original = (upstream / pin['aktk']['entry_source']).read_bytes()
         (root / 'dllmain.posix.cpp').write_bytes(port(original))
         for name in ['portability.h','main.cpp']:
             shutil.copyfile(HERE / name, root / name)
-        library = sdk / 'build/host/lib/libmruby.a'
-        subprocess.run(['/usr/bin/clang++','-std=c++17','-O2','-Wall','-Wextra',
+        library = sdk / 'build' / target / 'lib/libmruby.a'
+        subprocess.run(['/usr/bin/clang++','-arch',args.arch,'-std=c++17','-O2','-Wall','-Wextra',
                         '-mmacosx-version-min=13.0','-DMRB_UTF8_STRING','-I'+str(sdk/'include'),
                         str(root/'main.cpp'), str(library), '-lm', '-o', str(output/'aktk-shiolink')],
                        check=True, timeout=60)
+        subprocess.run(['/usr/bin/lipo', str(output/'aktk-shiolink'), '-verify_arch', args.arch], check=True)
         for license_name in ['LICENSE','LEGAL']:
             shutil.copyfile(sdk/license_name,output/('mruby.'+license_name))
         shutil.copyfile(upstream/'aktk/ReadMe.txt',output/'ReadMe.upstream.txt')
@@ -113,6 +120,7 @@ def main():
         example = output/'example';example.mkdir(exist_ok=True)
         shutil.copyfile(HERE/'example/index.rb',example/'index.rb')
         (output/'BUILD.json').write_text(json.dumps({
+            'architecture':args.arch,
             'mruby_version':pin['mruby']['version'], 'mruby_revision':pin['mruby']['revision'],
             'sdk_library_sha256':hashlib.sha256(library.read_bytes()).hexdigest(),
             'upstream_entry_sha256':hashlib.sha256(original).hexdigest(),

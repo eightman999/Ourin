@@ -21,6 +21,8 @@ final class SpeechObserver {
     private var recognitionSessionID = UUID()
     private var recognitionAuthorizationRequestInFlight = false
     private var recognitionStarting = false
+    // The input node can still be blocked on CoreAudio when the user closes the palette.
+    private var startupCancellation: Progress?
     private var nextRecognitionAttempt = Date.distantPast
     private var lastRecognizedTranscript = ""
     // AVAudioEngine の入力ノード取得は CoreAudio の応答待ちでブロックすることがある。
@@ -34,6 +36,10 @@ final class SpeechObserver {
     func start(_ handler: @escaping (ShioriEvent) -> Void) {
         stop()
         self.handler = handler
+        let palette = DictationPalette.shared
+        if !GhostManager.isRunningUnderTests, palette.restoresOnLaunch, !palette.visible {
+            palette.showPalette(true)
+        }
 
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.poll()
@@ -140,6 +146,17 @@ final class SpeechObserver {
         return isFinal ? normalizedCurrent : nil
     }
 
+    static func canRecognize(paletteVisible: Bool, authorization: SFSpeechRecognizerAuthorizationStatus,
+                             available: Bool) -> Bool {
+        paletteVisible && authorization == .authorized && available
+    }
+
+    func paletteVisibilityChanged(_ visible: Bool) {
+        if !visible { stopRecognition() }
+        guard handler != nil else { return }
+        poll()
+    }
+
     private func poll() {
         let speaking = NSSpeechSynthesizer.isAnyApplicationSpeaking
         if lastSpeaking != speaking {
@@ -163,8 +180,11 @@ final class SpeechObserver {
             authorization: authorization,
             recognizerAvailable: recognizerAvailable
         )
-        let recognitionEnabled = authorization == .authorized && recognizerAvailable
-        let voiceStateKey = "\(recognitionEnabled ? "1" : "0"):\(voiceStatus)"
+        let palette = DictationPalette.shared
+        palette.updateStatus(voiceStatus)
+        let recognitionEnabled = Self.canRecognize(paletteVisible: palette.visible, authorization: authorization,
+                                                    available: recognizerAvailable)
+        let voiceStateKey = "\(palette.visible):\(recognitionEnabled ? "1" : "0"):\(voiceStatus)"
         if lastVoiceRecognitionStatus != voiceStateKey {
             lastVoiceRecognitionStatus = voiceStateKey
             handler?(ShioriEvent(
@@ -176,10 +196,9 @@ final class SpeechObserver {
             ))
         }
 
-        switch authorization {
-        case .authorized where recognizerAvailable:
+        if recognitionEnabled {
             startRecognitionIfNeeded()
-        default:
+        } else if recognitionStarting || recognitionTask != nil {
             stopRecognition()
         }
     }
@@ -205,13 +224,17 @@ final class SpeechObserver {
 
         let sessionID = UUID()
         recognitionSessionID = sessionID
+        let cancellation = Progress(totalUnitCount: 1)
+        startupCancellation = cancellation
 
         recognitionQueue.async { [weak self] in
+            guard !cancellation.isCancelled else { return }
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
             let engine = AVAudioEngine()
             let inputNode = engine.inputNode
             let recordingFormat = inputNode.outputFormat(forBus: 0)
+            guard !cancellation.isCancelled else { return }
             guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
                 DispatchQueue.main.async {
                     guard let self, self.recognitionSessionID == sessionID else { return }
@@ -240,6 +263,11 @@ final class SpeechObserver {
             }
 
             engine.prepare()
+            guard !cancellation.isCancelled else {
+                task.cancel()
+                inputNode.removeTap(onBus: 0)
+                return
+            }
             do {
                 try engine.start()
             } catch {
@@ -280,6 +308,8 @@ final class SpeechObserver {
             isFinal: result.isFinal
         )
         lastRecognizedTranscript = transcript
+        // Match the entire final utterance, not the incremental suffix sent to SHIORI.
+        if result.isFinal { DictationPalette.shared.recognize(transcript) }
         guard let text else { return }
         handler?(ShioriEvent(
             id: .OnVoiceRecognitionWord,
@@ -288,6 +318,8 @@ final class SpeechObserver {
     }
 
     private func stopRecognition() {
+        startupCancellation?.cancel()
+        startupCancellation = nil
         recognitionSessionID = UUID()
         recognitionTask?.cancel()
         recognitionTask = nil

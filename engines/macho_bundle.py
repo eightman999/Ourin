@@ -22,6 +22,42 @@ def is_macho(path: Path) -> bool:
         return stream.read(4) in _MAGIC
 
 
+def sign_local_binary(binary: Path) -> None:
+    """Ad-hoc sign the staged copy, including all CPU slices."""
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", binary], check=True,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--all-architectures", binary], check=True)
+
+
+def minimum_os_version(directory: Path) -> str:
+    """Return the highest macOS deployment target across all native code slices."""
+    versions = []
+    for binary in (path for path in directory.rglob("*") if is_macho(path)):
+        output = subprocess.check_output(["/usr/bin/otool", "-arch", "all", "-l", str(binary)], text=True)
+        command = None
+        binary_versions = []
+        for raw in output.splitlines():
+            fields = raw.split()
+            if fields[:2] == ["Load", "command"]:
+                command = None
+            elif len(fields) == 2 and fields[0] == "cmd":
+                command = fields[1]
+            elif command == "LC_BUILD_VERSION" and fields[:1] == ["platform"]:
+                if fields[1].upper() not in ("1", "MACOS"):
+                    raise ValueError("Non-macOS native runtime cannot be packaged: " + str(binary))
+            elif (command == "LC_BUILD_VERSION" and fields[:1] == ["minos"]
+                  or command == "LC_VERSION_MIN_MACOSX" and fields[:1] == ["version"]):
+                version = tuple(int(component) for component in fields[1].split("."))
+                binary_versions.append(version + (0,) * (3 - len(version)))
+        if not binary_versions:
+            raise ValueError("Native runtime has no macOS minimum-version declaration: " + str(binary))
+        versions.extend(binary_versions)
+    if not versions:
+        raise ValueError("No native runtime found while determining minimum macOS version")
+    major, minor, patch = max(versions)
+    return f"{major}.{minor}" + (f".{patch}" if patch else "")
+
+
 def _output(*arguments: str) -> str:
     return subprocess.check_output(arguments, text=True, stderr=subprocess.PIPE)
 

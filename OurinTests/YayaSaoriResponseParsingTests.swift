@@ -23,12 +23,35 @@ struct YayaSaoriResponseParsingTests {
             let operation = try #require(hostRequest["params"] as? [String: Any])
             let params = try #require(operation["params"] as? [String: Any])
             #expect(params["charset"] as? String == charset)
+            #expect(params["negotiateCharset"] == nil)
             #expect(params["request"] as? String ==
                 "EXECUTE SAORI/1.0\r\nCharset: \(charset)\r\nArgument0: \(argument)\r\n\r\n")
             _ = try core.reply("SAORI/1.0 200 OK\r\nResult: ok\r\n\r\n")
         }
         #expect(try core.request(id: "SelectedCharset")["value"] as? String == "GB-2312")
         #expect(try core.request(id: "DefaultCharset")["value"] as? String == "UTF-8")
+    }
+
+    @Test
+    func onlyDefaultFunctionExAllowsCharsetNegotiation() throws {
+        let core = try YayaCoreLineHarness(name: "DefaultSaoriCharset", dictionary: #"""
+        First { FUNCTIONEX('ssu', 'length', '桜と鈴') }
+        Raw { REQUESTLIB('ssu', 'raw request') }
+        Explicit {
+            CHARSETLIBEX('ssu.dll', 1)
+            FUNCTIONEX('ssu', 'length', '桜と鈴')
+        }
+        """#)
+        defer { core.close() }
+        #expect(try core.load()["ok"] as? Bool == true)
+        for id in ["First", "Raw", "Explicit"] {
+            let host = try core.request(id: id)
+            let operation = try #require(host["params"] as? [String: Any])
+            let params = try #require(operation["params"] as? [String: Any])
+            #expect(params["charset"] as? String == "UTF-8")
+            #expect((params["negotiateCharset"] as? Bool == true) == (id == "First"))
+            _ = try core.reply("SAORI/1.0 200 OK\r\nResult: 3\r\n\r\n")
+        }
     }
 
     @Test(arguments: ["310", "00310"])
@@ -217,7 +240,7 @@ final class YayaCoreLineHarness {
         var reachedEOF = false
         // 全体実行では他テストのブロッキング待ちで GCD のスレッドプールが埋まり、
         // global queue に積んだ読み取りが上限内に始まらないことがある。専用スレッドで読む。
-        Thread {
+        let reader = Thread {
             while true {
                 let byte = handle.readData(ofLength: 1)
                 lock.lock()
@@ -230,7 +253,9 @@ final class YayaCoreLineHarness {
                 data.append(byte)
             }
             semaphore.signal()
-        }.start()
+        }
+        reader.qualityOfService = Thread.current.qualityOfService
+        reader.start()
         let finished = semaphore.wait(timeout: .now() + timeout) == .success
         lock.lock()
         defer { lock.unlock() }

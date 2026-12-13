@@ -21,9 +21,10 @@ struct ShioriSecurityContext: Equatable {
     }
 
     /// SHIORI リクエストヘッダへ差し込む辞書を返す（Charset/Sender 込み）
-    func shioriHeaders() -> [String: String] {
+    func shioriHeaders(status: [String] = []) -> [String: String] {
         var h: [String: String] = ["Charset": "UTF-8", "Sender": "Ourin", "SecurityLevel": level]
         if let origin, !origin.isEmpty { h["SecurityOrigin"] = origin }
+        if !status.isEmpty { h["Status"] = status.joined(separator: ",") }
         return h
     }
 }
@@ -61,7 +62,17 @@ final class EventBridge {
 
     private struct Session {
         let dispatcher: ShioriDispatcher
-        weak var ghostManager: GhostManager?
+        // Dictionary iteration retains a snapshot, including sessions removed
+        // by an earlier request. Keep the registration live through a single
+        // weak reference that unregister() can invalidate even in a snapshot.
+        var ghostManager: GhostManager? {
+            guard let manager = dispatcher.ghostManager, !manager.didShutdown else { return nil }
+            return manager
+        }
+
+        func playLater(_ script: String, context: ScriptTranslationContext) {
+            DispatchQueue.main.async { self.ghostManager?.runScript(script, translationContext: context) }
+        }
     }
     private var sessions: [UUID: Session] = [:]
     private let defaults = UserDefaults.standard
@@ -99,8 +110,7 @@ final class EventBridge {
         // This allows ghosts to work purely with script-triggered events (\![raise,...])
         if enableAutoEvents {
             TimerEmitter.shared.start(forward)
-            configureGhostClickHandler()
-            InputMonitor.shared.start(handler: forward)
+            startInputMonitor(generation: generation)
             SystemLoadObserver.shared.start(forward)
             SleepObserver.shared.start(forward)
             DisplayObserver.shared.start(forward)
@@ -172,8 +182,7 @@ final class EventBridge {
         if enabled {
             // Start all system observers
             TimerEmitter.shared.start(forward)
-            configureGhostClickHandler()
-            InputMonitor.shared.start(handler: forward)
+            startInputMonitor(generation: generation)
             SystemLoadObserver.shared.start(forward)
             SleepObserver.shared.start(forward)
             DisplayObserver.shared.start(forward)
@@ -225,6 +234,10 @@ final class EventBridge {
     @discardableResult
     func importCalendarScheduleData(_ data: Data, sensorName: String) -> CalendarScheduleRefreshResult {
         calendarScheduleEmitter.importSensorData(data, sensorName: sensorName)
+    }
+
+    func addGhostSchedule(_ params: [String], security: ShioriSecurityContext) -> ScheduleAddCommand.Result {
+        calendarScheduleEmitter.addGhostSchedule(params, security: security)
     }
 
     /// 指定予定を読み上げ、OnScheduleRead を全ゴーストへ送る。
@@ -292,7 +305,7 @@ final class EventBridge {
     func register(runtime: GhostShioriRuntime?, ghostManager: GhostManager) -> UUID {
         let d = ShioriDispatcher(); d.useRuntime(runtime); d.ghostManager = ghostManager
         let key = UUID()
-        sessions[key] = Session(dispatcher: d, ghostManager: ghostManager)
+        sessions[key] = Session(dispatcher: d)
         return key
     }
 
@@ -303,7 +316,7 @@ final class EventBridge {
 
     /// Unregister a previously registered session.
     func unregister(_ token: UUID) {
-        sessions.removeValue(forKey: token)
+        sessions.removeValue(forKey: token)?.dispatcher.ghostManager = nil
     }
 
     /// 登録済みゴーストのいずれかがスクリプト再生中かを照会する。
@@ -392,9 +405,7 @@ final class EventBridge {
                     params: params,
                     security: security
                 )
-                DispatchQueue.main.async {
-                    target.runScript(trimmed, translationContext: context)
-                }
+                session.playLater(trimmed, context: context)
             }
         }
 
@@ -422,16 +433,13 @@ final class EventBridge {
     func request(_ id: EventID, params: [String:String] = [:], security: ShioriSecurityContext = .local) -> Bool {
         let send = {
             var producedScript = false
-            for (_, session) in self.sessions {
+            for (_, session) in self.sessions where session.ghostManager != nil {
                 let script = session.dispatcher.sendGet(id: id, params: params, security: security)
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 producedScript = true
                 let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
-                let manager = session.ghostManager
-                DispatchQueue.main.async {
-                    manager?.runScript(trimmed, translationContext: context)
-                }
+                session.playLater(trimmed, context: context)
             }
             return producedScript
         }
@@ -669,9 +677,9 @@ final class EventBridge {
                                                  origin: translationContext.securityOrigin)
             for (gm, translated) in jobs {
                 if notify {
-                    gm.runTranslatedNotifyScript(translated, security: security)
+                    gm.runTranslatedNotifyScript(translated, security: security, translationContext: translationContext)
                 } else {
-                    gm.runTranslatedScript(translated, security: security)
+                    gm.runTranslatedScript(translated, security: security, translationContext: translationContext)
                 }
             }
             return jobs.first?.1
@@ -720,7 +728,7 @@ final class EventBridge {
                       ignoreResponseScript: Bool = false,
                       security: ShioriSecurityContext = .local) {
         let send = {
-            for session in self.sessions.values where session.ghostManager !== target {
+            for session in self.sessions.values where session.ghostManager != nil && session.ghostManager !== target {
                 session.dispatcher.sendNotifyCustom(
                     eventName: eventName,
                     params: params,
@@ -893,7 +901,7 @@ final class EventBridge {
         case .ghosts(let targetSessions):
             let eventParams = params
             if notifyOnly {
-                for session in targetSessions {
+                for session in targetSessions where session.ghostManager != nil {
                     session.dispatcher.sendNotifyCustom(
                         eventName: eventName,
                         params: eventParams,
@@ -904,14 +912,15 @@ final class EventBridge {
                 return !targetSessions.isEmpty
             }
             var producedScript = false
-            for session in targetSessions {
+            for session in targetSessions where session.ghostManager != nil {
                 let script = session.dispatcher.sendGetCustom(eventName: eventName, params: eventParams, security: security)
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     producedScript = true
-                    let gm = session.ghostManager
+                    let context = Self.translationContext(eventID: eventName, params: eventParams, security: security)
                     DispatchQueue.main.async {
-                        gm?.runPluginScript(trimmed, options: scriptOptions.union(["plugin-event"]), originPluginID: originPluginID)
+                        session.ghostManager?.runPluginScript(trimmed, options: scriptOptions.union(["plugin-event"]),
+                                                             originPluginID: originPluginID, translationContext: context)
                     }
                 }
             }
@@ -997,8 +1006,49 @@ final class EventBridge {
         return sessions.values.first?.ghostManager
     }
 
+    /// A focused ghost supplies keys to every registered virtual pad. Only the
+    /// window owner's mapping may consume the AppKit event (e.g. return/arrow).
+    func routeGamepadKey(_ vk: Int, down: Bool, window: NSWindow, isRepeat: Bool = false) -> Bool {
+        let managers = sessions.values.compactMap { $0.ghostManager }
+        guard let owner = managers.first(where: { $0.ownsInputWindow(window) }) else { return false }
+        let consume = owner.keyboardGamepad.isAssigned(vk)
+        if isRepeat { return consume }
+        let speedKey = UserDefaults.standard.string(forKey: "Talk.SpeedUpKey") ?? "control"
+        for manager in managers {
+            manager.keyboardGamepad.trackSpeedKey(vk, down: down, setting: speedKey)
+            manager.sendKeyboardGamepad(manager.keyboardGamepad.key(vk, down: down))
+        }
+        return consume
+    }
+
+    func releaseGamepadKeys() {
+        for session in sessions.values {
+            guard let manager = session.ghostManager else { continue }
+            manager.sendKeyboardGamepad(manager.keyboardGamepad.releaseAll())
+        }
+    }
+
     private func session(for ghostManager: GhostManager) -> Session? {
-        sessions.values.first { $0.ghostManager === ghostManager }
+        // A targeted key-up still belongs to the old runtime during cache
+        // suspension, after shutdown starts but before it unregisters.
+        sessions.values.first { $0.dispatcher.ghostManager === ghostManager }
+    }
+
+    private func startInputMonitor(generation: UInt64) {
+        configureGhostClickHandler()
+        InputMonitor.shared.startWithReply { [weak self] event in
+            guard let self, self.started, self.autoEventsEnabled, self.observerGeneration == generation else {
+                return true
+            }
+            return self.dispatchInput(event)
+        }
+    }
+
+    /// Local AppKit events arrive synchronously on the main thread. Only an
+    /// unanswered request may continue into a compatibility click event.
+    func dispatchInput(_ event: ShioriEvent) -> Bool {
+        guard Thread.isMainThread, let window = event.inputWindow else { return true }
+        return broadcastGetImmediate(id: event.id, params: event.params, security: event.security, inputWindow: window)
     }
 
     /// InputMonitor のダブルクリックを、発生元ウィンドウを所有するゴーストへ
@@ -1061,7 +1111,7 @@ final class EventBridge {
     private func broadcast(event: ShioriEvent) {
         switch event.delivery {
         case .get:
-            broadcastGetImmediate(id: event.id, params: event.params, security: event.security)
+            broadcastGetImmediate(id: event.id, params: event.params, security: event.security, inputWindow: event.inputWindow)
         case .notify:
             broadcastNotify(id: event.id,
                             params: event.params,
@@ -1159,46 +1209,19 @@ final class EventBridge {
                                           security: ShioriSecurityContext = .local) {
         // Save character names on OnNotifySelfInfo
         if id == .OnNotifySelfInfo {
-            let sakuraName = params["Reference0"] ?? params["Reference1"] ?? ""
+            let sakuraName = params["Reference1"] ?? params["Reference0"] ?? ""
             let keroName = params["Reference2"]
-            for (_, s) in sessions {
+            for (_, s) in sessions where s.ghostManager != nil {
                 s.ghostManager?.saveCharacterNames(sakuraName: sakuraName, keroName: keroName)
             }
         }
 
         if Self.timeSignalEvents.contains(id) {
-            for (_, s) in sessions {
-                var p = params
-                let cantalk = s.ghostManager?.canPlayTalkNow() ?? false
-                p["Reference3"] = cantalk ? "1" : "0"
-                // 見切れ/重なりはセッション毎のキャラウィンドウから判定する（UKADOC Reference1/Reference2）
-                if let gm = s.ghostManager {
-                    p["Reference1"] = gm.mikireScopes()
-                    p["Reference2"] = gm.kasanariScopes()
-                }
-                if cantalk {
-                    // 再生可能: GET で送り、返値スクリプトを再生する（ランダムトークの基本動線）
-                    let script = s.dispatcher.sendGet(id: id, params: p, security: security)
-                    let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        let gm = s.ghostManager
-                        let context = Self.translationContext(eventID: id.rawValue, params: p, security: security)
-                        DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
-                    }
-                } else {
-                    // 再生不能: NOTIFY で送り、返値は無視する
-                    s.dispatcher.sendNotify(id: id, params: p, ignoreResponseScript: true, security: security)
-                }
-            }
-            // 見切れ / 重なりの状態遷移検出（毎秒 1 回 = OnSecondChange のみ。
-            // OnMinuteChange 等と同時発火する分秒境界での二重チェックを避ける）
-            if id == .OnSecondChange {
-                dispatchOverlapTransitions(security: security)
-            }
+            broadcastTimeSignalImmediate(id: id, params: params, security: security)
             return
         }
 
-        for (_, s) in sessions {
+        for (_, s) in sessions where s.ghostManager != nil {
             // \t タイムクリティカルセクション中はマウス系イベントを通知しない（UKADOC）
             if Self.mouseEvents.contains(id), s.ghostManager?.timeCriticalActive == true {
                 continue
@@ -1207,9 +1230,8 @@ final class EventBridge {
                 let script = s.dispatcher.sendGet(id: id, params: params, security: security)
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    let gm = s.ghostManager
                     let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
-                    DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
+                    s.playLater(trimmed, context: context)
                 }
                 continue
             }
@@ -1223,51 +1245,67 @@ final class EventBridge {
     /// GET イベントを全ゴーストへ送り、返された Sakura Script を各ゴーストで再生する。
     /// 起動時 NOTIFY と更新時 GET の両方を持つイベントは、起動側からは
     /// `ShioriEvent.delivery == .notify` を指定する。
+    @discardableResult
     private func broadcastGetImmediate(id: EventID,
                                        params: [String:String],
-                                       security: ShioriSecurityContext = .local) {
+                                       security: ShioriSecurityContext = .local,
+                                       inputWindow: NSWindow? = nil) -> Bool {
         if Self.timeSignalEvents.contains(id) {
             broadcastTimeSignalImmediate(id: id, params: params, security: security)
-            return
+            return true
         }
 
-        for (_, s) in sessions {
+        var unanswered = false
+        for (_, s) in sessions where s.ghostManager != nil {
+            if let inputWindow, s.ghostManager?.ownsInputWindow(inputWindow) != true { continue }
+            if id == .OnKeyPress, let key = params["Reference1"].flatMap(Int.init),
+               s.ghostManager?.keyboardGamepad.isAssigned(key) == true { continue }
             // \t タイムクリティカルセクション中はマウス系イベントを抑止する（UKADOC）。
             if Self.mouseEvents.contains(id), s.ghostManager?.timeCriticalActive == true {
                 continue
             }
-            let script = s.dispatcher.sendGet(id: id, params: params, security: security)
-            let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let gm = s.ghostManager
+            guard let reply = s.dispatcher.getReply(id: id, params: params, security: security),
+                  reply.ok, (200..<300).contains(reply.status) else { continue }
+            let trimmed = (reply.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if reply.status == 204 || trimmed.isEmpty || GhostManager.shouldIgnoreNumericEventResponse(trimmed, eventID: id.rawValue) {
+                unanswered = true
+                continue
+            }
             let context = Self.translationContext(eventID: id.rawValue, params: params, security: security)
-            DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
+            s.playLater(trimmed, context: context)
         }
-
-        if id == .OnSecondChange {
-            dispatchOverlapTransitions(security: security)
-        }
+        // No owner, time-critical playback, and transport errors must not
+        // cause another request. A local window has exactly one owner.
+        return !unanswered
     }
 
     /// 時刻系イベントは、会話可能時だけ GET、会話不能時は NOTIFY とする。
     private func broadcastTimeSignalImmediate(id: EventID,
                                                params: [String:String],
                                                security: ShioriSecurityContext) {
-        for (_, s) in sessions {
+        for s in sessions.values {
+            // A synchronous time signal would block the main queue behind
+            // an in-flight startup callback or the final translation.
+            guard let gm = s.ghostManager, !gm.isShuttingDown, !gm.didShutdown,
+                  !gm.waitingForScriptReply else { continue }
             var p = params
-            let cantalk = s.ghostManager?.canPlayTalkNow() ?? false
+            let cantalk = gm.canPlayTalkNow()
             p["Reference3"] = cantalk ? "1" : "0"
-            if let gm = s.ghostManager {
-                p["Reference1"] = gm.mikireScopes()
-                p["Reference2"] = gm.kasanariScopes()
-            }
+            p["Reference1"] = gm.mikireScopes()
+            p["Reference2"] = gm.kasanariScopes()
             if cantalk {
+                let generation = gm.playbackGeneration
                 let script = s.dispatcher.sendGet(id: id, params: p, security: security)
                 let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    let gm = s.ghostManager
                     let context = Self.translationContext(eventID: id.rawValue, params: p, security: security)
-                    DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
+                    // Never let an older tick replace a menu or a user's reply
+                    // started between the request and the next main-queue turn.
+                    DispatchQueue.main.async {
+                        guard let current = s.ghostManager, current.playbackGeneration == generation,
+                              current.canPlayTalkNow() else { return }
+                        current.runScript(trimmed, translationContext: context)
+                    }
                 }
             } else {
                 s.dispatcher.sendNotify(id: id, params: p, ignoreResponseScript: true, security: security)
@@ -1278,28 +1316,66 @@ final class EventBridge {
         }
     }
 
+    private var lastMovingWindowCheck: TimeInterval = -.infinity
+
+    // All scopes share one cadence, even with multiple simultaneous moves.
+    func checkMovingWindows() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastMovingWindowCheck >= 0.095 else { return }
+        lastMovingWindowCheck = now
+        dispatchOverlapTransitions(security: .local)
+    }
+
+    func moveBaseFrame(sakuraName: String, scope: Int) -> CGRect? {
+        sessions.values.compactMap(\.ghostManager).first {
+            $0.ghostConfig?.sakuraName.caseInsensitiveCompare(sakuraName) == .orderedSame
+        }?.characterWindows[scope]?.frame
+    }
+
     /// OnOffscreen / OnOverlap（自ゴースト）と OnOtherOffscreen / OnOtherOverlap（全ゴースト横断）の
     /// 状態遷移を検出して GET で通知し、応答スクリプトを再生する（UKADOC: 4イベントとも GET、
     /// Reference0=現在状態 / Reference1=直前状態、区切りはバイト値1）。
     private func dispatchOverlapTransitions(security: ShioriSecurityContext) {
+        // SHIORI requests may unregister a ghost synchronously. Keep this
+        // tick's recipients stable, but revalidate each token before use.
+        let recipients = sessions.keys
+        func liveManager(_ token: UUID) -> GhostManager? {
+            guard let manager = sessions[token]?.ghostManager, !manager.didShutdown else { return nil }
+            return manager
+        }
+        // Reference3 may contain an ID from an external script. Keep that
+        // origin for both the SHIORI request and any script it returns.
+        func dispatch(_ id: EventID, params: [String: String], token: UUID) {
+            guard let session = sessions[token], let gm = liveManager(token) else { return }
+            let epoch = gm.moveEpoch
+            let external = gm.windowMoves.values.first { $0.security.level == "external" }
+            let source = external?.security ?? security
+            let script = session.dispatcher.sendGet(id: id, params: params, security: source)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !script.isEmpty else { return }
+            let context = Self.translationContext(eventID: id.rawValue, params: params, security: source)
+            DispatchQueue.main.async { [weak gm] in
+                guard let gm, gm.moveEpoch == epoch, liveManager(token) === gm else { return }
+                gm.runScript(script, translationContext: context)
+            }
+        }
         // 自ゴースト分: セッション毎に遷移検出（計算は既存の見切れ/重なり判定基盤を流用）
-        for (_, s) in sessions {
-            guard let gm = s.ghostManager else { continue }
+        for token in recipients {
+            guard let gm = liveManager(token) else { continue }
             for ev in gm.overlapTransitionEvents() {
-                let script = s.dispatcher.sendGet(id: ev.id, params: ev.params, security: security)
-                let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    let context = Self.translationContext(eventID: ev.id.rawValue, params: ev.params, security: security)
-                    DispatchQueue.main.async { gm.runScript(trimmed, translationContext: context) }
-                }
+                dispatch(ev.id, params: ev.params, token: token)
             }
         }
 
         // 全ゴースト横断分（"Sakura名/ID" 表記、自分自身の情報も含む）
         var labeled: [(label: String, frame: CGRect, screenVisible: CGRect)] = []
-        for (_, s) in sessions {
-            guard let gm = s.ghostManager else { continue }
-            let name = gm.ghostConfig?.name ?? gm.ghostURL.lastPathComponent
+        var moving: [(label: String, event: String, owner: ObjectIdentifier)] = []
+        for token in recipients {
+            guard let gm = liveManager(token) else { continue }
+            let name = gm.ghostConfig?.sakuraName ?? gm.ghostURL.lastPathComponent
+            for (scope, event) in gm.movingScopeIDs {
+                moving.append(("\(name)/\(scope)", event, ObjectIdentifier(gm)))
+            }
             for f in gm.characterFrameList() {
                 labeled.append(("\(name)/\(f.scope)", f.frame, f.screenVisible))
             }
@@ -1329,22 +1405,23 @@ final class EventBridge {
         lastOtherOverlapRef0 = otherOverlap
 
         guard !otherEvents.isEmpty else { return }
-        for (_, s) in sessions {
-            guard let gm = s.ghostManager else { continue }
-            for ev in otherEvents {
-                let script = s.dispatcher.sendGet(id: ev.id, params: ev.params, security: security)
-                let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    let context = Self.translationContext(eventID: ev.id.rawValue, params: ev.params, security: security)
-                    DispatchQueue.main.async { gm.runScript(trimmed, translationContext: context) }
-                }
+        moving.sort { $0.label < $1.label }
+        for token in recipients {
+            guard let gm = liveManager(token) else { continue }
+            let visibleMoves = moving.map { (label: $0.label, event: $0.owner == ObjectIdentifier(gm) ? $0.event : "") }
+            for ev in otherEvents where gm.allowsOverlapEvent(ev.id) {
+                let params = GhostManager.overlapReferences(
+                    current: ev.params["Reference0"] ?? "", previous: ev.params["Reference1"] ?? "",
+                    pairs: ev.id == .OnOtherOverlap, moving: visibleMoves
+                )
+                dispatch(ev.id, params: params, token: token)
             }
         }
     }
 
     // Immediately broadcast a custom NOTIFY to all registered sessions (bypassing queue)
     private func broadcastNotifyCustomImmediate(eventName: String, params: [String:String], ignoreResponseScript: Bool, security: ShioriSecurityContext = .local) {
-        for (_, s) in sessions {
+        for (_, s) in sessions where s.ghostManager != nil {
             s.dispatcher.sendNotifyCustom(eventName: eventName, params: params, ignoreResponseScript: ignoreResponseScript, security: security)
         }
     }
@@ -1353,14 +1430,13 @@ final class EventBridge {
     @discardableResult
     private func broadcastGetCustomImmediate(eventName: String, params: [String:String], security: ShioriSecurityContext = .local) -> Bool {
         var producedScript = false
-        for (_, s) in sessions {
+        for (_, s) in sessions where s.ghostManager != nil {
             let script = s.dispatcher.sendGetCustom(eventName: eventName, params: params, security: security)
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 producedScript = true
-                let gm = s.ghostManager
                 let context = Self.translationContext(eventID: eventName, params: params, security: security)
-                DispatchQueue.main.async { gm?.runScript(trimmed, translationContext: context) }
+                s.playLater(trimmed, context: context)
             }
         }
         return producedScript
@@ -1388,17 +1464,22 @@ struct ShioriEvent {
     let ignoreResponseScript: Bool
     /// 発生源のセキュリティ文脈
     let security: ShioriSecurityContext
+    /// AppKit input is local to its originating window. Two ghosts can have
+    /// identically named scope 0 windows. Never put this identity on the wire.
+    let inputWindow: NSWindow?
 
     init(id: EventID,
          params: [String:String],
          delivery: ShioriEventDelivery = .get,
          ignoreResponseScript: Bool = false,
-         security: ShioriSecurityContext = .local) {
+         security: ShioriSecurityContext = .local,
+         inputWindow: NSWindow? = nil) {
         self.id = id
         self.params = params
         self.delivery = delivery
         self.ignoreResponseScript = ignoreResponseScript
         self.security = security
+        self.inputWindow = inputWindow
     }
 }
 
@@ -1432,10 +1513,7 @@ final class ShioriDispatcher {
     func useYaya(_ adapter: YayaAdapter?) { self.shioriRuntime = adapter }
 
     private func requestHeaders(security: ShioriSecurityContext) -> [String: String] {
-        var headers = security.shioriHeaders()
-        let flags = ghostManager?.shioriStatusFlags() ?? []
-        if !flags.isEmpty { headers["Status"] = flags.joined(separator: ",") }
-        return headers
+        security.shioriHeaders(status: ghostManager?.shioriStatusFlags() ?? [])
     }
 
     /// ゴースト辞書エントリの生スクリプトを GET で取得する（SSP `SPGhost::GetScript` 互換）。
@@ -1457,8 +1535,19 @@ final class ShioriDispatcher {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
-    /// イベント ID とパラメータからリクエスト文字列を組み立てる
-    private func buildRequest(method: String, id: String, params: [String:String]) -> String {
+
+    /// デバッグログ専用。原文を含む Reference が大きい場合、複製・ファイル出力を避ける。
+    /// 実際の送信には orderedRefs を使うため、SHIORI に届く本文は切り詰めない。
+    static func requestLog(method: String, id: String, params: [String:String]) -> String {
+        let event = id.utf8.count <= 256 ? id : "<long ID>"
+        var remaining = 4096 - id.utf8.count
+        for (key, value) in params {
+            remaining -= key.utf8.count + value.utf8.count + 4
+            if remaining < 0 { break }
+        }
+        if remaining < 0 {
+            return "\(method) SHIORI/3.0 ID: \(event) [omitted \(params.count) fields, over 4 KiB]"
+        }
         var lines = [
             "\(method) SHIORI/3.0",
             "Charset: UTF-8",
@@ -1507,48 +1596,76 @@ final class ShioriDispatcher {
         return (0...maxIndex).map { byIndex[$0] ?? "" }
     }
 
+    /// A shell publishes its entire dress-up catalogue in one event. Under
+    /// emulation, unpacking hundreds of records in a second dictionary can
+    /// exceed the ordinary timeout and terminate the guest before OnShellChanged.
+    private func eventTimeout(_ id: String, security: ShioriSecurityContext, standard: TimeInterval) -> TimeInterval {
+        guard id == EventID.OnNotifyDressupInfo.rawValue, security.level == "local",
+              let windows = shioriRuntime as? WindowsShioriRuntime,
+              let timeout = windows.deferredScriptTimeout else { return standard }
+        return timeout
+    }
+
     /// BridgeToSHIORI 経由で SHIORI モジュールへ NOTIFY を送出する
     /// - Parameter ignoreResponseScript: true の場合、返値スクリプトを再生しない（cantalk=0 の時刻系イベント等）
     func sendNotify(id: EventID, params: [String:String], ignoreResponseScript: Bool = false, security: ShioriSecurityContext = .local) {
-        let req = buildRequest(method: "NOTIFY", id: id.rawValue, params: params)
         let refs = orderedRefs(from: params)
         var script: String = ""
 
         let hdrs = requestHeaders(security: security)
         if let runtime = shioriRuntime {
-            if let res = runtime.request(method: "NOTIFY", id: id.rawValue, headers: hdrs, refs: refs, timeout: 2.0), res.ok, let val = res.value {
-                script = val
+            let response: ShioriRuntimeResponse?
+            if security.level == "local", let windows = runtime as? WindowsShioriRuntime,
+               windows.supportsShellOffsets, let manager = ghostManager, manager.shioriRuntime === windows,
+               let offsets = WindowsShellOffsets(id: id, references: refs, settings: manager.shellBalloonSettings) {
+                response = windows.notify(id: id, headers: hdrs, shell: offsets)
+                if response?.ok == true, manager.shioriRuntime === windows {
+                    manager.shellBalloonSettings.merge(offsets.edits) { _, edited in edited }
+                }
+            } else {
+                let timeout = eventTimeout(id.rawValue, security: security, standard: 2)
+                response = runtime.request(method: "NOTIFY", id: id.rawValue, headers: hdrs, refs: refs, timeout: timeout)
+            }
+            if let res = response, res.ok {
+                if security.level == "local", ghostManager?.shioriRuntime === runtime {
+                    ghostManager?.initializeKeyboardGamepad(res)
+                }
+                script = res.value ?? ""
             }
         } else {
             script = BridgeToSHIORI.handle(event: id.rawValue, references: refs, headers: hdrs)
         }
-        Log.debug("[Ourin] NOTIFY built:\n\(req)")
+        Log.debug("[Ourin] NOTIFY built:\n\(Self.requestLog(method: "NOTIFY", id: id.rawValue, params: params))")
         if ignoreResponseScript { return }
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty && !ShioriDispatcher.notifyReturnIgnored.contains(id.rawValue) {
             let context = ScriptTranslationContext(eventID: id.rawValue, references: refs,
                                                    securityLevel: security.level, securityOrigin: security.origin)
             DispatchQueue.main.async {
-                self.ghostManager?.runNotifyScript(trimmed, translationContext: context)
+                guard let manager = self.ghostManager, !manager.didShutdown else { return }
+                manager.runNotifyScript(trimmed, translationContext: context)
             }
         }
     }
 
     /// BridgeToSHIORI 経由で SHIORI モジュールへカスタム名の NOTIFY を送出する（\![raise,...]用）
     func sendNotifyCustom(eventName: String, params: [String:String], ignoreResponseScript: Bool = false, security: ShioriSecurityContext = .local) {
-        let req = buildRequest(method: "NOTIFY", id: eventName, params: params)
         let refs = orderedRefs(from: params)
         var script: String = ""
 
         let hdrs = requestHeaders(security: security)
         if let runtime = shioriRuntime {
-            if let res = runtime.request(method: "NOTIFY", id: eventName, headers: hdrs, refs: refs, timeout: 2.0), res.ok, let val = res.value {
-                script = val
+            let timeout = eventTimeout(eventName, security: security, standard: 2)
+            if let res = runtime.request(method: "NOTIFY", id: eventName, headers: hdrs, refs: refs, timeout: timeout), res.ok {
+                if security.level == "local", ghostManager?.shioriRuntime === runtime {
+                    ghostManager?.initializeKeyboardGamepad(res)
+                }
+                script = res.value ?? ""
             }
         } else {
             script = BridgeToSHIORI.handle(event: eventName, references: refs, headers: hdrs)
         }
-        Log.debug("[Ourin] Custom NOTIFY built:\n\(req)")
+        Log.debug("[Ourin] Custom NOTIFY built:\n\(Self.requestLog(method: "NOTIFY", id: eventName, params: params))")
         if ignoreResponseScript {
             return
         }
@@ -1557,42 +1674,44 @@ final class ShioriDispatcher {
             let context = ScriptTranslationContext(eventID: eventName, references: refs,
                                                    securityLevel: security.level, securityOrigin: security.origin)
             DispatchQueue.main.async {
-                self.ghostManager?.runNotifyScript(trimmed, translationContext: context)
+                guard let manager = self.ghostManager, !manager.didShutdown else { return }
+                manager.runNotifyScript(trimmed, translationContext: context)
             }
         }
     }
 
     /// BridgeToSHIORI 経由でカスタム名の GET を送出し応答を返す（PLUGIN/2.0 Event 応答用）
     func sendGetCustom(eventName: String, params: [String:String], security: ShioriSecurityContext = .local) -> String {
-        let req = buildRequest(method: "GET", id: eventName, params: params)
         let refs = orderedRefs(from: params)
         let hdrs = requestHeaders(security: security)
         var res = ""
         if let runtime = shioriRuntime {
-            if let r = runtime.request(method: "GET", id: eventName, headers: hdrs, refs: refs, timeout: 3.0), r.ok, let val = r.value {
+            let timeout = eventTimeout(eventName, security: security, standard: 3)
+            if let r = runtime.request(method: "GET", id: eventName, headers: hdrs, refs: refs, timeout: timeout), r.ok, let val = r.value {
                 res = val
             }
         } else {
             res = BridgeToSHIORI.handle(event: eventName, references: refs, headers: hdrs)
         }
-        Log.debug("[Ourin] Custom GET built:\n\(req)")
+        Log.debug("[Ourin] Custom GET built:\n\(Self.requestLog(method: "GET", id: eventName, params: params))")
         return res
     }
 
     /// BridgeToSHIORI 経由で SHIORI モジュールへ GET を送出し応答を返す
     func sendGet(id: EventID, params: [String:String], security: ShioriSecurityContext = .local) -> String {
-        let req = buildRequest(method: "GET", id: id.rawValue, params: params)
+        guard let reply = getReply(id: id, params: params, security: security), reply.ok else { return "" }
+        return reply.value ?? ""
+    }
+
+    fileprivate func getReply(id: EventID, params: [String:String], security: ShioriSecurityContext) -> ShioriRuntimeResponse? {
         let refs = orderedRefs(from: params)
         let hdrs = requestHeaders(security: security)
-        var res = ""
+        defer { Log.debug("[Ourin] GET built:\n\(Self.requestLog(method: "GET", id: id.rawValue, params: params))") }
         if let runtime = shioriRuntime {
-            if let r = runtime.request(method: "GET", id: id.rawValue, headers: hdrs, refs: refs, timeout: 3.0), r.ok, let val = r.value {
-                res = val
-            }
-        } else {
-            res = BridgeToSHIORI.handle(event: id.rawValue, references: refs, headers: hdrs)
+            let timeout = eventTimeout(id.rawValue, security: security, standard: 3)
+            return runtime.request(method: "GET", id: id.rawValue, headers: hdrs, refs: refs, timeout: timeout)
         }
-        Log.debug("[Ourin] GET built:\n\(req)")
-        return res
+        let value = BridgeToSHIORI.handle(event: id.rawValue, references: refs, headers: hdrs)
+        return .init(ok: true, status: value.isEmpty ? 204 : 200, value: value)
     }
 }

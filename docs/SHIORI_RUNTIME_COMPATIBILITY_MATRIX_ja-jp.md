@@ -1,6 +1,6 @@
 # SHIORIランタイム互換性マトリクス
 
-**更新日:** 2026-12-06
+**更新日:** 2026-12-13
 **位置付け:** SHIORIランタイム選択・ロード・障害隔離の正本。仕様語彙はUKADOC SHIORI/3.0およびghost `descript.txt`に従う。
 
 ## 状態定義
@@ -9,6 +9,13 @@
 - **自動試験**: 実バイナリまたは注入可能なfixtureで継続検証済み
 - **実ゴースト**: 配布ゴーストで起動・会話・終了を確認済み
 - **隔離**: ハング/クラッシュがOurin本体へ波及しない
+
+## 2026-12-13 開発版での追加確認
+
+- **追加の栞 21 種**　[CPU 別の構成](SHIORI_ENGINE_PLUGINS_ja-jp.md#cpu-別の構成)を用意した。14 種は Universal 2、D.N.Proxy・Kanahebi・Rosalind はプロセスの CPU に合わせて同梱の .NET ホストを選択する。MiyoJS・SanaJK・Sana・phiori は同梱の Node.js・Ruby・Python を切り替える。
+- **Crave The Grave（Haine）v1.5.3**　[専用の栞](../engines/haine/README.md)をローカルでビルドし、`haine.plugin` を導入する。起動時に `haine.dll` の SHA-256 を照合し、同じ版の Rust 実装を SHIOLINK 子プロセスで実行する。arm64 で初回トーク、保存・再起動、頭のダブルクリックと「話の続き」の選択を確認した。[試験範囲と制限](COMPATIBILITY_CURRENT_ja-jp.md)
+- **里々から YAYA の SAORI を呼ぶ作品**　「ロスト・ユー・サムウェア」の単体 NAR で内蔵エンジン同士の呼び出しと、初回設定、メニュー、終了・再起動を確認。ゴーストの DLL を実行する許可は不要。詳細は[配布物ごとの確認記録](COMPATIBILITY_CURRENT_ja-jp.md)を参照。
+- **Windows DLL**　別プロセスの実行部で、選択式の確認画面と、同じフォルダかその下にある同じ CPU 向けの依存 DLL を扱う。ネイティブ DLL の未バインドの RVA 形式の遅延インポートは起動時に解決する。IL 専用の .NET モジュールは一部の静的メソッドと命令に限る。明示的に許可した署名なしの補助 DLL から公開静的メソッドを直接呼ぶ例を確認した。対応する `MessageBox.Show` は専用の表示許可がある場合に限り macOS の確認画面へ渡す。各機能の明示許可と[対応する形式](../engines/windows-dll/README.md)を確認する。D.N.Proxy などの追加エンジンにはそれぞれ別の動作条件がある。
 
 ## 2026-12-02 開発版の確認
 
@@ -23,7 +30,9 @@ KAGARIではConnect6、オセロ、五目並べ、コリドール、バックギ
 | 対象 | 選択規則 | 実装 | 自動試験 | 実ゴースト | 隔離 | 備考 |
 |---|---|---:|---:|---:|---:|---|
 | YAYA | `yaya.dll`, `libyaya.*`, `yaya_core` | 済 | 済 | Emily4回帰あり | 済 | helper障害時は終了し、次要求前にロード文脈を復元 |
-| 里々 | `satori.dll`, `satoriya.dll`, `satori_core` | 済 | 実辞書＋外部SAORI fixture | `9-1`で済 | 済 | 固定版SATORIをUniversal 2 helperとして同梱 |
+| 里々 | `satori.dll`, `satoriya.dll`, `satori_core` | 済 | 実辞書＋外部SAORI fixture | `9-1`、ロスト・ユー・サムウェアで確認 | 済 | 固定版SATORIをUniversal 2 helperとして同梱 |
+| 華和梨 | macOS 13 以降で `kawari.dll`、`kosui.dll`、華和梨の設定がある `shiori.dll` | 済 | 済 | ikaga の起動 | Native XPC | 追加の栞を選択していないときに同梱ライブラリで辞書を読む |
+| Windows DLL（実験版） | 設定でパス・用途・ハッシュを許可した x86 / x64 の栞。既定は内蔵の栞を優先 | 済 | 実 DLL＋自作 DLL | YAYA 3 件、里々 1 件で初回・通常起動、終了と専用セーブの再読込 | 別プロセス | Wine 不要。`ourin-dll-emulator` 同梱版が対象。辞書も個別に許可し、専用保存は任意。[制限と旧 Wine 構成](../engines/windows-dll/README.md) |
 | Native Bundle | その他の`*.bundle/*.plugin` | 済 | Fake loader | 未 | 既定で済 | XPC Service内でC ABIをロード。明示的inprocess設定時のみ直接ロード |
 | Native Dylib | その他の`*.dll/*.dylib/*.so` | 済 | Loader単体＋embedded XPC | 未 | 既定で済 | macOSではWindows DLLを除外し、XPC Service内で代替moduleをロード |
 | Native XPC | 既定。`OURIN_SHIORI_ISOLATION_MODE=inprocess`でのみ無効 | 済 | 実fixtureの別PID往復 | 未 | 済 | 接続単位session、load/request/unload、5秒watchdog |

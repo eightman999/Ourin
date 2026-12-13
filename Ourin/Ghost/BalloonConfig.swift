@@ -95,7 +95,7 @@ struct BalloonConfig {
     var onlineMarkerFilename: String = "online"
     var onlineMarkerInterval: TimeInterval = 0.5
 
-    static func load(from path: String) -> BalloonConfig? {
+    static func load(from path: String, overrides: [String: String] = [:]) -> BalloonConfig? {
         // Honor the descriptor's declaration before legacy encoding fallback.
         // UTF-8 Japanese can also be valid Shift_JIS bytes, so trying SJIS first
         // can silently corrupt names used to select an installed balloon.
@@ -133,6 +133,8 @@ struct BalloonConfig {
                 config[key] = value
             }
         }
+
+        config.merge(overrides) { _, surface in surface }
 
         // Helper functions
         func getInt(_ key: String, default defaultValue: Int = 0) -> Int {
@@ -237,6 +239,29 @@ class BalloonImageLoader {
     let balloonPath: String
     private var imageCache: [String: NSImage] = [:]
 
+    private var surfaceConfigs: [String: BalloonConfig] = [:]
+    private var missingConfigs: Set<String> = []
+
+    /// The surface file belongs only to the image actually used (including scope fallback).
+    func surfaceConfig(index: Int, type: String, base: BalloonConfig?) -> BalloonConfig? {
+        guard let base, index >= 0, ["s", "k", "d", "c"].contains(type) else { return base }
+        let name = "balloon\(type)\(index)s.txt"
+        if let cached = surfaceConfigs[name] { return cached }
+        if missingConfigs.contains(name) { return base }
+        let root = URL(fileURLWithPath: balloonPath, isDirectory: true)
+        let file = root.appendingPathComponent(name)
+        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let overrides = try? DescriptorLoader.parse(file: file),
+              let merged = BalloonConfig.load(from: root.appendingPathComponent("descript.txt").path,
+                                              overrides: overrides) else {
+            missingConfigs.insert(name)
+            return base
+        }
+        surfaceConfigs[name] = merged
+        return merged
+    }
+
     init(balloonPath: String) {
         self.balloonPath = balloonPath
     }
@@ -280,7 +305,7 @@ class BalloonImageLoader {
             NSLog("[BalloonImageLoader] Loaded \(filename) with PNA transparency")
         } else {
             // @2x/@3x バリアントがあれば高解像度 rep を取り込む（Retina 対応）
-            image = RetinaImageLoader.image(contentsOfFile: imagePath)
+            image = RetinaImageLoader.image(contentsOfFile: imagePath).map { RetinaImageLoader.applyingLegacyTransparency(to: $0) }
         }
 
         if let image = image {

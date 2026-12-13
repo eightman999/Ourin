@@ -32,10 +32,23 @@ def copy_tree(source, destination, ignored=()):
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.dSYM', '*.o', '*.a', *ignored))
 
 
-def launcher(path, body):
+def launcher(path, body, portable=False):
+    runtime = ''
+    if portable:
+        # uname follows the running process, including a translated shell.
+        runtime = (
+            'cpu="$(/usr/bin/uname -m)"\n'
+            'case "$cpu" in\n'
+            '  arm64) OURIN_RUNTIME="$OURIN_ENGINE_DIR/runtime/osx-arm64" ;;\n'
+            '  x86_64) OURIN_RUNTIME="$OURIN_ENGINE_DIR/runtime/osx-x64" ;;\n'
+            '  *) exit 1 ;;\n'
+            'esac\n'
+        )
+        body = body.replace('$OURIN_ENGINE_DIR/runtime', '$OURIN_RUNTIME')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('#!/bin/sh\nset -eu\nOURIN_ENGINE_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"\n'
-                    'if [ "${OURIN_VERIFY_DYLD:-}" = 1 ]; then export DYLD_PRINT_LIBRARIES=1; fi\n' + body)
+                    + runtime + 'if [ "${OURIN_VERIFY_DYLD:-}" = 1 ]; then export DYLD_PRINT_LIBRARIES=1; fi\n' + body)
+    run(['/bin/sh', '-n', path])
     path.chmod(0o755)
 
 
@@ -172,6 +185,8 @@ def main():
     parser.add_argument('--ruby', type=Path, default=Path('/opt/homebrew/bin/ruby'))
     parser.add_argument('--python', type=Path, default=Path('/opt/homebrew/bin/python3.14'))
     parser.add_argument('--cache', type=Path, default=ROOT / 'build/deps/script-engines')
+    parser.add_argument('--portable-archives', type=Path,
+                        help='Assemble arm64 and x86_64 runtimes from the six pinned archives')
     args = parser.parse_args()
     destination = args.destination.resolve()
     destination.mkdir(parents=True, exist_ok=True)
@@ -182,9 +197,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ourin-script-engines-', dir=destination.parent) as temp:
         work = Path(temp)
         runtimes = work / 'script-runtimes'
-        prepare_node(args.node, runtimes)
-        prepare_python(args.python, runtimes)
-        prepare_ruby(args.ruby, runtimes)
+        portable = args.portable_archives is not None
+        if portable:
+            import portable_script_runtimes as bundled
+            bundled.prepare(args.portable_archives.resolve(), runtimes)
+            platform_info = bundled.platform_info
+        else:
+            prepare_node(args.node, runtimes)
+            prepare_python(args.python, runtimes)
+            prepare_ruby(args.ruby, runtimes)
+            platform_info = runtime_platform
         for name in ('miyojs', 'sanajk', 'sana', 'phiori'):
             (work / name).mkdir()
         for name in ('miyojs', 'sanajk'):
@@ -192,31 +214,40 @@ def main():
             copy_tree(products / 'node_modules', npm / 'node_modules')
             copy_tree(products / 'licenses', npm / 'licenses')
             shutil.copyfile(HERE / 'miyojs/package-lock.json', npm / 'package-lock.json')
-            shutil.copyfile(products / 'BUILD.json', npm / 'BUILD.json')
-            copy_tree(runtimes / 'node', work / name / 'runtime')
-        copy_tree(runtimes / 'python', work / 'phiori/runtime')
-        copy_tree(runtimes / 'ruby', work / 'sana/runtime')
+            metadata = json.loads((products / 'BUILD.json').read_text())
+            # Do not copy the build machine's absolute Node path to the package.
+            metadata.pop('node', None)
+            if portable:
+                metadata['build_node_version'] = metadata['node_version']
+                metadata['node_version'] = bundled.VERSIONS['node']
+            (npm / 'BUILD.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + '\n')
+        copy_runtime = shutil.copytree if portable else copy_tree
+        for engine, runtime in [('miyojs', 'node'), ('sanajk', 'node'), ('phiori', 'python'), ('sana', 'ruby')]:
+            copy_runtime(runtimes / runtime, work / engine / 'runtime')
         launcher(work / 'miyojs/bin/miyojs',
             'exec "$OURIN_ENGINE_DIR/runtime/bin/node" --no-addons '
-            '"$OURIN_ENGINE_DIR/host.js" "$@"\n')
+            '"$OURIN_ENGINE_DIR/host.js" "$@"\n', portable)
         shutil.copyfile(HERE / 'miyojs/host.js', work / 'miyojs/host.js')
         shutil.copyfile(HERE / 'miyojs/entry-selection.js', work / 'miyojs/entry-selection.js')
         launcher(work / 'sanajk/bin/sanajk',
             'export NODE_PATH="$OURIN_ENGINE_DIR/packages/node_modules"\n'
-            'exec "$OURIN_ENGINE_DIR/runtime/bin/node" "$OURIN_ENGINE_DIR/entry.js" "$@"\n')
+            'exec "$OURIN_ENGINE_DIR/runtime/bin/node" "$OURIN_ENGINE_DIR/entry.js" "$@"\n', portable)
         shutil.copyfile(HERE / 'miyojs/sanajk-entry.js', work / 'sanajk/entry.js')
         shutil.copyfile(HERE / 'miyojs/entry-selection.js', work / 'sanajk/entry-selection.js')
         gem_dirs = prepare_gems(work / 'sana', cache / 'gems')
         ruby_paths = ':'.join('$OURIN_ENGINE_DIR/gems/' + d.name + '/lib' for d in gem_dirs)
-        ruby_library = Path(run([args.ruby, '-rrbconfig', '-e', 'puts RbConfig::CONFIG["rubylibdir"]'])).name
-        ruby_arch = Path(run([args.ruby, '-rrbconfig', '-e', 'puts RbConfig::CONFIG["rubyarchdir"]'])).name
+        if portable:
+            ruby_library, ruby_arch = '4.0.0', '$cpu-darwin20'
+        else:
+            ruby_library = Path(run([args.ruby, '-rrbconfig', '-e', 'puts RbConfig::CONFIG["rubylibdir"]'])).name
+            ruby_arch = Path(run([args.ruby, '-rrbconfig', '-e', 'puts RbConfig::CONFIG["rubyarchdir"]'])).name
         ruby_paths += ':$OURIN_ENGINE_DIR/runtime/lib/ruby/' + ruby_library
         ruby_paths += ':$OURIN_ENGINE_DIR/runtime/lib/ruby/' + ruby_library + '/' + ruby_arch
         # RUBYLIB and GEM_PATH explicitly isolate the app from user-installed gems.
         launcher(work / 'sana/bin/sana',
             'export GEM_HOME="$OURIN_ENGINE_DIR/gems" GEM_PATH="$OURIN_ENGINE_DIR/gems"\n'
             'export RUBYLIB="' + ruby_paths + '"\n'
-            'exec "$OURIN_ENGINE_DIR/runtime/bin/ruby" --disable-gems -r "$OURIN_ENGINE_DIR/io.rb" "$OURIN_ENGINE_DIR/entry.rb" "$@"\n')
+            'exec "$OURIN_ENGINE_DIR/runtime/bin/ruby" --disable-gems -r "$OURIN_ENGINE_DIR/io.rb" "$OURIN_ENGINE_DIR/entry.rb" "$@"\n', portable)
         shutil.copyfile(HERE / 'miyojs/sana-entry.rb', work / 'sana/entry.rb')
         (work / 'sana/io.rb').write_text(
             '$LOAD_PATH.replace(ENV.fetch("RUBYLIB").split(File::PATH_SEPARATOR))\n'
@@ -228,10 +259,16 @@ def main():
         shutil.copyfile(phiori_products / 'phiori-shiolink.py', work / 'phiori/host.py')
         for name in ('upstream-LICENSE.MIT.txt', 'upstream-LICENSE.LGPL3.txt', 'upstream-COPYING.txt', 'UPSTREAM.json'):
             shutil.copyfile(phiori_products / name, work / 'phiori' / name)
+        if portable:
+            upstream = work / 'phiori/UPSTREAM.json'
+            pin = json.loads(upstream.read_text())
+            pin['build_python_version'] = pin['python_version']
+            pin['python_version'] = bundled.VERSIONS['python3']
+            upstream.write_text(json.dumps(pin, indent=2) + '\n')
         launcher(work / 'phiori/bin/phiori',
-            'export PYTHONHOME="$OURIN_ENGINE_DIR/runtime" PYTHONNOUSERSITE=1\n'
+            'export PYTHONHOME="$OURIN_ENGINE_DIR/runtime" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1\n'
             'export PYTHONPATH="$OURIN_ENGINE_DIR/python"\n'
-            'exec "$OURIN_ENGINE_DIR/runtime/bin/python3" -u "$OURIN_ENGINE_DIR/host.py"\n')
+            'exec "$OURIN_ENGINE_DIR/runtime/bin/python3" -u "$OURIN_ENGINE_DIR/host.py"\n', portable)
         for name in ('miyojs', 'sanajk', 'sana', 'phiori'):
             target = destination / name
             if target.exists():
@@ -255,7 +292,7 @@ def main():
     ]
     for entry in manifest:
         entry.setdefault('launchTimeout', 30)
-        entry.update(runtime_platform(destination / entry['id'] / 'runtime'))
+        entry.update(platform_info(destination / entry['id'] / 'runtime'))
     (destination / 'script-engines-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print('Embedded script SHIORI engines and runtimes: ' + str(destination))
 

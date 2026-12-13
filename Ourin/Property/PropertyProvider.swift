@@ -20,6 +20,14 @@ extension PropertyProvider {
 
 /// Parses the selector in `prefix(identifier).property`. Names preserve case.
 enum PropertyAccess {
+    /// Only inspect a package directory from the local catalogue, never a selector
+    /// or a runtime homeurl returned by SHIORI. Ignore the synthetic default ghost.
+    static func identity(at path: String, ghost: Bool = false) -> UkagakaPackageIdentity? {
+        guard path.hasPrefix("/") else { return nil }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        return UkagakaPackageIdentity(directory: ghost ? root.appendingPathComponent("ghost/master") : root)
+    }
+
     private static func parts(_ key: String, prefix: String, requiresDot: Bool) -> (Substring, Substring)? {
         let opening = prefix + "("
         guard key.hasPrefix(opening) else { return nil }

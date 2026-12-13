@@ -60,12 +60,7 @@ struct ModernDevToolsCommands: Commands {
     
     private func reloadDevTools() {
         ResourceBridge.shared.invalidateAll()
-        if let appDelegate = AppDelegate.resolve() {
-            appDelegate.pluginRegistry?.unloadAll()
-            appDelegate.pluginRegistry?.discoverAndLoad()
-        }
-        
-        NotificationCenter.default.post(name: .devToolsReload, object: nil)
+        reloadPlugins()
     }
     
     
@@ -78,10 +73,7 @@ struct ModernDevToolsCommands: Commands {
     }
     
     private func reloadPlugins() {
-        if let appDelegate = AppDelegate.resolve() {
-            appDelegate.pluginRegistry?.unloadAll()
-            appDelegate.pluginRegistry?.discoverAndLoad()
-        }
+        AppDelegate.resolve()?.reloadPlugins()
     }
     
     private func restartExternalServers() {

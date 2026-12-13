@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "FillDesktopSaori.hpp"
+#include "HostSaori.hpp"
 
 extern "C" int satori_load(char* data, long length);
 extern "C" int satori_unload(int id);
@@ -26,6 +27,51 @@ using json = nlohmann::json;
 int runtimeId = 0;
 std::string runtimeProtocolVersion = "SHIORI/3.0";
 bool escapeUnknown = false;
+
+int protocolOutput = -1;
+
+bool writeMessage(const json& message) {
+    const std::string wire = message.dump() + '\n';
+    size_t written = 0;
+    while (written < wire.size()) {
+        const ssize_t count = write(protocolOutput, wire.data() + written, wire.size() - written);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        written += static_cast<size_t>(count);
+    }
+    return true;
+}
+
+// Only the owning host can opt into nested callbacks, so plain JSONL clients
+// still receive exactly one reply per command. Never send a path to dlopen().
+int callHostSaori(const std::string& operation, const std::string& module,
+                  const host_saori::Arguments& arguments, bool local, std::string& result,
+                  host_saori::Arguments& values) {
+    if (std::cin.eof() || arguments.size() > 1024) return 400;
+    try {
+        json args = json::array();
+        for (const auto& arg : arguments) args.push_back(SJIStoUTF8(arg));
+        if (!writeMessage({{"host_op", "saori"}, {"operation", operation},
+                           {"module", SJIStoUTF8(module)}, {"local", local}, {"arguments", args}})) return 500;
+        std::string line;
+        if (!std::getline(std::cin, line)) return 500;
+        const json response = json::parse(line);
+        const auto status = response.value("status", 500);
+        if (status == 200) {
+            result = UTF8toSJIS(response.value("result", ""));
+            if (response.contains("values")) {
+                for (const auto& value : response.at("values")) {
+                    values.push_back(UTF8toSJIS(value.get<std::string>()));
+                }
+            }
+        }
+        return status;
+    } catch (const std::exception&) {
+        result.clear();
+        values.clear();
+        return 500;
+    }
+}
 
 void configureSaoriSearchPath(const json& request) {
     if (!request.contains("saori_paths") || !request["saori_paths"].is_array()) {
@@ -183,6 +229,7 @@ json loadRuntime(const json& request) {
     }
     escapeUnknown = request.value("escape_unknown", false);
     configureSaoriSearchPath(request);
+    host_saori::exchange = request.value("host_saori", false) ? callHostSaori : nullptr;
     runtimeId = satori_load(input, static_cast<long>(root.size()));
     if (runtimeId <= 0) {
         runtimeId = 0;
@@ -227,7 +274,7 @@ json dispatch(const json& request) {
 int main() {
     // SATORI and its plug-ins may write diagnostics to stdout (including
     // CP932 dictionary candidates). Keep that output off the JSONL transport.
-    const int protocolOutput = dup(STDOUT_FILENO);
+    protocolOutput = dup(STDOUT_FILENO);
     if (protocolOutput < 0) return EXIT_FAILURE;
     if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0) {
         close(protocolOutput);
@@ -250,18 +297,12 @@ int main() {
         } catch (const std::exception& error) {
             response = {{"ok", false}, {"status", 500}, {"headers", json::object()}, {"value", error.what()}};
         }
-        const std::string wire = response.dump() + '\n';
-        size_t written = 0;
-        while (written < wire.size()) {
-            const ssize_t count = write(protocolOutput, wire.data() + written, wire.size() - written);
-            if (count < 0 && errno == EINTR) continue;
-            if (count <= 0) {
-                close(protocolOutput);
-                return EXIT_FAILURE;
-            }
-            written += static_cast<size_t>(count);
+        if (!writeMessage(response)) {
+            close(protocolOutput);
+            return EXIT_FAILURE;
         }
     }
+    host_saori::exchange = nullptr;
     if (runtimeId != 0) {
         satori_unload(runtimeId);
     }

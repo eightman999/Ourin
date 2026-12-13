@@ -14,11 +14,11 @@ import shutil
 import subprocess
 import sys
 
-from macho_bundle import is_macho, relocate_tree
+from macho_bundle import is_macho, minimum_os_version, relocate_tree
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-RUNTIME_VERSION = "10.0.12"
+RUNTIME_VERSION = "10.0.16"
 HOSTS = {
     "dnproxy": ("DnProxyHost", ["dnproxy.dll"], ["dnproxy.ini"], "redistributable"),
     "kanahebi": ("KanahebiHost", ["kanahebi.dll"], ["main.py"], "unconfirmed"),
@@ -90,39 +90,12 @@ def relocate_runtime_identities(products):
 def copy_notices(destination):
     source = HERE / "rosalind/licenses/dotnet"
     manifest = json.loads((source / "MANIFEST.json").read_text())
+    if manifest.get("runtime_version") != RUNTIME_VERSION:
+        raise ValueError("Runtime license notices do not match the pinned runtime")
     for name, expected in manifest["files"].items():
         if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
             raise ValueError("Pinned .NET license notice hash mismatch: " + name)
     shutil.copytree(source, destination / "DotNetRuntimeNotices", dirs_exist_ok=True)
-
-
-def minimum_os_version(directory):
-    """Return the highest macOS deployment target across all native code slices."""
-    versions = []
-    for binary in (path for path in directory.rglob("*") if is_macho(path)):
-        output = subprocess.check_output(["/usr/bin/otool", "-l", str(binary)], text=True)
-        command = None
-        binary_versions = []
-        for raw in output.splitlines():
-            fields = raw.split()
-            if fields[:2] == ["Load", "command"]:
-                command = None
-            elif len(fields) == 2 and fields[0] == "cmd":
-                command = fields[1]
-            elif command == "LC_BUILD_VERSION" and fields[:1] == ["platform"]:
-                if fields[1].upper() not in ("1", "MACOS"):
-                    raise ValueError("Non-macOS native runtime cannot be packaged: " + str(binary))
-            elif (command == "LC_BUILD_VERSION" and fields[:1] == ["minos"]
-                  or command == "LC_VERSION_MIN_MACOSX" and fields[:1] == ["version"]):
-                version = tuple(int(component) for component in fields[1].split("."))
-                binary_versions.append(version + (0,) * (3 - len(version)))
-        if not binary_versions:
-            raise ValueError("Native runtime has no macOS minimum-version declaration: " + str(binary))
-        versions.extend(binary_versions)
-    if not versions:
-        raise ValueError("No native runtime found while determining minimum macOS version")
-    major, minor, patch = max(versions)
-    return f"{major}.{minor}" + (f".{patch}" if patch else "")
 
 
 def main():

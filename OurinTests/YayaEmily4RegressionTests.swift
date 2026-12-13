@@ -576,11 +576,35 @@ struct YayaEmily4RegressionTests {
         #expect(value.contains("こんにちは"))
     }
 
-    /// CommunicateBox が生成する ECHO/1.0 配置を Emily4 の実辞書で検証する。
-    /// R1 の空要素を省略すると、Emily4 は種別を R2、本文を R3 として読めず、
-    /// OnCommunicate が入力を処理できない。
+    /// No wrapper dictionary. The SSP sample may leave OnCommunicate_User
+    /// undefined or disable ECHO. An identifier must never become dialog text.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OURIN_EMILY4_DIR"] != nil))
+    func emily4OriginalCommunicationDoesNotPrintTheHandlerName() throws {
+        let exe = try #require(Self.locateYayaCore())
+        let master = try #require(try Self.copyEmily4Master())
+        defer { try? FileManager.default.removeItem(at: master) }
+        let session = try YayaCoreSession(exe: exe)
+        defer { session.finish() }
+        try Self.loadEmily4(session: session, master: master)
+        for refs in [GhostManager.communicateBoxReferences(sentence: "こんにちは"),
+                     ["Guest", "", "ECHO/1.0", "こんにちは"]] {
+            let response = try #require(session.exchange([
+                "cmd": "request", "method": "GET", "id": "OnCommunicate", "ref": refs,
+                "headers": ["Charset": "UTF-8", "SecurityLevel": "local"]
+            ]))
+            let status = try #require(response["status"] as? Int)
+            let value = response["value"] as? String ?? ""
+            print("Emily4 original OnCommunicate refs=\(refs.count) status=\(status) characters=\(value.count)")
+            #expect(status == 200 || status == 204)
+            #expect(!value.contains("OnCommunicate_User") && value != "0")
+            if status == 204 { #expect(value.isEmpty) }
+        }
+    }
+
+    /// CommunicateBox の通常入力と SSTP の台本通信は別の分岐。
+    /// 後者だけが R2 に ECHO/1.0、R3 に台本を持つ。
     @Test
-    func emily4OnCommunicateReadsCommunicateBoxReference3() throws {
+    func emily4DistinguishesCommunicateBoxFromEchoExtension() throws {
         guard let exe = Self.locateYayaCore() else {
             print("[skip] yaya_core not found; skipping Emily4 regression test")
             return
@@ -591,11 +615,14 @@ struct YayaEmily4RegressionTests {
         }
         defer { try? FileManager.default.removeItem(at: master) }
 
-        // Emily4 の通常設定では台本コミュニケートを無効にしているため、
-        // Reference 配置の検証用に有効化関数だけを一時辞書で追加する。
+        // Emily4 の台本通信を試験中のみ有効化する。通常発話は同梱辞書の
+        // OnCommunicate_User 呼び出し先で Reference1 を返して経路を区別する。
         let wrapperDic = """
         台本コミュニケート有効 {
         1
+        }
+        OnCommunicate_User {
+        "local=%(reference[1])"
         }
         On_CommunicateReferenceProbe {
         "r0=%(reference[0])|r1=%(reference[1])|r2=%(reference[2])|r3=%(reference[3])"
@@ -610,22 +637,23 @@ struct YayaEmily4RegressionTests {
                             extraEntries: [["path": "_regression_communicate_wrapper.dic", "encoding": "UTF-8"]])
 
         let sentence = "こんにちは"
-        let response = session.exchange([
-            "cmd": "request", "method": "GET", "id": "OnCommunicate",
-            "ref": GhostManager.communicateBoxReferences(sentence: sentence),
-            "headers": ["Charset": "UTF-8", "SecurityLevel": "local"]
-        ])
-        let probe = session.exchange([
-            "cmd": "request", "method": "GET", "id": "On_CommunicateReferenceProbe",
-            "ref": GhostManager.communicateBoxReferences(sentence: sentence),
-            "headers": ["Charset": "UTF-8", "SecurityLevel": "local"]
-        ])
-        #expect(response?["ok"] as? Bool == true)
-        #expect(response?["status"] as? Int == 200)
-        #expect((response?["value"] as? String)?.isEmpty == false)
-        #expect(response?["value"] as? String != "0")
-        #expect(probe?["value"] as? String == "r0=user|r1=|r2=ECHO/1.0|r3=こんにちは",
-                "Unexpected parsed References: \(String(describing: probe))")
+        func request(_ refs: [String], id: String = "OnCommunicate") throws -> String {
+            let response = session.exchange([
+                "cmd": "request", "method": "GET", "id": id, "ref": refs,
+                "headers": ["Charset": "UTF-8", "SecurityLevel": "local"]
+            ])
+            #expect(response?["ok"] as? Bool == true)
+            #expect(response?["status"] as? Int == 200)
+            return try #require(response?["value"] as? String)
+        }
+        let local = GhostManager.communicateBoxReferences(sentence: sentence)
+        let echo = ["Guest", "", "ECHO/1.0", sentence]
+        let typed = try request(local)
+        #expect(typed.contains("local=こんにちは"))
+        let received = try request(echo)
+        #expect(received.contains(sentence) && !received.contains("local="))
+        let probe = try request(echo, id: "On_CommunicateReferenceProbe")
+        #expect(probe == "r0=Guest|r1=|r2=ECHO/1.0|r3=こんにちは")
     }
 
     /// 全33辞書が構文エラー無しでロードできることを回帰確認する

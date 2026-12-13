@@ -350,6 +350,14 @@ public struct SerikoSurfaceDefinition: Equatable {
     public let surfaceID: Int
     public var animations: [Int: SerikoParser.AnimationDefinition]
     public var elements: [SerikoElement] = []
+    var lowerAnimationIDsInFront = false
+
+    /// SERIKO places bind and timed animations in the same stack. Equal keys
+    /// preserve the original order of the patterns in a static bind.
+    func layerOrder(for id: Int) -> Int {
+        let key = min(max(id, 0), Int.max / 2)
+        return lowerAnimationIDsInFront ? -key : key
+    }
 
     /// Coordinates in the unscaled surface, measured from its top-left corner.
     public var basePositionX: Int? = nil
@@ -404,13 +412,50 @@ public enum SerikoParser {
 
         var currentSurfaceIDs: [Int] = []
         var inSurfaceBlock = false
+        var inDescript = false
+        var lowerIDsInFront = false
+        // 同じ範囲指定で新規に作る面は一度だけ解析し、配列・辞書の格納域を
+        // 共有する。後続の surface.append で変更した面だけがコピーされる。
+        var sharedSurfaceIDs: [Int] = []
+
+        func finishBlock() {
+            defer { sharedSurfaceIDs = [] }
+            guard let first = sharedSurfaceIDs.first, let source = result[first] else { return }
+            for id in sharedSurfaceIDs.dropFirst() {
+                result[id] = SerikoSurfaceDefinition(
+                    surfaceID: id, animations: source.animations, elements: source.elements,
+                    lowerAnimationIDsInFront: source.lowerAnimationIDsInFront,
+                    basePositionX: source.basePositionX, basePositionY: source.basePositionY,
+                    osuwariPositionX: source.osuwariPositionX, osuwariPositionY: source.osuwariPositionY
+                )
+            }
+        }
 
         for raw in lines {
             let line = stripComment(from: raw).trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty { continue }
 
-            if line.hasPrefix("surface"), line.contains("{") == false {
+            if line == "descript" || line == "descript{" || line == "descript {" {
+                inDescript = true
+                lowerIDsInFront = false
+                continue
+            }
+            if inDescript {
+                if line == "}" { inDescript = false }
+                let fields = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                if fields.count == 2, fields[0] == "animation-sort" { lowerIDsInFront = fields[1] == "ascend" }
+                continue
+            }
+            if line.hasPrefix("surface") {
+                finishBlock()
                 currentSurfaceIDs = parseSurfaceIDs(from: line)
+                inSurfaceBlock = line.hasSuffix("{")
+                if currentSurfaceIDs.count > 1 {
+                    sharedSurfaceIDs = currentSurfaceIDs.filter { result[$0] == nil }
+                    if let first = sharedSurfaceIDs.first {
+                        currentSurfaceIDs.removeAll { $0 != first && result[$0] == nil }
+                    }
+                }
                 continue
             }
             if line == "{", !currentSurfaceIDs.isEmpty {
@@ -418,6 +463,7 @@ public enum SerikoParser {
                 continue
             }
             if line == "}" {
+                finishBlock()
                 inSurfaceBlock = false
                 currentSurfaceIDs = []
                 continue
@@ -425,17 +471,12 @@ public enum SerikoParser {
             guard inSurfaceBlock, !currentSurfaceIDs.isEmpty else { continue }
 
             for surfaceID in currentSurfaceIDs {
-                if var surface = result[surfaceID] {
-                    parseSurfaceProperty(line, into: &surface)
-                    result[surfaceID] = surface
-                } else {
-                    var surface = SerikoSurfaceDefinition(surfaceID: surfaceID, animations: [:])
-                    parseSurfaceProperty(line, into: &surface)
-                    result[surfaceID] = surface
-                }
+                // 辞書から値を取り出して書き戻すと、行ごとに animations が全件複製される。
+                parseSurfaceProperty(line, into: &result[surfaceID, default:
+                    SerikoSurfaceDefinition(surfaceID: surfaceID, animations: [:], lowerAnimationIDsInFront: lowerIDsInFront)])
             }
         }
-
+        finishBlock()
         return result
     }
 
@@ -725,6 +766,8 @@ public enum SerikoParser {
     static func parseSurfaceIDs(from line: String) -> [Int] {
         guard line.hasPrefix("surface") else { return [] }
         var tail = String(line.dropFirst("surface".count))
+        // The opening brace may follow the last ID, range or exclusion directly.
+        if tail.hasSuffix("{") { tail.removeLast() }
         // surface.append123 → 123（既存サーフェス定義への追記マージ）
         if tail.hasPrefix(".append") {
             tail = String(tail.dropFirst(".append".count))
@@ -906,7 +949,7 @@ public enum SerikoParser {
         return result
     }
 
-    private static func stripComment(from line: String) -> String {
+    static func stripComment(from line: String) -> String {
         if let idx = line.firstIndex(of: "#") {
             return String(line[..<idx])
         }

@@ -2,6 +2,7 @@ import Foundation
 
 /// Local command-line entry points used by the stdio MCP adapter.
 enum OurinToolCommand: String {
+    case offlineDump = "--offline-dump"
     case previewScript = "--preview-sakura"
     case inspectNar = "--inspect-nar"
 
@@ -21,6 +22,8 @@ enum OurinToolCommand: String {
         do {
             let result: [String: Any]
             switch self {
+            case .offlineDump:
+                return try OfflineSurfaceDump(arguments: arguments).run()
             case .previewScript:
                 guard arguments.isEmpty else { throw Failure.unexpectedArguments }
                 let script = try Self.readScript()

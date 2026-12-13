@@ -1,0 +1,2 @@
+# Preserve the upstream Windows sources' CRLF line endings.
+third_party/**/*.cpp whitespace=cr-at-eol

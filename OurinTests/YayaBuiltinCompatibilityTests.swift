@@ -5,6 +5,28 @@ import Testing
 /// 実ゴースト（Emily/Phase4.5）の起動トークが空になる・壊れる原因になった挙動の回帰テスト。
 struct YayaBuiltinCompatibilityTests {
     @Test
+    func arraysExpandIntoUserFunctionsAndKeepReferenceRanges() throws {
+        let value = try evaluate("""
+        Test {
+            _pair = ('a','b')
+            _last = 'c'
+            _size = Edit('first', IARRAY, &_pair, &_last)
+            _size + '|' + ARRAYSIZE(_pair) + ':' + _pair[0] + _pair[1] + ':' + _last
+        }
+        Edit {
+            _argv[1] = 'x'
+            _argv[2] = 'y'
+            _argv[3] = 'z'
+            Count('prefix', _argv)
+        }
+        Count {
+            _argc
+        }
+        """)
+        #expect(value == "5|2:xy:z")
+    }
+
+    @Test
     func stringLiteralsKeepBackslashesAndDoubleQuotesToEscape() throws {
         let value = try evaluate(#"""
         Test
@@ -107,6 +129,32 @@ struct YayaBuiltinCompatibilityTests {
         }
         """)
         #expect(value == "\(separator):6:風:空:[][桜][][鈴][]:\(separator)桜\(separator)\(separator)鈴:,:同")
+    }
+
+    @Test
+    func strformAcceptsTheSaoriArgumentArrayAndPreservesPercentLiterals() throws {
+        let value = try evaluate("""
+        Test {
+            _args = ('$02d/$s', '7', '星')
+            STRFORM(_args) + '|' + STRFORM(('%02d', '4')) + '|' + STRFORM(('x$03d-$02d', '2', '5'))
+        }
+        """)
+        #expect(value == "07/星|%02d|x002-05")
+    }
+
+    @Test
+    func splitAcceptsAnArgumentArrayWithoutPickingARandomElement() throws {
+        let value = try evaluate(#"""
+        Test {
+            _args = ('A,x\eB,y', '\e')
+            _a = SPLIT(_args)
+            _b = SPLIT(('a|b||', '|'))
+            _c = SPLIT(('桜の鈴', ''))
+            _d = SPLIT(('a,b,c', ',', 2))
+            ARRAYSIZE(_a) + ':' + _a[0] + '/' + _a[1] + '|' + ARRAYSIZE(_b) + ':' + _b[1] + _b[2] + _b[3] + '|' + ARRAYSIZE(_c) + ':' + _c[0] + '|' + ARRAYSIZE(_d)
+        }
+        """#)
+        #expect(value == "2:A,x/B,y|4:b|1:桜の鈴|0")
     }
 
     @Test

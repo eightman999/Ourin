@@ -85,6 +85,26 @@ class GenerateHTMLLinkTests(unittest.TestCase):
         )
         self.assertEqual(body, self.rewrite(body))
 
+    def test_offline_guides_have_local_navigation_in_both_languages(self):
+        for language in ("ja-jp", "en-us"):
+            md = self.docs_dir / f"USER_GUIDE_{language}.md"
+            md.write_text("# Guide\n\n## First\n\n### Details\n\n## Next\n", encoding="utf-8")
+        for language in ("ja-jp", "en-us"):
+            md = self.docs_dir / f"USER_GUIDE_{language}.md"
+            ok, filename = generate_html.convert_md_to_html(md, self.output_dir)
+            self.assertTrue(ok)
+            body = (self.output_dir / filename).read_text(encoding="utf-8")
+            self.assertIn(f'<html lang="{language[:2]}">', body)
+            for suffix in ("ja-jp", "en-us"):
+                self.assertIn(f'href="USER_GUIDE_{suffix}.html"', body)
+            for chapter in ("first", "next"):
+                self.assertIn(f'href="#{chapter}"', body)
+                self.assertIn(f'id="{chapter}"', body)
+            self.assertNotIn('href="#details"', body)
+            self.assertNotIn('href="index.html"', body)
+            self.assertNotIn("<script", body)
+            self.assertNotIn('src="http', body)
+
 
 if __name__ == "__main__":
     unittest.main()

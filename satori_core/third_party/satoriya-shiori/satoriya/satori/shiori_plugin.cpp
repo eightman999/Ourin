@@ -17,6 +17,7 @@
 #include	"ssu.h"
 #ifdef POSIX
 #  include "../../../../src/FillDesktopSaori.hpp"
+#  include "../../../../src/HostSaori.hpp"
 #endif
 #include	<sstream>
 using std::string;
@@ -121,6 +122,9 @@ bool ShioriPlugins::load_a_plugin(const string& iPluginLine)
 
 	// フォルダ区切りを環境に応じて方に統一
 	string filename = unify_dir_char(vec[1]);
+#ifdef POSIX
+	const string host_module = filename;
+#endif
 	string fullpath = unify_dir_char(mBaseFolder + filename);
 
 	if ( mDllData.find(fullpath) != mDllData.end() ) 
@@ -210,7 +214,7 @@ bool ShioriPlugins::load_a_plugin(const string& iPluginLine)
 				}
 			}
 			bool do_fallback = true;
-			if (!fallback_always) {
+			if (!fallback_always && !host_saori::exchange) {
 				void* handle = dlopen(fullpath.c_str(), RTLD_LAZY);
 				if (handle != NULL) {
 				// load, unload, requestを取出してみる。
@@ -221,8 +225,8 @@ bool ShioriPlugins::load_a_plugin(const string& iPluginLine)
 					// なんと正常に読めてしまった。実験目的で作った環境だろうか。
 					do_fallback = false;
 				}
+					dlclose(handle);
 				}
-				dlclose(handle);
 			}
 			if (do_fallback) {
 				// 代替ライブラリを探す。
@@ -230,6 +234,9 @@ bool ShioriPlugins::load_a_plugin(const string& iPluginLine)
 				if (fallback_lib.empty() && fill_desktop::matches(filename + "." + extention)) {
 					mDllData[fullpath].mRefCount = 1;
 					mDllData[fullpath].m_pSaoriClient = new fill_desktop::Client();
+				} else if (host_saori::Client* client = fallback_lib.empty() ? host_saori::Client::open(host_module) : NULL) {
+					mDllData[fullpath].mRefCount = 1;
+					mDllData[fullpath].m_pSaoriClient = client;
 				} else if (fallback_lib.empty()) {
 				// 無い。
 				char* cstr_path = getenv("SAORI_FALLBACK_PATH");

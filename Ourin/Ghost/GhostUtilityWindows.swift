@@ -5,12 +5,37 @@ import AppKit
 struct GhostBacklogEntry: Identifiable, Equatable {
     let id: UUID
     let date: Date
-    let text: String
+    static let inlineLimit = 1_000_000
+    let inlineText: String
+    let overflow: BacklogOverflow?
 
-    init(id: UUID = UUID(), date: Date = Date(), text: String) {
+    var text: String {
+        guard let overflow else { return inlineText }
+        guard let remaining = overflow.text else { return inlineText + "［履歴の続きは取得できません］" }
+        return inlineText + remaining
+    }
+
+    init(id: UUID = UUID(), date: Date = Date(), text: String,
+         store: @autoclosure () -> BacklogTextStore? = BacklogTextStore()) {
         self.id = id
         self.date = date
-        self.text = text
+        // Count user-perceived characters, not UTF-8 bytes or UTF-16 units.
+        // The byte check keeps short messages on the fast path.
+        if text.utf8.count > Self.inlineLimit,
+           let cut = text.index(text.startIndex, offsetBy: Self.inlineLimit, limitedBy: text.endIndex),
+           cut != text.endIndex, let saved = store()?.save(text[cut...]) {
+            inlineText = String(decoding: text[..<cut].utf8, as: UTF8.self)
+            overflow = saved
+        } else {
+            inlineText = text
+            overflow = nil
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.id == rhs.id, lhs.date == rhs.date else { return false }
+        if lhs.overflow === rhs.overflow { return lhs.inlineText == rhs.inlineText }
+        return lhs.text == rhs.text
     }
 }
 
@@ -33,12 +58,13 @@ extension GhostManager {
             return
         }
 
+        guard !didShutdown else { return }
         let displayText = displayTokens.map(SakuraScriptEngine.displayText) ?? sakuraEngine.displayText(from: script)
         let text = displayText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
         if usageSessionStarted {
-            RateOfUseStore.shared.recordTalk(
+            usageStore.recordTalk(
                 identifier: ghostURL.standardizedFileURL.path,
                 name: ghostConfig?.name ?? ghostURL.lastPathComponent,
                 sakuraname: ghostConfig?.sakuraName ?? sakuraEngine.envExpander.selfname ?? "",
@@ -47,11 +73,20 @@ extension GhostManager {
             )
         }
 
-        backlogEntries.append(GhostBacklogEntry(text: text))
+        let entry = GhostBacklogEntry(text: text, store:
+            backlogEntries.lazy.compactMap { $0.overflow?.store }.first ?? BacklogTextStore())
+        backlogEntries.append(entry)
         let maximumEntries = 200
         if backlogEntries.count > maximumEntries {
             backlogEntries.removeFirst(backlogEntries.count - maximumEntries)
         }
+        NotificationCenter.default.post(name: .ghostBacklogDidChange, object: self)
+    }
+
+    func clearBacklog() {
+        // The session can outlive shutdown, as can a pending UI snapshot.
+        for entry in backlogEntries { entry.overflow?.store.close() }
+        backlogEntries.removeAll()
         NotificationCenter.default.post(name: .ghostBacklogDidChange, object: self)
     }
 
@@ -79,16 +114,14 @@ extension GhostManager {
     }
 
     func openBacklogViewer() {
-        let entries = backlogEntries
+        let identifier = NSUserInterfaceItemIdentifier("GhostUtilityWindow_backlogviewer_\(sstpUniqueID)")
+        let entries: () -> [GhostBacklogEntry] = { [weak self] in self?.backlogEntries ?? [] }
         presentUtilityWindow(
             key: "backlogviewer",
             title: "Backlog",
             size: NSSize(width: 620, height: 520)
         ) {
-            BacklogViewerView(
-                initialEntries: entries,
-                entriesProvider: { [weak self] in self?.backlogEntries ?? [] }
-            )
+            BacklogViewerView(windowID: identifier, entriesProvider: entries)
         }
     }
 
@@ -570,13 +603,40 @@ private struct AIGraphView: View {
     }
 }
 
-private struct BacklogViewerView: View {
-    let entriesProvider: () -> [GhostBacklogEntry]
-    @State private var entries: [GhostBacklogEntry]
+/// A hidden window or a SwiftUI diff must never keep old overflow rows alive.
+private struct BacklogRow: Identifiable {
+    let id: UUID
+    let date: Date
+}
 
-    init(initialEntries: [GhostBacklogEntry], entriesProvider: @escaping () -> [GhostBacklogEntry]) {
-        self.entriesProvider = entriesProvider
-        _entries = State(initialValue: initialEntries)
+private struct BacklogMessageView: View {
+    let row: BacklogRow
+    let entriesProvider: () -> [GhostBacklogEntry]
+    @State private var displayedText: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(row.date, style: .date)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Text(verbatim: displayedText ?? "")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .onAppear { displayedText = entriesProvider().first { $0.id == row.id }?.text }
+        .onDisappear { displayedText = nil }
+    }
+}
+
+private struct BacklogViewerView: View {
+    let windowID: NSUserInterfaceItemIdentifier
+    let entriesProvider: () -> [GhostBacklogEntry]
+    @State private var entries: [BacklogRow] = []
+    @State private var visible = true
+
+    private func refresh() {
+        guard visible else { return }
+        entries = entriesProvider().reversed().map { BacklogRow(id: $0.id, date: $0.date) }
     }
 
     var body: some View {
@@ -587,7 +647,7 @@ private struct BacklogViewerView: View {
                 Spacer()
                 Button("コピー", action: copyAll)
                     .disabled(entries.isEmpty)
-                Button("更新") { entries = entriesProvider() }
+                Button("更新", action: refresh)
             }
             .padding(12)
             Divider()
@@ -601,15 +661,8 @@ private struct BacklogViewerView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(entries.reversed())) { entry in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(entry.date, style: .date)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Text(entry.text)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.horizontal, 14)
+                        ForEach(entries) { row in
+                            BacklogMessageView(row: row, entriesProvider: entriesProvider)
                             Divider()
                         }
                     }
@@ -617,16 +670,29 @@ private struct BacklogViewerView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .ghostBacklogDidChange)) { _ in
-            entries = entriesProvider()
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: .ghostBacklogDidChange)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            guard (note.object as? NSWindow)?.identifier == windowID else { return }
+            visible = false
+            entries.removeAll()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard (note.object as? NSWindow)?.identifier == windowID else { return }
+            visible = true
+            refresh()
         }
     }
 
     private func copyAll() {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        let text = entries.map { "[\(formatter.string(from: $0.date))] \($0.text)" }
-            .joined(separator: "\n\n")
+        var text = ""
+        for entry in entriesProvider() {
+            if !text.isEmpty { text += "\n\n" }
+            text += "[\(formatter.string(from: entry.date))] "
+            text += entry.text
+        }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

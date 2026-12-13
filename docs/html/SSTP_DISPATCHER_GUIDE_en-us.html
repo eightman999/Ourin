@@ -158,6 +158,18 @@
 <li><code>INSTALL</code></li>
 </ul>
 <p>Unsupported methods return <code>400</code>.</p>
+<h2 id="selecting-a-ghost-by-uuid-in-the-development-build">Selecting a ghost by UUID in the development build</h2>
+<p>Set the <code>EXECUTE</code> header <code>Command</code> to <code>GetGhostUUIDList</code>, <code>GetShellUUIDList</code> or <code>GetBalloonUUIDList</code>. The results follow the order of the corresponding name list. The shell list belongs to the selected ghost. A ghost must be running to receive a request, even if it appears in the installed list.</p>
+<p>This example asks the version of Lost You Somewhere we tested for its current shell name. End each line with CRLF and include a final blank line.</p>
+<pre class="codehilite"><code class="language-text">EXECUTE SSTP/1.4
+Sender: OurinExample
+Charset: UTF-8
+ReceiverGhostUUID: m4n64KPs99B4GodmLythlw==
+Command: GetShellName
+</code></pre>
+
+<p>Ourin checks <code>ReceiverGhostHWnd</code>, <code>ReceiverGhostUUID</code> and <code>ReceiverGhostName</code> in that order and stops at the first match. A UUID alone returns <code>404</code> if no running ghost matches. Both <code>ReceiverGhostName</code> and <code>IfGhost</code> also accept UUIDs. When several ghosts share a UUID, Ourin prefers visible ghosts and selects the one started first.</p>
+<p>Ghosts, shells, balloons and plugins share the <a href="https://ukatech.shillest.net/ukadoc-spec/list_propertysystem.html#uuid">UKADOC UUID algorithm</a>. Preserve the exact case and the trailing <code>==</code>. A UUID identifies the target. It cannot authorize a DLL or authenticate a sender.</p>
 <h2 id="dispatch-flow">Dispatch flow</h2>
 <p>Primary entry:</p>
 <ul>
@@ -296,7 +308,7 @@
 <li>Multi-line ghost values (e.g. Sakura Script containing newlines) are kept in <code>BridgeShioriResponse</code> until <code>serializeWire</code> strips raw CR/LF. Sakura Script newlines are represented by the <code>\n</code> token, so stripping bare newlines from the wire is display-safe.</li>
 </ul>
         <div class="footer">
-            <p>Generated: 2026-08-15 | <a href="../SSTP_DISPATCHER_GUIDE_en-us.md">Source (MD)</a></p>
+            <p>Generated: 2026-12-13 | <a href="../SSTP_DISPATCHER_GUIDE_en-us.md">Source (MD)</a></p>
         </div>
     </div>
 </body>

@@ -42,6 +42,6 @@ charmode=UTF-8
 
 ## 自己完結エンジンプラグイン
 
-`python3 engines/package-dotnet-engines.py --destination /absolute/staging` は、Rosalindを **.NET runtime 10.0.12** 込みの別プラグイン用stageへ出力します。実行機にはdotnet/SDKやHomebrewを要求しません。Ourinのプラグインpackagerは `dotnet-manifest.json` の相対executableを使います。このstage処理自体はインストール・外部公開を行いません。
+`python3 engines/package-dotnet-engines.py --destination /absolute/staging` は、Rosalindを **.NET runtime 10.0.16** 込みの別プラグイン用stageへ出力します。実行機にはdotnet/SDKやHomebrewを要求しません。Ourinのプラグインpackagerは `dotnet-manifest.json` の相対executableを使います。このstage処理自体はインストール・外部公開を行いません。
 
 単体の自己完結publishは `python3 engines/rosalind/build.py --self-contained --runtime osx-arm64 --output /absolute/products`。Intelは `--runtime osx-x64`。RID別の固定NuGet lockと明示runtime版を使い、実Rosalind/Roslynを保ちます。stage既定はビルド機architectureで、両architectureには `--runtime` を繰り返します。各stageには上流MIT、NuGet依存と.NET runtimeのライセンス/third-party noticesを含めます。

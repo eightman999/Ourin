@@ -8,6 +8,7 @@ struct ShioriEnginePlugin: Decodable, Identifiable {
     let kind: String
     let module: String?
     let executable: String?
+    let architectureExecutables: [String: String]?
     let arguments: [String]?
     let charset: String?
     let environment: [String: String]?
@@ -21,13 +22,23 @@ struct ShioriEnginePlugin: Decodable, Identifiable {
     let minimumOSVersion: String?
 
     var isDevelopmentSample: Bool { kind == "development-sample" }
+    static var currentArchitecture: String {
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return "x86_64"
+        #endif
+    }
     var supportsCurrentArchitecture: Bool {
         guard let architectures, !architectures.isEmpty else { return true }
-        #if arch(arm64)
-        return architectures.contains("arm64")
-        #else
-        return architectures.contains("x86_64")
-        #endif
+        return architectures.contains(Self.currentArchitecture)
+    }
+    /// A self-contained SHIOLINK host must use the runtime packaged for
+    /// this process, including when Ourin itself runs under Rosetta.
+    var selectedExecutable: String? {
+        guard supportsCurrentArchitecture else { return nil }
+        guard let architectureExecutables else { return executable }
+        return architectureExecutables[Self.currentArchitecture]
     }
     var supportsCurrentSystem: Bool {
         guard let minimumOSVersion else { return true }
@@ -118,10 +129,24 @@ enum ShioriEnginePlugins {
         }
         if descriptor.kind == "native", descriptor.module == nil { throw Failure.invalidPackage("module") }
         if descriptor.kind == "shiolink", descriptor.executable == nil { throw Failure.invalidPackage("executable") }
-        for path in [descriptor.module, descriptor.executable].compactMap({ $0 }) {
+        var paths = Set([descriptor.module, descriptor.executable].compactMap { $0 })
+        if let targets = descriptor.architectureExecutables {
+            guard descriptor.kind == "shiolink", !targets.isEmpty,
+                  let fallback = descriptor.executable, targets.values.contains(fallback),
+                  let architectures = descriptor.architectures, targets.count == architectures.count,
+                  Set(targets.keys) == Set(architectures),
+                  Set(targets.keys).isSubset(of: ["arm64", "x86_64"]) else {
+                throw Failure.invalidPackage("CPU 別の実行ファイル")
+            }
+            // Check even the inactive CPU's path before accepting the package.
+            paths.formUnion(targets.values)
+        }
+        for path in paths {
             let url = try containedURL(path, in: payload)
-            guard FileManager.default.fileExists(atPath: url.path) else { throw Failure.invalidPackage("実行ファイルがありません") }
-            if path == descriptor.executable, !FileManager.default.isExecutableFile(atPath: url.path) {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+                throw Failure.invalidPackage("実行ファイルがありません")
+            }
+            if path != descriptor.module, !FileManager.default.isExecutableFile(atPath: url.path) {
                 throw Failure.invalidPackage("実行権限がありません")
             }
         }
@@ -314,7 +339,7 @@ enum ShioriEnginePlugins {
 
     static func processConfiguration(context: ShioriRuntimeLoadContext) -> ShiolinkConfiguration? {
         guard let installed = matching(context: context), installed.descriptor.kind == "shiolink",
-              let path = installed.descriptor.executable,
+              let path = installed.descriptor.selectedExecutable,
               let executable = try? containedURL(path, in: installed.directory),
               let directory = dictionaryDirectory(for: context) else { return nil }
         func expand(_ value: String) -> String {

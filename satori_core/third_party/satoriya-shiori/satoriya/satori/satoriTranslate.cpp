@@ -1,3 +1,4 @@
+#include "../../../../src/SakuraOption.hpp"
 #include	"satori.h"
 #ifdef POSIX
 #  include "Utilities.h"
@@ -48,13 +49,11 @@ bool	Satori::Translate(string& ioScript) {
 			cmd.assign(start, p-start);
 	
 			if (*p=='[') {
-				const char* opt_start = ++p;
-				while (*p!=']') {
-					if (p[0]=='\\' && p[1]==']')	// エスケープされた]
-						++p;
-					p += _ismbblead(*p) ? 2 : 1;
+				if (!ourin::readSakuraOption(p, opt)) {
+					acum += c + cmd + p;
+					content = true;
+					break;
 				}
-				opt.assign(opt_start, p++ -opt_start);
 			}
 			
 			// 選択分岐ラベルに対する特殊処理

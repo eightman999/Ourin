@@ -1384,14 +1384,17 @@ std::shared_ptr<AST::Node> Parser::parsePrimary() {
         // Optional function call immediately after identifier
         if (match(TokenType::LeftParen)) {
             std::vector<std::shared_ptr<AST::Node>> args;
+            skipNewlines();
             if (!check(TokenType::RightParen)) {
                 do {
+                    skipNewlines();
                     // YAYA は引数を省略できる（`f(,,,'all')`）。省略した引数は空文字列にする。
                     if (check(TokenType::Comma) || check(TokenType::RightParen)) {
                         args.push_back(std::make_shared<AST::LiteralNode>("", true));
                     } else {
                         args.push_back(parseExpression());
                     }
+                    skipNewlines();
                 } while (match(TokenType::Comma));
             }
             consume(TokenType::RightParen, "Expected ')' after function arguments");
@@ -1503,7 +1506,9 @@ std::shared_ptr<AST::Node> Parser::parsePrimary() {
     // Parenthesized expression or array literal; allow postfix indexing after ')'
     if (match(TokenType::LeftParen)) {
         // Check if this is an array literal by looking for comma
+        skipNewlines();
         auto firstExpr = parseExpression();
+        skipNewlines();
 
         if (match(TokenType::Comma)) {
             // This is an array literal
@@ -1512,8 +1517,10 @@ std::shared_ptr<AST::Node> Parser::parsePrimary() {
 
             do {
                 // Allow empty elements or trailing commas
+                skipNewlines();
                 if (!check(TokenType::RightParen)) {
                     elements.push_back(parseExpression());
+                    skipNewlines();
                 }
             } while (match(TokenType::Comma) && !check(TokenType::RightParen));
 

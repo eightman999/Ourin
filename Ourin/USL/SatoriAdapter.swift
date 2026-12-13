@@ -14,12 +14,21 @@ private struct SatoriRequest: Codable {
     let escape_unknown: Bool?
     let saori_paths: [String]?
     let allow_fill_desktop: Bool?
+    let host_saori: Bool?
+    var isLocal: Bool {
+        cmd == "load" || cmd == "unload" || Self.hasLocalSecurity(headers)
+    }
+
+    private static func hasLocalSecurity(_ headers: [String: String]?) -> Bool {
+        let levels = (headers ?? [:]).filter { $0.key.caseInsensitiveCompare("SecurityLevel") == .orderedSame }.values
+        return !levels.isEmpty && levels.allSatisfy { $0.caseInsensitiveCompare("local") == .orderedSame }
+    }
 
     init(cmd: String, ghostRoot: String? = nil, dic: [String]? = nil,
          method: String? = nil, id: String? = nil,
          headers: [String: String]? = nil, refs: [String]? = nil,
          protocolVersion: String? = nil, escapeUnknown: Bool? = nil,
-         saoriPaths: [String]? = nil, allowFillDesktop: Bool? = nil) {
+         saoriPaths: [String]? = nil) {
         self.cmd = cmd
         self.ghost_root = ghostRoot
         self.dic = dic
@@ -30,7 +39,8 @@ private struct SatoriRequest: Codable {
         self.protocol_version = protocolVersion
         self.escape_unknown = escapeUnknown
         self.saori_paths = saoriPaths
-        self.allow_fill_desktop = allowFillDesktop
+        self.allow_fill_desktop = cmd == "request" ? Self.hasLocalSecurity(headers) : nil
+        self.host_saori = cmd == "load" ? true : nil
     }
 }
 
@@ -50,7 +60,7 @@ private struct SatoriReply: Decodable {
 
 /// 里々ランタイムとのJSON Lines IPCアダプタ。
 ///
-/// 辞書の解釈は `satori_core` に閉じ込め、Swift側はSHIORI要求と応答だけを扱う。
+/// 里々の辞書は `satori_core` が解釈し、内蔵SAORIは同じIPC上で呼び出す。
 /// これにより、将来の里々エンジン更新でGhostManagerやSSTP経路を変更せずに済む。
 final class SatoriAdapter: GhostShioriRuntime {
     let kind: ShioriRuntimeKind = .satori
@@ -62,6 +72,11 @@ final class SatoriAdapter: GhostShioriRuntime {
     private var outputPipe = Pipe()
     private var errorPipe = Pipe()
     private let ioQueue = DispatchQueue(label: "satori.adapter.io")
+    // Accessed only on ioQueue, including during load/unload callbacks.
+    private var saoriHost: SatoriSaoriHost?
+    private(set) var shellDescriptors: ShellDescriptorCopies?
+    private var readBuffer = Data()
+    private var readChunk = [UInt8](repeating: 0, count: 64 * 1024)
     private let recoveryLock = NSLock()
     private let executableURL: URL
     private let fillDesktop: FillDesktopPresentation
@@ -93,6 +108,8 @@ final class SatoriAdapter: GhostShioriRuntime {
         process.standardInput = inputPipe
         process.standardOutput = outputPipe
         process.standardError = errorPipe
+        // A timed-out helper can exit while its last nested call is returning.
+        guard fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { return false }
 
         Self.monitorStandardError(errorPipe.fileHandleForReading)
 
@@ -148,7 +165,9 @@ final class SatoriAdapter: GhostShioriRuntime {
             escapeUnknown: communication.escapeUnknown,
             saoriPaths: saoriPaths.map { UkagakaModuleABI.physicalPath(for: $0) ?? $0.path }
         )
-        isLoaded = exchange(request, timeout: 10)?.ok == true
+        let descriptors = ShellDescriptorCopies(master: ghostRoot)
+        isLoaded = exchange(request, timeout: 10, shellFiles: descriptors)?.ok == true
+        shellDescriptors = isLoaded ? descriptors : nil
         if isLoaded {
             self.communication = communication
         }
@@ -178,14 +197,7 @@ final class SatoriAdapter: GhostShioriRuntime {
 
     func request(method: String, id: String, headers: [String: String], refs: [String], timeout: TimeInterval) -> ShioriRuntimeResponse? {
         guard recoverIfNeeded() else { return nil }
-        let securityLevels = headers.filter {
-            $0.key.caseInsensitiveCompare("SecurityLevel") == .orderedSame
-        }.values
-        let allowFillDesktop = !securityLevels.isEmpty && securityLevels.allSatisfy {
-            $0.caseInsensitiveCompare("local") == .orderedSame
-        }
-        let request = SatoriRequest(cmd: "request", method: method, id: id, headers: headers,
-                                    refs: refs, allowFillDesktop: allowFillDesktop)
+        let request = SatoriRequest(cmd: "request", method: method, id: id, headers: headers, refs: refs)
         guard let response = exchange(request, timeout: timeout) else { return nil }
         guard communication.escapeUnknown else { return response }
         return ShioriRuntimeResponse(
@@ -201,6 +213,7 @@ final class SatoriAdapter: GhostShioriRuntime {
     func unload() {
         fillDesktop.remove()
         lastLoadContext = nil
+        shellDescriptors = nil
         isLoaded = false
         if process.isRunning {
             _ = exchange(SatoriRequest(cmd: "unload"), timeout: 3)
@@ -225,32 +238,71 @@ final class SatoriAdapter: GhostShioriRuntime {
         unload()
     }
 
-    private func send(_ request: SatoriRequest) throws {
-        let data = try JSONEncoder().encode(request)
-        inputPipe.fileHandleForWriting.write(data)
-        inputPipe.fileHandleForWriting.write(Data([0x0a]))
+    private func send(_ request: some Encodable) throws {
+        var data = try JSONEncoder().encode(request)
+        data.append(0x0a)
+        try inputPipe.fileHandleForWriting.write(contentsOf: data)
     }
 
     private func readLine() throws -> Data? {
-        var data = Data()
+        // A single translation can pass the whole script through SAORI. Read
+        // chunks and keep any following line instead of one syscall per byte.
+        var offset = readBuffer.startIndex
+        let descriptor = outputPipe.fileHandleForReading.fileDescriptor
         while true {
-            let byte = outputPipe.fileHandleForReading.readData(ofLength: 1)
-            if byte.isEmpty { return data.isEmpty ? nil : data }
-            if byte == Data([0x0a]) { return data }
-            data.append(byte)
+            if let end = readBuffer[offset...].firstIndex(of: 0x0a) {
+                let line = Data(readBuffer[..<end])
+                readBuffer.removeSubrange(...end)
+                return line
+            }
+            offset = readBuffer.endIndex
+            guard readBuffer.count < 8 * 1024 * 1024 else { return nil }
+            // FileHandle.read(upToCount:) can wait for the entire buffer on
+            // macOS pipes while the helper waits for our callback response.
+            let count = readChunk.withUnsafeMutableBytes { raw -> Int in
+                while true {
+                    let n = Darwin.read(descriptor, raw.baseAddress, raw.count)
+                    if n < 0, errno == EINTR { continue }
+                    return n
+                }
+            }
+            guard count > 0 else { return nil }
+            readBuffer.append(contentsOf: readChunk.prefix(count))
         }
     }
 
-    private func exchange(_ request: SatoriRequest, timeout: TimeInterval) -> ShioriRuntimeResponse? {
+    private func exchange(_ request: SatoriRequest, timeout: TimeInterval,
+                          shellFiles: ShellDescriptorCopies? = nil) -> ShioriRuntimeResponse? {
         let group = DispatchGroup()
         var result: SatoriReply?
         group.enter()
         ioQueue.async {
-            defer { group.leave() }
+            defer {
+                if request.cmd == "unload" || result == nil || (request.cmd == "load" && result?.response.ok != true) {
+                    self.saoriHost = nil
+                    self.readBuffer.removeAll()
+                }
+                group.leave()
+            }
             do {
+                if let path = request.ghost_root, request.cmd == "load" {
+                    self.readBuffer.removeAll()
+                    self.saoriHost = SatoriSaoriHost(root: URL(fileURLWithPath: path, isDirectory: true),
+                                                     shellFiles: shellFiles)
+                }
                 try self.send(request)
-                guard let line = try self.readLine() else { return }
-                result = try JSONDecoder().decode(SatoriReply.self, from: line)
+                let decoder = JSONDecoder()
+                let trusted = request.isLocal
+                while let line = try self.readLine() {
+                    if line.range(of: Data("\"host_op\"".utf8)) != nil,
+                       let call = try? decoder.decode(SatoriSaoriHost.Call.self, from: line) {
+                        let reply = self.saoriHost?.reply(to: call, trusted: trusted) ?? .init(status: 503)
+                        try self.send(reply)
+                        continue
+                    }
+                    result = try decoder.decode(SatoriReply.self, from: line)
+                    break
+                }
             } catch {
                 NSLog("[SatoriAdapter] IPC failed: %@", error.localizedDescription)
             }
@@ -301,11 +353,7 @@ final class SatoriAdapter: GhostShioriRuntime {
             return false
         }
         guard launchHelper() else { return false }
-        let restored = load(
-            ghostRoot: context.ghostRoot,
-            dicEntries: context.dictionaryEntries.map { $0.path },
-            communication: context.communication
-        )
+        let restored = load(context: context)
         if !restored {
             forceTerminate()
         }

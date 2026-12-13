@@ -45,7 +45,7 @@ mkdir -p "$OUT_DIR"
 log "archive (Release, universal)"
 xcodebuild -project "$OURIN_ROOT/Ourin.xcodeproj" -scheme Ourin -configuration Release \
     -destination 'generic/platform=macOS' -archivePath "$ARCHIVE" \
-    archive > "$OUT_DIR/archive.log" 2>&1 || { tail -40 "$OUT_DIR/archive.log"; exit 1; }
+    MACOSX_DEPLOYMENT_TARGET=12.0 OURIN_BUILD_DLL_EMULATOR=YES archive > "$OUT_DIR/archive.log" 2>&1 || { tail -40 "$OUT_DIR/archive.log"; exit 1; }
 ditto "$ARCHIVE/Products/Applications/Ourin.app" "$APP"
 
 sign() {

@@ -79,6 +79,63 @@ struct SurfaceBlendPerformanceTests {
         #expect(cache.composite(base: nil, overlays: []) == nil)
     }
 
+    @Test func stableLayersReuseOnlyTheUnchangedPrefixOfTheSameCanvas() throws {
+        let size = CGSize(width: 11, height: 7)
+        let a = try makeImage(pixels: randomPixels(width: 11, height: 7, seed: 9), size: size)
+        let b = try makeImage(pixels: randomPixels(width: 11, height: 7, seed: 13), size: size)
+        let cache = SurfaceCompositionCache(prefixByteLimit: 11 * 7 * 4)
+        let nested = SurfaceCompositionCache()
+        let background = SurfaceOverlay(id: "background", image: b, zOrder: -1)
+        var middle = SurfaceOverlay(id: "middle", image: a, zOrder: 1, blendMode: .reduce)
+        var top = SurfaceOverlay(id: "top", image: b, zOrder: 2, blendMode: .overlayFast)
+        func check(_ count: Int) throws {
+            let layers = [top, middle, background]
+            let actual = try #require(cache.composite(base: a, overlays: layers))
+            let expected = try #require(SurfaceBlendRenderer.composite(base: a, overlays: layers))
+            #expect(actual.size == expected.size)
+            #expect(actual.tiffRepresentation == expected.tiffRepresentation)
+            #expect(cache.cachedPrefixCount == count)
+            _ = nested.composite(base: a, overlays: layers)
+            #expect(nested.cachedPrefixCount == 0)
+        }
+        try check(0)
+        top.alpha = 0.45
+        try check(3)
+        top.blendMode = .interpolate
+        try check(3)
+        middle.blendMode = .blend(.multiply, destinationAlphaAware: true)
+        try check(2)
+        top.zOrder = -2
+        try check(0)
+        top.zOrder = 2
+        try check(0)
+        top.image = a
+        try check(3)
+        top.offset = CGPoint(x: 1, y: 2)
+        try check(0) // Different canvas and over budget
+        top.alpha = 1
+        try check(0)
+        #expect(cache.composite(base: nil, overlays: []) == nil)
+        #expect(cache.cachedPrefixCount == 0)
+    }
+
+    @Test func clippedRowsRejectUnrepresentableCoordinatesAndShortBuffers() {
+        let size = CGSize(width: 1, height: 1)
+        let pixel: [UInt8] = [50, 100, 150, 255]
+        for x in [CGFloat.nan, .infinity, -.infinity, CGFloat(Int.min), .greatestFiniteMagnitude] {
+            #expect(SurfaceBlendRenderer.composite(
+                destinationPixels: pixel, destinationSize: size, sourcePixels: pixel, sourceSize: size,
+                offset: CGPoint(x: x, y: 0), mode: .replace
+            ) == pixel)
+        }
+        for invalid in [size, CGSize(width: 1, height: CGFloat(Int.max / 2)), CGSize(width: -1, height: 1)] {
+            #expect(SurfaceBlendRenderer.composite(
+                destinationPixels: pixel, destinationSize: size, sourcePixels: [0, 1, 2], sourceSize: invalid,
+                mode: .normal
+            ) == pixel)
+        }
+    }
+
     private func digest(_ bytes: [UInt8]) -> String {
         SHA256.hash(data: Data(bytes)).map { String(format: "%02x", $0) }.joined()
     }

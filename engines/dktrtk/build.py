@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional local dktrtk builds: historical x86_64 SDK and native ARM64 SDK."""
+"""Optional local dktrtk builds: historical x86_64 SDK or SDK 2.38 on both CPUs."""
 import argparse
 import hashlib
 import json
@@ -63,7 +63,7 @@ def extract(pin,destination,archive=None):
             else: raise ValueError('unsupported archive entry')
 
 
-def port(dn,sdk,arch):
+def port(dn,sdk,arch,modern):
     # Preserve upstream compile, addon registration and script dispatch bodies.
     # Windows DLL entrypoint/conversion helpers are unused in the process host.
     source=(dn/'dktrtk/dllmain.cpp').read_bytes().decode('cp932')
@@ -78,7 +78,7 @@ def port(dn,sdk,arch):
     # Standard C++ cannot return bool from void*. Preserve upstream failure semantics.
     source=source[:start]+source[start:].replace('return false;','return nullptr;')
     prefix=(HERE/'host/posix-prefix.hpp').read_text()
-    if arch=='arm64':
+    if modern:
         prefix='#include "add_on/datetime/datetime.h"\n'+prefix
         assert source.count('RegisterScriptFileSystem(engine);')==1
         source=source.replace('RegisterScriptFileSystem(engine);','RegisterScriptDateTime(engine);\n\tRegisterScriptFileSystem(engine);')
@@ -99,18 +99,24 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--arch',choices=['x86_64','arm64'],default='x86_64')
+    parser.add_argument('--sdk-version',choices=['2.30.0','2.38.0'],
+                        help='Default: 2.30.0 on Intel, 2.38.0 on Apple Silicon')
     parser.add_argument('--archive',type=Path);parser.add_argument('--sdk-archive',type=Path)
     parser.add_argument('--cxx',default='clang++')
     args=parser.parse_args()
     if platform.system()!='Darwin': raise ValueError('This port targets macOS')
     pin=json.loads((HERE/'UPSTREAM.json').read_text())
-    sdk_pin=pin['angelscript_arm64' if args.arch=='arm64' else 'angelscript']
-    output=(args.output or ROOT/('build/engines/dktrtk-arm64' if args.arch=='arm64' else 'build/engines/dktrtk')).resolve()
+    if args.arch=='arm64' and args.sdk_version=='2.30.0':
+        parser.error('AngelScript 2.30.0 does not support the ARM64 addon ABI')
+    modern=args.arch=='arm64' or args.sdk_version=='2.38.0'
+    sdk_pin=pin['angelscript_arm64' if modern else 'angelscript']
+    folder='dktrtk-arm64' if args.arch=='arm64' else ('dktrtk-x86_64-2.38' if modern else 'dktrtk')
+    output=(args.output or ROOT/'build/engines'/folder).resolve()
     output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='ourin-dktrtk-build-') as temporary:
         work=Path(temporary).resolve();dn=work/'dktrtk';sdk=work/'angelscript'
         extract(pin['dktrtk'],dn,args.archive);extract(sdk_pin,sdk,args.sdk_archive)
-        if args.arch=='arm64':
+        if modern:
             # SDK C++ interfaces changed; use its matching official addons in full.
             shutil.copytree(sdk/'sdk/add_on',dn/'dktrtk/add_on',dirs_exist_ok=True)
             # 2.30 registered both length() and length property accessors.
@@ -126,7 +132,6 @@ def main():
                 text=text.replace(b'get_length() const property',b'get_length() const')
                 text=text.replace(b'set_length(uint) property',b'set_length(uint)')
                 path.write_bytes(text)
-        if args.arch=='arm64':
             # 2.38 resolves an auto property before a same-name explicit method.
             # Retain 2.30's array/string length() calls alongside .length access.
             compiler=sdk/'sdk/angelscript/source/as_compiler.cpp'
@@ -154,20 +159,22 @@ def main():
         replacement=b'if (!OurinValidateSourceUTF8(code.data(), code.size())) return -1;\n\t'+target
         builder.write_bytes(declaration+text.replace(target,replacement))
         header=sdk/'sdk/angelscript/include/angelscript.h'
-        assert ('#define ANGELSCRIPT_VERSION        '+('23800' if args.arch=='arm64' else '23000')) in header.read_text()
-        port(dn,sdk,args.arch)
+        assert ('#define ANGELSCRIPT_VERSION        '+('23800' if modern else '23000')) in header.read_text()
+        port(dn,sdk,args.arch,modern)
         command=[args.cxx,'-arch',args.arch,'-std=c++11','-O1','-mmacosx-version-min=13.0',
                  '-Wno-deprecated-declarations','-Wno-nontrivial-memcall',
                  '-I'+str(header.parent),'-I'+str(dn/'dktrtk'),str(HERE/'host/main.cpp'),str(HERE/'host/encoding.cpp')]
         command += [str(x) for x in sorted((sdk/'sdk/angelscript/source').glob('*.cpp'))]
         if args.arch=='arm64':
-            command += [str(sdk/'sdk/angelscript/source/as_callfunc_arm64_xcode.S'),str(sdk/'sdk/add_on/datetime/datetime.cpp')]
+            command += [str(sdk/'sdk/angelscript/source/as_callfunc_arm64_xcode.S')]
+        if modern:
+            command += [str(sdk/'sdk/add_on/datetime/datetime.cpp')]
         command += [str(dn/'dktrtk/add_on'/x) for x in ADDONS]
         command += ['-liconv','-o',str(output/'dktrtk-host')]
         subprocess.run(command,check=True,timeout=180)
         shutil.copyfile(HERE/'UPSTREAM.json',output/'UPSTREAM.json')
         shutil.copyfile(header,output/'AngelScript-license-and-interface.h')
-        if args.arch=='arm64':
+        if modern:
             notices=[header.read_text().split('*/',1)[0]+'*/\n']
             shutil.copyfile(sdk/'sdk/docs/manual/doc_license.html',output/'AngelScript-SDK-license.html')
             for addon in ADDONS+['datetime/datetime.cpp']:
@@ -175,7 +182,7 @@ def main():
                 if notice.strip(): notices.append(addon+'\n'+notice.decode('utf-8',errors='replace'))
             (output/'AngelScript-addon-notices.txt').write_text('\n'.join(notices))
         (output/'LOCAL_BUILD_ONLY.txt').write_text('dktrtk has no project license in pinned upstream. Do not bundle or redistribute this optional local build without permission. AngelScript has its own zlib notice.\n')
-        (output/'BUILD.json').write_text(json.dumps({'architecture':args.arch,'compiler':subprocess.check_output([args.cxx,'--version'],text=True).splitlines()[0], 'sdk':'AngelScript '+sdk_pin['version'], 'script_entry':'index.as','registrations':ADDONS+(['datetime/datetime.cpp'] if args.arch=='arm64' else []),'addon_source':'matching official SDK' if args.arch=='arm64' else 'unchanged dktrtk snapshot'},indent=2)+'\n')
+        (output/'BUILD.json').write_text(json.dumps({'architecture':args.arch,'compiler':subprocess.check_output([args.cxx,'--version'],text=True).splitlines()[0], 'sdk':'AngelScript '+sdk_pin['version'], 'script_entry':'index.as','registrations':ADDONS+(['datetime/datetime.cpp'] if modern else []),'addon_source':'matching official SDK' if modern else 'unchanged dktrtk snapshot'},indent=2)+'\n')
     print('Built optional local dktrtk host: '+str(output/'dktrtk-host'))
 
 if __name__=='__main__': main()

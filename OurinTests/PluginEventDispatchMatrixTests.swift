@@ -8,13 +8,8 @@ import Testing
 /// **ID・Reference0..n の順序と内容** が、`PluginEventDispatcher.swift` の実装と
 /// 機械的に一致しているかを1件ずつ照合する。
 ///
-/// 制約: `Plugin` は実際の CFBundle（`request` シンボル）を要求する struct であり、
-/// テストダブルを注入できないため `PluginEventDispatcher` をブラックボックスとして
-/// 呼び出すことはできない（既存テストにも実 `Plugin` を生成している例はない）。
-/// そのため本テストは、`PluginEventDispatcher.swift` の各 `on*`/`notify*` メソッド内で
-/// 実際に構築される `refs` 配列と同一のロジックを `PluginFrame` で再現し、
-/// (a) 配線ロジック自体をピン留めし、(b) 仕様の Reference 順序と突き合わせる
-/// 「実装ロジック再現 + 仕様照合」方式を取る。
+/// ここでは `PluginFrame` でイベントの Reference 順序とワイヤ形式を検証する。
+/// ネイティブプラグインへの実際の配信と購読条件は `PluginBridgeIntegrationTests` で検証する。
 ///
 /// Phase 3-2 では、かつてギャップとして記録されていた4件（OnInstallComplete 複数値対応・
 /// notifyplugin NOTIFY 強制・balloonpathlist Ref0 確認・OnOtherGhostTalk reasons 語彙）について
@@ -180,9 +175,8 @@ struct PluginEventDispatchMatrixTests {
         let eventID = "OnTalk"
         let script = "\\0こんにちは\\e"
         let refs = ["r0", "r1"]
-        let ref5 = ListDelimiter.join(refs)
-
-        let arr = [ghostName, baseName, reasons, eventID, script, ref5]
+        let arr = PluginFrame.otherGhostTalkReferences(ghostName: ghostName, baseName: baseName, reasons: reasons,
+                                                       eventID: eventID, script: script, refs: refs)
         let frame = PluginFrame(id: "OnOtherGhostTalk", references: arr)
         let wire = frame.build()
 
@@ -454,12 +448,12 @@ struct PluginEventDispatchMatrixTests {
         #expect(lines[0] == "GET PLUGIN/2.0")
         #expect(lines[1] == "Charset: UTF-8")
         #expect(lines[2] == "ID: OnGhostBoot")
-        #expect(lines[3] == "Sender: Ourin")
+        #expect(lines[3] == "Sender: ")
         #expect(lines[4] == "SecurityLevel: local")
         #expect(lines[5].hasPrefix("Language: "))
         #expect(lines[6] == "Reference0: 12345")
         // CRLF 終端であること（末尾は空行 + CRLF）
-        #expect(wire.hasSuffix("\r\n"))
+        #expect(wire.hasSuffix("\r\n\r\n"))
     }
 
     /// SecurityLevel: external は SSTP 経由の中継イベントで使われる（実装コメント準拠）。

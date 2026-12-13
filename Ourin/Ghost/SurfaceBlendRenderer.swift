@@ -13,8 +13,8 @@ enum SurfaceBlendMode: Equatable {
     case blend(SerikoBlendMode, destinationAlphaAware: Bool)
 }
 
-/// One cached bitmap per character view. Image instances are immutable inputs
-/// supplied by the surface loader; retaining them prevents identity reuse.
+/// Image instances are immutable inputs supplied by the surface loader.
+/// Retaining the previous frame's inputs prevents identity reuse.
 final class SurfaceCompositionCache: ObservableObject {
     private struct ImageInput: Equatable {
         let image: NSImage
@@ -44,17 +44,30 @@ final class SurfaceCompositionCache: ObservableObject {
         }
     }
 
-    private var baseInput: ImageInput?
     private var layerInputs: [LayerInput]?
     private var rendered: NSImage?
+    private let prefixByteLimit: Int
+    private var prefix: SurfaceBlendRenderer.Prefix?
+
+    // Keep nested dress-up caches small. Only a character view opts into an
+    // additional buffer for layers below the changing eyes, mouth, etc.
+    init(prefixByteLimit: Int = 0) { self.prefixByteLimit = prefixByteLimit }
+
+    var cachedPrefixCount: Int { prefix?.count ?? 0 }
 
     func composite(base: NSImage?, overlays: [SurfaceOverlay]) -> NSImage? {
-        let baseInput = base.map(ImageInput.init)
-        let layerInputs = overlays.map(LayerInput.init)
-        if self.layerInputs == layerInputs && self.baseInput == baseInput { return rendered }
-        let rendered = SurfaceBlendRenderer.composite(base: base, overlays: overlays)
-        self.baseInput = baseInput
-        self.layerInputs = layerInputs
+        let ordered = SurfaceBlendRenderer.orderedLayers(base: base, overlays: overlays)
+        let inputs = ordered.map(LayerInput.init)
+        if layerInputs == inputs { return rendered }
+        var common = 0
+        if prefixByteLimit > 0, let previous = layerInputs {
+            while common < min(previous.count, inputs.count), previous[common] == inputs[common] {
+                common += 1
+            }
+        }
+        let rendered = SurfaceBlendRenderer.render(ordered, common: common, prefix: &prefix,
+                                                   byteLimit: prefixByteLimit)
+        layerInputs = inputs
         self.rendered = rendered
         return rendered
     }
@@ -64,7 +77,18 @@ final class SurfaceCompositionCache: ObservableObject {
 /// simple SwiftUI opacity modifier. The input/output buffers use an
 /// unpremultiplied RGBA layout with rows ordered from the top of the image.
 enum SurfaceBlendRenderer {
+    fileprivate struct Prefix {
+        let size: CGSize
+        let count: Int
+        let pixels: [UInt8]
+    }
+
     static func composite(base: NSImage?, overlays: [SurfaceOverlay]) -> NSImage? {
+        var prefix: Prefix?
+        return render(orderedLayers(base: base, overlays: overlays), common: 0, prefix: &prefix, byteLimit: 0)
+    }
+
+    fileprivate static func orderedLayers(base: NSImage?, overlays: [SurfaceOverlay]) -> [SurfaceOverlay] {
         // Treat the base as an ordinary layer so `background` animations can
         // be placed before it. A synthetic insertion order keeps the base
         // before ordinary zOrder=0 overlays while preserving all existing
@@ -79,14 +103,32 @@ enum SurfaceBlendRenderer {
                 blendMode: .normal
             ))
         }
-        let ordered = SurfaceOverlay.sortedForDisplay(layers)
-        let canvasSize = canvasSize(base: nil, overlays: ordered)
-        let width = Int(canvasSize.width.rounded(.up))
-        let height = Int(canvasSize.height.rounded(.up))
-        guard width > 0, height > 0 else { return nil }
+        return SurfaceOverlay.sortedForDisplay(layers)
+    }
 
-        var destination = imagePixels(nil, size: CGSize(width: width, height: height))
-        for overlay in ordered where overlay.image.isValid {
+    fileprivate static func render(_ ordered: [SurfaceOverlay], common: Int, prefix: inout Prefix?,
+                                   byteLimit: Int) -> NSImage? {
+        let canvasSize = canvasSize(base: nil, overlays: ordered)
+        guard let width = Int(exactly: canvasSize.width.rounded(.up)), width > 0,
+              let height = Int(exactly: canvasSize.height.rounded(.up)), height > 0,
+              width <= Int.max / 4 / height else {
+            prefix = nil
+            return nil
+        }
+        let size = CGSize(width: width, height: height)
+        if let saved = prefix, saved.size != size || saved.count > common { prefix = nil }
+        var destination = prefix?.pixels ?? imagePixels(nil, size: size)
+        // Cache only a contiguous prefix, in final stacking order. Alpha-aware
+        // methods cannot use a separately composited suffix. An Array write
+        // copies the saved pixels once, before drawing the changing layers.
+        let keep = destination.count <= byteLimit ? min(ordered.count - 1, common) : 0
+        for index in (prefix?.count ?? 0)..<ordered.count {
+            if index == keep && keep > 0 && prefix?.count != keep {
+                prefix = Prefix(size: size, count: index, pixels: destination)
+            }
+            let overlay = ordered[index]
+            guard overlay.image.isValid else { continue }
+
             let sourceSize = CGSize(
                 width: max(1, overlay.image.size.width.rounded(.up)),
                 height: max(1, overlay.image.size.height.rounded(.up))
@@ -94,7 +136,7 @@ enum SurfaceBlendRenderer {
             let source = imagePixels(overlay.image, size: sourceSize)
             composite(
                 destinationPixels: &destination,
-                destinationSize: CGSize(width: width, height: height),
+                destinationSize: size,
                 sourcePixels: source,
                 sourceSize: sourceSize,
                 offset: overlay.offset,
@@ -102,7 +144,7 @@ enum SurfaceBlendRenderer {
                 opacity: overlay.alpha
             )
         }
-        return image(pixels: destination, size: CGSize(width: width, height: height))
+        return image(pixels: destination, size: size)
     }
 
     /// Testable pixel-level composition entry point.
@@ -131,27 +173,31 @@ enum SurfaceBlendRenderer {
         mode: SurfaceBlendMode,
         opacity: Double
     ) {
-        let destinationWidth = Int(destinationSize.width.rounded(.up))
-        let destinationHeight = Int(destinationSize.height.rounded(.up))
-        let sourceWidth = Int(sourceSize.width.rounded(.up))
-        let sourceHeight = Int(sourceSize.height.rounded(.up))
-        guard destinationWidth > 0, destinationHeight > 0,
-              sourceWidth > 0, sourceHeight > 0,
-              destinationPixels.count >= destinationWidth * destinationHeight * 4,
-              sourcePixels.count >= sourceWidth * sourceHeight * 4 else {
-            return
-        }
+        // Validate dimensions with division before any pixel-count products.
+        guard let destinationWidth = Int(exactly: destinationSize.width.rounded(.up)), destinationWidth > 0,
+              let destinationHeight = Int(exactly: destinationSize.height.rounded(.up)), destinationHeight > 0,
+              let sourceWidth = Int(exactly: sourceSize.width.rounded(.up)), sourceWidth > 0,
+              let sourceHeight = Int(exactly: sourceSize.height.rounded(.up)), sourceHeight > 0,
+              destinationWidth <= destinationPixels.count / 4 / destinationHeight,
+              sourceWidth <= sourcePixels.count / 4 / sourceHeight else { return }
 
-        if destinationPixels.count > destinationWidth * destinationHeight * 4 {
-            destinationPixels.removeLast(destinationPixels.count - destinationWidth * destinationHeight * 4)
-        }
-        let offsetX = Int(offset.x.rounded(.down))
-        let offsetY = Int(offset.y.rounded(.down))
+        let count = destinationWidth * destinationHeight * 4
+        if destinationPixels.count > count { destinationPixels.removeLast(destinationPixels.count - count) }
+        guard let offsetX = Int(exactly: offset.x.rounded(.down)),
+              let offsetY = Int(exactly: offset.y.rounded(.down)),
+              offsetX > -sourceWidth, offsetX < destinationWidth,
+              offsetY > -sourceHeight, offsetY < destinationHeight else { return }
         let clampedOpacity = max(0, min(1, opacity))
-        let isNormal = mode == .normal
-        let isReplace = mode == .replace
-        let isReduce = mode == .reduce
-
+        let rowMode: OurinPixelMode?
+        switch mode {
+        case .normal: rowMode = OurinNormal
+        case .overlayFast: rowMode = OurinOverlayFast
+        case .interpolate: rowMode = OurinInterpolate
+        case .asis: rowMode = OurinAsIs
+        case .replace: rowMode = OurinReplace
+        case .reduce: rowMode = OurinReduce
+        case .blend: rowMode = nil
+        }
         let startX = max(0, -offsetX), endX = min(sourceWidth, destinationWidth - offsetX)
         let startY = max(0, -offsetY), endY = min(sourceHeight, destinationHeight - offsetY)
         guard startX < endX, startY < endY else { return }
@@ -164,56 +210,20 @@ enum SurfaceBlendRenderer {
                 for sourceY in startY..<endY {
                     var sourceIndex = (sourceY * sourceWidth + startX) * 4
                     var destinationIndex = ((sourceY + offsetY) * destinationWidth + startX + offsetX) * 4
+                    if let rowMode {
+                        OurinCompositeRow(result.advanced(by: destinationIndex),
+                                          sourcePixels.advanced(by: sourceIndex),
+                                          endX - startX, rowMode, clampedOpacity)
+                        continue
+                    }
+                    guard case .blend(_, let destinationAlphaAware) = mode else { return }
                     for sourceX in startX..<endX {
                         defer { sourceIndex += 4; destinationIndex += 4 }
-                        let sourceAlphaByte = sourcePixels[sourceIndex + 3]
                         let destinationAlphaByte = result[destinationIndex + 3]
-                        // Keep replace/reduce/asis semantics for transparent pixels.
-                        // Ordinary source-over must also canonicalize transparent RGB.
-                        if isNormal {
-                            if sourceAlphaByte == 255 && clampedOpacity == 1 {
-                                result[destinationIndex] = sourcePixels[sourceIndex]
-                                result[destinationIndex + 1] = sourcePixels[sourceIndex + 1]
-                                result[destinationIndex + 2] = sourcePixels[sourceIndex + 2]
-                                result[destinationIndex + 3] = 255
-                                continue
-                            }
-                            if sourceAlphaByte == 0 || clampedOpacity == 0 {
-                                if destinationAlphaByte == 0 {
-                                    result[destinationIndex] = 0
-                                    result[destinationIndex + 1] = 0
-                                    result[destinationIndex + 2] = 0
-                                }
-                                continue
-                            }
-                        }
-                        let sourceAlpha = Double(sourceAlphaByte) / 255 * clampedOpacity
+                        let sourceAlpha = Double(sourcePixels[sourceIndex + 3]) / 255 * clampedOpacity
                         let destinationAlpha = Double(destinationAlphaByte) / 255
-                        let effectiveAlpha: Double
-                        switch mode {
-                        case .normal:
-                            effectiveAlpha = sourceAlpha
-                        case .overlayFast:
-                            // UKADOC: the less transparent the base layer is, the
-                            // more strongly the new layer is composited.
-                            effectiveAlpha = sourceAlpha * destinationAlpha
-                        case .interpolate:
-                            // UKADOC: the more transparent the base layer is, the
-                            // more strongly the new layer is composited.
-                            effectiveAlpha = sourceAlpha * (1 - destinationAlpha)
-                        case .asis:
-                            // asis ignores the source transparency/key colour. The
-                            // RGB values have already passed through surface loading.
-                            effectiveAlpha = clampedOpacity
-                        case .replace:
-                            effectiveAlpha = sourceAlpha
-                        case .reduce:
-                            effectiveAlpha = 0
-                        case .blend(_, let destinationAlphaAware):
-                            effectiveAlpha = sourceAlpha * (destinationAlphaAware ? destinationAlpha : 1)
-                        }
-
-                        if effectiveAlpha == 0 && !isReplace && !isReduce {
+                        let effectiveAlpha = sourceAlpha * (destinationAlphaAware ? destinationAlpha : 1)
+                        if effectiveAlpha == 0 {
                             if destinationAlphaByte == 0 {
                                 result[destinationIndex] = 0
                                 result[destinationIndex + 1] = 0
@@ -228,26 +238,6 @@ enum SurfaceBlendRenderer {
                         let destinationRed = Double(result[destinationIndex]) / 255
                         let destinationGreen = Double(result[destinationIndex + 1]) / 255
                         let destinationBlue = Double(result[destinationIndex + 2]) / 255
-                        if case .replace = mode {
-                            // replace is scoped to the source image rectangle. A fully
-                            // transparent source pixel therefore clears the destination
-                            // instead of falling back to source-over.
-                            result[destinationIndex] = byte(sourceRed)
-                            result[destinationIndex + 1] = byte(sourceGreen)
-                            result[destinationIndex + 2] = byte(sourceBlue)
-                            result[destinationIndex + 3] = byte(sourceAlpha)
-                            continue
-                        }
-                        if case .reduce = mode {
-                            // reduce keeps the destination colour and multiplies its
-                            // alpha by the source alpha. Source RGB is intentionally
-                            // ignored by the SERIKO specification.
-                            result[destinationIndex] = byte(destinationRed)
-                            result[destinationIndex + 1] = byte(destinationGreen)
-                            result[destinationIndex + 2] = byte(destinationBlue)
-                            result[destinationIndex + 3] = byte(destinationAlpha * sourceAlpha)
-                            continue
-                        }
                         let blended = blendComponents(
                             mode: mode,
                             source: (sourceRed, sourceGreen, sourceBlue),
@@ -493,37 +483,24 @@ enum SurfaceBlendRenderer {
     }
 
     private static func imagePixels(_ image: NSImage?, size: CGSize) -> [UInt8] {
-        let width = Int(size.width.rounded(.up))
-        let height = Int(size.height.rounded(.up))
-        var pixels = [UInt8](repeating: 0, count: max(0, width * height * 4))
-        guard let image, width > 0, height > 0 else { return pixels }
-        guard let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ) else { return pixels }
+        guard let width = Int(exactly: size.width.rounded(.up)), width > 0,
+              let height = Int(exactly: size.height.rounded(.up)), height > 0,
+              width <= Int.max / 4 / height else { return [] }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let image else { return pixels }
         var proposedRect = CGRect(origin: .zero, size: image.size)
         guard let cgImage = image.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil) else {
             return pixels
         }
-        // CGBitmapContext のメモリは無変換の描画で先頭行＝画像の上端になる。
-        // コンポジタの「row0＝上端、+Y＝下向き」と一致するのでここでは反転しない。
-        // （以前はここと image(pixels:) の両方で反転しており、内容は元に戻る一方で
-        //   オフセット付き element/overlay の位置だけが H - y - h に鏡映されていた）
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
-
         pixels.withUnsafeMutableBufferPointer { buffer in
-            for index in stride(from: 0, to: buffer.count, by: 4) {
-                let alpha = buffer[index + 3]
-                guard alpha != 255 else { continue }
-                buffer[index] = unpremultiply(buffer[index], alpha: alpha)
-                buffer[index + 1] = unpremultiply(buffer[index + 1], alpha: alpha)
-                buffer[index + 2] = unpremultiply(buffer[index + 2], alpha: alpha)
-            }
+            guard let address = buffer.baseAddress, let context = CGContext(
+                data: address, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ) else { return }
+            // 先頭行は画像の上端。上下を反転させるとパーツのオフセットも反転する。
+            context.draw(cgImage, in: CGRect(origin: .zero, size: size))
+            OurinUnpremultiplyRGBA(address, buffer.count / 4)
         }
         return pixels
     }
@@ -567,10 +544,5 @@ enum SurfaceBlendRenderer {
 
     private static func byte(_ value: Double) -> UInt8 {
         UInt8((max(0, min(1, value)) * 255).rounded())
-    }
-
-    private static func unpremultiply(_ component: UInt8, alpha: UInt8) -> UInt8 {
-        guard alpha > 0 else { return 0 }
-        return UInt8(min(255, (Int(component) * 255 + Int(alpha) / 2) / Int(alpha)))
     }
 }

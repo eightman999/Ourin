@@ -11,12 +11,13 @@ struct RateOfUseStoreTests {
 
         let store = RateOfUseStore(defaults: defaults)
         let identifier = "/tmp/ourin-rateofuse-\(UUID().uuidString)"
-        store.beginSession(
+        let previousBootCount = store.beginSession(
             identifier: identifier,
             name: "Test Ghost",
             sakuraname: "Sakura",
             keroname: "Kero"
         )
+        #expect(previousBootCount == 0)
         store.recordTalk(
             identifier: identifier,
             name: "Test Ghost",
@@ -37,5 +38,9 @@ struct RateOfUseStoreTests {
         #expect(entry.boottime == 1)
         #expect(entry.bootminute == 0)
         #expect(entry.percent == 100)
+
+        let newSession = RateOfUseStore(defaults: defaults)
+        #expect(newSession.beginSession(identifier: identifier, name: "Test Ghost", sakuraname: "Sakura", keroname: "Kero") == 1)
+        #expect(newSession.beginSession(identifier: identifier + "-other", name: "New", sakuraname: "Other", keroname: "") == 0)
     }
 }

@@ -31,8 +31,10 @@ public final class SerikoExecutor {
 
     private func rebuildSchedulableAnimationIDs() {
         schedulableAnimationIDs = definitions.compactMap { id, definition -> Int? in
-            let components = definition.interval.components
-            return components.isEmpty || components == [.never] ? nil : id
+            // 多数を占める単独の never では一時配列を作らない。
+            if case .never = definition.interval { return nil }
+            if case .combined = definition.interval, definition.interval.components.isEmpty { return nil }
+            return id
         }.sorted()
     }
     private var configuredOffsets: [Int: (x: Int, y: Int)] = [:]
@@ -88,7 +90,7 @@ public final class SerikoExecutor {
     /// Run the initial cycle immediately, then retain normal periodic spacing.
     public func startInitialPeriodicAnimations() {
         let now = nowProvider()
-        for id in definitions.keys.sorted() {
+        for id in schedulableAnimationIDs {
             guard let definition = definitions[id],
                   definition.interval.components.contains(where: { if case .periodic = $0 { return true }; return false }),
                   let first = definition.patterns.first, first.duration == 0,
@@ -129,18 +131,20 @@ public final class SerikoExecutor {
         let now = nowProvider()
         var preserved: [Int: AnimationState] = [:]
         var stoppedIDs: [Int] = []
-        let sharedIDs = Set(animations.compactMap { id, replacement -> Int? in
-            guard let previous = previousDefinitions[id], !replacement.patterns.isEmpty,
-                  hasOption("shared-index", in: previous), hasOption("shared-index", in: replacement) else { return nil }
-            return id
-        })
+        // 引き継ぐ可能性があるのは実行中の状態と明示したオフセットだけ。
+        // 未使用の定義まで shared-index の集合に展開しない。
+        func sharedReplacement(for id: Int) -> SerikoParser.AnimationDefinition? {
+            guard let previous = previousDefinitions[id], let replacement = animations[id],
+                  !replacement.patterns.isEmpty, hasOption("shared-index", in: previous),
+                  hasOption("shared-index", in: replacement) else { return nil }
+            return replacement
+        }
 
         // SSP's shared-index is the one exception to the normal surface
         // transition reset: both the source and destination definitions must
         // opt in, and the current pattern index must exist in the destination.
         for (animationID, var state) in activeAnimations {
-            guard sharedIDs.contains(animationID),
-                  let replacement = animations[animationID],
+            guard let replacement = sharedReplacement(for: animationID),
                   state.currentPatternIndex >= 0,
                   state.currentPatternIndex < replacement.patterns.count else {
                 stoppedIDs.append(animationID)
@@ -155,7 +159,7 @@ public final class SerikoExecutor {
 
         definitions = animations
         activeAnimations = preserved
-        configuredOffsets = configuredOffsets.filter { sharedIDs.contains($0.key) }
+        configuredOffsets = configuredOffsets.filter { sharedReplacement(for: $0.key) != nil }
         // 抑制状態は現サーフェスに属するため、定義を置き換えたら新しい
         // サーフェスの always アニメーションを通常どおり自動起動できる。
         suppressedAlwaysAnimationIDs.removeAll()
@@ -506,9 +510,7 @@ public final class SerikoExecutor {
     public func stopAllAnimations(suppressAlwaysAnimations: Bool = false) {
         if suppressAlwaysAnimations {
             suppressedAlwaysAnimationIDs.formUnion(
-                definitions.compactMap { id, definition in
-                    definition.interval.components.contains(.always) ? id : nil
-                }
+                schedulableAnimationIDs.filter { definitions[$0]?.interval.components.contains(.always) == true }
             )
         }
         let ids = Array(activeAnimations.keys)

@@ -95,10 +95,11 @@ public enum EventReferenceTable {
         ], category: "ghost"),
 
         // MARK: - 見切れ / 重なり（UKADOC: Reference0=現在状態, Reference1=直前状態, 区切りはバイト値1）
-        .init(id: "OnOffscreen", references: ["current", "previous"], category: "shell"),
-        .init(id: "OnOverlap", references: ["current", "previous"], category: "shell"),
-        .init(id: "OnOtherOffscreen", references: ["current", "previous"], category: "shell"),
-        .init(id: "OnOtherOverlap", references: ["current", "previous"], category: "shell"),
+        .init(id: "OnMoveComplete", references: ["id", "scope", "result", "x", "y", "remainingX", "remainingY", "elapsed"], category: "shell"),
+        .init(id: "OnOffscreen", references: ["current", "previous", "moving", "moveIDs"], category: "shell"),
+        .init(id: "OnOverlap", references: ["current", "previous", "moving", "moveIDs"], category: "shell"),
+        .init(id: "OnOtherOffscreen", references: ["current", "previous", "moving", "moveIDs"], category: "shell"),
+        .init(id: "OnOtherOverlap", references: ["current", "previous", "moving", "moveIDs"], category: "shell"),
 
         // MARK: - 時刻系
         .init(id: "OnSecondChange", references: ["uptimeHours", "mikire", "kasanari", "canTalk", "idleSecondsSSP"], category: "time"),
@@ -108,6 +109,8 @@ public enum EventReferenceTable {
 
         // MARK: - カレンダー
         // UKADOC: スケジュールイベントの Reference0..3 は type/caption/subtitle/script。
+        .init(id: "OnExecuteScheduleComplete", references: ["operation", "uid"], category: "calendar"),
+        .init(id: "OnExecuteScheduleFailure", references: ["operation", "reason", "uid"], category: "calendar"),
         .init(id: "OnSchedule5MinutesToGo", references: ["type", "caption", "subtitle", "script"], category: "calendar"),
         .init(id: "OnScheduleRead", references: ["type", "caption", "subtitle", "script"], category: "calendar"),
         .init(id: "OnSchedulesenseBegin", references: ["sensorName"], category: "calendar"),
@@ -127,15 +130,15 @@ public enum EventReferenceTable {
         .init(id: "OnMouseUp", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
         .init(id: "OnMouseMove", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
         .init(id: "OnMouseWheel", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
-        .init(id: "OnMouseEnter", references: ["x", "y", "wheelDelta", "scopeID", "collisionID"], category: "mouse"),
-        .init(id: "OnMouseLeave", references: ["x", "y", "wheelDelta", "scopeID", "collisionID"], category: "mouse"),
+        .init(id: "OnMouseEnter", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
+        .init(id: "OnMouseLeave", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
         .init(id: "OnMouseDragStart", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
         .init(id: "OnMouseDragEnd", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
         .init(id: "OnMouseGesture", references: ["direction", "startPosition", "endPosition"], category: "mouse"),
         .init(id: "OnMouseDownEx", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
         .init(id: "OnMouseUpEx", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
-        .init(id: "OnMouseEnterAll", references: ["x", "y", "wheelDelta", "scopeID", "collisionID"], category: "mouse"),
-        .init(id: "OnMouseLeaveAll", references: ["x", "y", "wheelDelta", "scopeID", "collisionID"], category: "mouse"),
+        .init(id: "OnMouseEnterAll", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
+        .init(id: "OnMouseLeaveAll", references: ["x", "y", "wheelDelta", "scopeID", "collisionID", "button", "deviceType"], category: "mouse"),
         .init(id: "OnMouseHover", references: ["x", "y", "wheelDelta", "scopeID", "collisionID"], category: "mouse"),
 
         // MARK: - キー
@@ -147,7 +150,7 @@ public enum EventReferenceTable {
         .init(id: "OnBalloonBreak", references: ["displayedScript", "scope", "breakPosition"], category: "ui"),
         .init(id: "OnBalloonClose", references: ["displayedScript"], category: "ui"),
         .init(id: "OnBalloonTimeout", references: ["displayedScript", "remainingTime"], category: "ui"),
-        .init(id: "OnBalloonChange", references: ["prevBalloonName", "newBalloonName", "phase"], category: "ui"),
+        .init(id: "OnBalloonChange", references: ["balloonName", "balloonPath"], category: "ui"),
         .init(id: "OnChoiceEnter", references: ["label", "choiceID", "extInfo"], category: "ui"),
         .init(id: "OnChoiceHover", references: ["label", "choiceID", "extInfo"], category: "ui"),
         .init(id: "OnChoiceSelect", references: ["choiceID"], category: "ui"),
@@ -201,16 +204,20 @@ public enum EventReferenceTable {
         .init(id: "OnExecuteHTTPComplete", references: ["method", "asyncID", "url", "data", "result", "cookie", "responseHeaders"], category: "network"),
         .init(id: "OnExecuteHTTPProgress", references: ["method", "asyncID", "url", "data", "result", "cookie", "responseHeaders"], category: "network"),
         .init(id: "OnExecuteHTTPFailure", references: ["method", "asyncID", "url", "data", "result", "cookie", "responseHeaders"], category: "network"),
-        // R9 の証明書チェーンは発火箇所で raw Reference9 として追加する。
-        .init(id: "OnExecuteHTTPSSLInfo", references: ["asyncID", "url", "statusCode", "tlsVersion"], category: "network"),
+        .init(id: "OnExecuteHTTPInfo", references: ["asyncID", "url", "entry"], category: "network"),
+        .init(id: "OnExecuteHTTPSSLInfo", references: ["asyncID", "url", "statusCode", "tlsVersion", "cipherSuite", "subject", "validFrom", "validUntil", "issuer", "commonNames"], category: "network"),
         // Streaming は Complete の R4 をチャンク本文に置き換える。
         .init(id: "OnExecuteHTTPStreaming", references: ["method", "asyncID", "url", "data", "body", "cookie", "responseHeaders"], category: "network"),
-        .init(id: "OnExecuteWebSocketOpen", references: ["url"], category: "network"),
-        .init(id: "OnExecuteWebSocketReceive", references: ["payload", "url", "dataType"], category: "network"),
+        .init(id: "OnExecuteWebSocketOpen", references: ["asyncID", "url", "statusCode"], category: "network"),
+        .init(id: "OnExecuteWebSocketReceive", references: ["asyncID", "url", "opcode", "payload"], category: "network"),
         .init(id: "OnExecuteWebSocketSend", references: ["payload", "url", "dataType"], category: "network"),
         .init(id: "OnExecuteWebSocketState", references: ["state", "url"], category: "network"),
         .init(id: "OnExecuteWebSocketError", references: ["reason", "url"], category: "network"),
-        .init(id: "OnExecuteWebSocketClose", references: ["url"], category: "network"),
+        .init(id: "OnExecuteWebSocket_Info", references: ["asyncID", "url", "entry"], category: "network"),
+        .init(id: "OnExecuteWebSocket_SSLInfo", references: ["asyncID", "url", "statusCode", "tlsVersion", "cipherSuite", "subject", "validFrom", "validUntil", "issuer", "commonNames"], category: "network"),
+        .init(id: "OnExecuteWebSocketFailure", references: ["asyncID", "url", "reason"], category: "network"),
+        .init(id: "OnExecuteWebSocketReconnect", references: ["asyncID", "url", "statusCode"], category: "network"),
+        .init(id: "OnExecuteWebSocketClose", references: ["asyncID", "url", "reason"], category: "network"),
 
         // MARK: - メディア
         // OnMusicPlay 系はローカルの \\![sound] ではなく外部メディアプレイヤーの曲情報。
@@ -292,9 +299,8 @@ public enum EventReferenceTable {
         // MARK: - SSTP
         .init(id: "OnSSTPBlacklisting", references: ["ipAddress", "securityOrigin"], category: "sstp"),
         .init(id: "OnSSTPBreak", references: ["script", "scope", "breakPosition"], category: "sstp"),
-        // SSTP COMMUNICATE は R0=送信元、R1=Sentence。ローカル CommunicateBox
-        // は GhostManager が ECHO/1.0 の拡張配置（R0=user, R1=空, R2=種別,
-        // R3=本文）を生成するが、外部 SSTP の基本契約はこの2項を維持する。
+        // CommunicateBox は R0=user、R1=本文。SSTP COMMUNICATE は Sender、
+        // Sentence に続いて送信側の拡張 Reference を R2 以降に渡す。
         .init(id: "OnCommunicate", references: ["sender", "sentence"], category: "sstp"),
 
         // MARK: - AI トーク
@@ -302,7 +308,7 @@ public enum EventReferenceTable {
 
         // MARK: - UKADOC「Notifyイベント（戻り値無視）」
         // 小文字の SHIORI/3.0 Request ID 群
-        .init(id: "basewareversion", references: [], notifyReturnIgnored: true, category: "system"),
+        .init(id: "basewareversion", references: ["version", "baseware", "versionDetail"], notifyReturnIgnored: true, category: "system"),
         .init(id: "hwnd", references: [], notifyReturnIgnored: true, category: "system"),
         .init(id: "uniqueid", references: [], notifyReturnIgnored: true, category: "system"),
         .init(id: "capability", references: [], notifyReturnIgnored: true, category: "system"),
@@ -327,8 +333,8 @@ public enum EventReferenceTable {
         .init(id: "enable_debug", references: [], notifyReturnIgnored: true, category: "system"),
         // OnNotify* 群
         .init(id: "OnNotifySelfInfo", references: ["ghostName", "sakuraName", "keroName", "shellName", "shellPath", "balloonName", "balloonPath"], notifyReturnIgnored: true, category: "system"),
-        .init(id: "OnNotifyBalloonInfo", references: ["balloonName", "balloonPath"], notifyReturnIgnored: true, category: "system"),
-        .init(id: "OnNotifyShellInfo", references: ["shellName", "shellPath"], notifyReturnIgnored: true, category: "system"),
+        .init(id: "OnNotifyBalloonInfo", references: ["balloonName", "balloonPath", "surfaceList"], notifyReturnIgnored: true, category: "system"),
+        .init(id: "OnNotifyShellInfo", references: ["shellName", "shellPath", "surfaceList"], notifyReturnIgnored: true, category: "system"),
         // Reference* contains a byte-value-1-delimited MAYUNA record.
         .init(id: "OnNotifyDressupInfo", references: ["dressupInfo"], notifyReturnIgnored: true, category: "system"),
         .init(id: "OnNotifyUserInfo", references: ["addressName", "fullName", "birthday", "gender"], notifyReturnIgnored: true, category: "system"),
@@ -361,9 +367,15 @@ public enum EventReferenceTable {
         .init(id: "OnDumpSurfaceFailure", references: ["reason"], category: "shell"),
         .init(id: "OnEmptyRecycleBinComplete", references: ["count"], category: "system"),
         .init(id: "OnEmptyRecycleBinFailure", references: ["reason"], category: "system"),
+        .init(id: "OnExecuteICalComplete", references: ["calendar", "item"], category: "network"),
+        .init(id: "OnExecuteICalFailure", references: ["method", "asyncID", "url", "data", "result", "cookie", "responseHeaders"], category: "network"),
+        .init(id: "OnExecuteICalProgress", references: ["method", "asyncID", "url", "data", "result", "cookie", "responseHeaders"], category: "network"),
+        .init(id: "OnExecuteICal_Info", references: ["asyncID", "url", "entry"], category: "network"),
+        .init(id: "OnExecuteICal_SSLInfo", references: ["asyncID", "url", "statusCode", "tlsVersion", "cipherSuite", "subject", "validFrom", "validUntil", "issuer", "commonNames"], category: "network"),
+        .init(id: "OnExecuteRSS_Info", references: ["asyncID", "url", "entry"], category: "network"),
         .init(id: "OnExecuteRSSComplete", references: ["item"], category: "network"),
         .init(id: "OnExecuteRSSFailure", references: ["method", "asyncID", "url", "data", "result", "cookie", "responseHeaders"], category: "network"),
-        .init(id: "OnExecuteRSS_SSLInfo", references: ["asyncID", "url", "statusCode", "tlsVersion"], category: "network"),
+        .init(id: "OnExecuteRSS_SSLInfo", references: ["asyncID", "url", "statusCode", "tlsVersion", "cipherSuite", "subject", "validFrom", "validUntil", "issuer", "commonNames"], category: "network"),
         .init(id: "OnExtractArchiveBegin", references: ["archivePath", "destPath"], category: "update"),
         .init(id: "OnExtractArchiveComplete", references: ["eventID", "fileCount", "compressedSize", "uncompressedSize"], category: "update"),
         .init(id: "OnExtractArchiveFailure", references: ["eventID", "error"], category: "update"),
@@ -487,11 +499,11 @@ public enum EventReferenceTable {
         .init(id: "OnDeviceArrival", references: ["path"], category: "system"),
         .init(id: "OnDeviceRemove", references: ["path"], category: "system"),
         .init(id: "OnURLDragDropping", references: ["url", "scopeID"], category: "dragdrop"),
-        .init(id: "OnGamepadConnected", references: ["deviceName"], category: "input"),
-        .init(id: "OnGamepadDisconnected", references: ["deviceName"], category: "input"),
-        .init(id: "OnGamepadButtonDown", references: ["button", "deviceName"], category: "input"),
-        .init(id: "OnGamepadButtonUp", references: ["button", "deviceName"], category: "input"),
-        .init(id: "OnGamepadAxisMove", references: ["axis", "x", "y", "deviceName"], category: "input"),
+        .init(id: "OnGamepadConnected", references: ["padIndex", "source"], category: "input"),
+        .init(id: "OnGamepadDisconnected", references: ["padIndex", "source"], category: "input"),
+        .init(id: "OnGamepadButtonDown", references: ["padIndex", "button", "source"], category: "input"),
+        .init(id: "OnGamepadButtonUp", references: ["padIndex", "button", "source"], category: "input"),
+        .init(id: "OnGamepadAxisMove", references: ["padIndex", "axis", "raw", "normalized", "source"], category: "input"),
         // UKADOC: Reference0 は機能の有効状態 (0/1)。詳細な状態名は Ourin 拡張の Reference1。
         .init(id: "OnSpeechSynthesisStatus", references: ["enabled", "status"], category: "system"),
         .init(id: "OnVoiceRecognitionStatus", references: ["enabled", "status"], category: "system"),

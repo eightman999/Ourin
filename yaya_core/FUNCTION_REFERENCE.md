@@ -48,7 +48,7 @@ compatibility limits.
 | `CUTSPACE(str)` | Trim whitespace | `CUTSPACE(" hi ")` → `"hi"` |
 | `CHR(code)` | ASCII code to character | `CHR(65)` → `"A"` |
 | `CHRCODE(str)` | Character to ASCII code | `CHRCODE("A")` → `65` |
-| `GETSTRBYTES(str)` | Get byte length | `GETSTRBYTES("hi")` → `2` |
+| `GETSTRBYTES(str[, charset])` | Byte length in Shift_JIS by default. Accepts a YAYA charset ID or name. | `GETSTRBYTES("桜")` → `2`, `GETSTRBYTES("桜", 1)` → `3` |
 | `STRFORM(fmt, ...)` | Format string (simplified) | `STRFORM("Hi %s", "there")` |
 
 ### Math Operations (20)
@@ -81,8 +81,8 @@ compatibility limits.
 | `IARRAY()` | Create empty array | `IARRAY()` → `[]` |
 | `ARRAYSIZE(arr)` | Get array size | `ARRAYSIZE(arr)` → `3` |
 | `SPLIT(str, delim)` | Split string to array | `SPLIT("a,b", ",")` → `["a","b"]` |
-| `ASEARCH(arr, value)` | Search array, return index | `ASEARCH(arr, "b")` → `1` |
-| `ASEARCHEX(arr, value, start)` | Search from position | `ASEARCHEX(arr, "b", 0)` → `1` |
+| `ASEARCH(key, values...)` | First matching index, or -1. The older Ourin form `ASEARCH(arr, key)` is also supported. | `ASEARCH("b", ("a", "b"))` → `1` |
+| `ASEARCHEX(key, values...)` | Array of all matching indices. The older Ourin form `ASEARCHEX(arr, key, start)` still returns the first index from start. | `ASEARCHEX("b", ("a", "b", "b"))` → `[1, 2]` |
 | `ASEARCHPOS(arr, value, start)` | Search from position (default 0) | `ASEARCHPOS(arr, "b", 2)` → `3` |
 | `ASORT(arr)` | Sort array | `ASORT(["c","a","b"])` → `["a","b","c"]` |
 | `ARRAYDEDUP(arr)` | Remove duplicates | `ARRAYDEDUP(["a","a"])` → `["a"]` |
@@ -250,8 +250,8 @@ Regex functions implemented via C++ `std::regex` (ECMAScript syntax).
 | `STRDIGEST(str, algo)` | String hash (`md5`/`sha1`/`crc32`) | `STRDIGEST("test", "md5")` |
 | `CHARSETLIB(encoding)` | Set charset for subsequent SAORI requests | `CHARSETLIB("UTF-8")` → `1` |
 | `CHARSETLIBEX(encoding)` | Set charset (extended alias) | `CHARSETLIBEX("Shift_JIS")` → `1` |
-| `CHARSETTEXTTOID(text)` | Charset name to ID | `CHARSETTEXTTOID("UTF-8")` → `0` |
-| `CHARSETIDTOTEXT(id)` | Charset ID to name | `CHARSETIDTOTEXT(0)` → `"UTF-8"` |
+| `CHARSETTEXTTOID(text)` | Charset name to YAYA ID, or -1 for an unknown name | `CHARSETTEXTTOID("UTF-8")` → `1` |
+| `CHARSETIDTOTEXT(id)` | YAYA charset ID to name | `CHARSETIDTOTEXT(0)` → `"Shift_JIS"` |
 | `ZEN2HAN(str)` | Full to half-width ASCII/space conversion | `ZEN2HAN("ＡＢＣ")` |
 | `HAN2ZEN(str)` | Half to full-width ASCII/space conversion | `HAN2ZEN("ABC")` |
 

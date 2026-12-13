@@ -34,9 +34,14 @@ def extract(pin, dest, cache):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lua', choices=['luajit52','lua54'],default='luajit52')
+    parser.add_argument('--arch',choices=['arm64','x86_64'],help='macOS target architecture (default: host)')
+    parser.add_argument('--output',type=Path)
+    parser.add_argument('--cache',type=Path)
     args=parser.parse_args()
     suffix='' if args.lua=='luajit52' else '-lua54'
-    output=ROOT/('build/engines/emo-rs'+suffix); cache=ROOT/('build/deps/emo-rs'+suffix)
+    output=(args.output or ROOT/('build/engines/emo-rs'+suffix)).resolve()
+    cache=(args.cache or ROOT/('build/deps/emo-rs'+suffix)).resolve()
+    target={'arm64':'aarch64-apple-darwin','x86_64':'x86_64-apple-darwin'}.get(args.arch)
     for directory in (output,cache): directory.mkdir(parents=True,exist_ok=True)
     pin=json.loads((HERE/'UPSTREAM.json').read_text()); source=cache/'source'
     extract(pin['emo'],source,cache)
@@ -55,9 +60,18 @@ def main():
     lock=HERE/('Cargo.lock' if args.lua=='luajit52' else 'Cargo.lua54.lock')
     shutil.copyfile(lock,source/'Cargo.lock')
     env={**os.environ,'CARGO_TARGET_DIR':str(cache/'target')}
-    subprocess.run(['cargo','build','--release','--locked','--manifest-path',str(source/'Cargo.toml')],env=env,check=True)
+    if target:
+        env.setdefault('MACOSX_DEPLOYMENT_TARGET','11.0')
+    target_args=['--target',target] if target else []
+    subprocess.run(['cargo','build','--release','--locked',*target_args,'--manifest-path',str(source/'Cargo.toml')],env=env,check=True)
     library=output/'libemo.dylib'
-    shutil.copyfile(cache/'target/release/libemo.dylib',library)
+    product=cache/'target'/(target or '')/'release/libemo.dylib'
+    if args.arch and subprocess.check_output(['/usr/bin/lipo','-archs',product],text=True).split()!=[args.arch]:
+        raise ValueError('unexpected emo-rs architecture')
+    shutil.copyfile(product,library)
+    if args.arch:
+        subprocess.run(['/usr/bin/install_name_tool','-id','@rpath/libemo.dylib',library],check=True)
+        subprocess.run(['/usr/bin/codesign','--force','--sign','-',library],check=True)
     library.with_suffix('.dylib.plist').write_bytes(plistlib.dumps({'OurinShioriABI':'ukagaka-long'}))
     example=output/'upstream-script'
     if example.exists(): shutil.rmtree(example)
@@ -74,6 +88,7 @@ def main():
                 shutil.copyfile(license,notices/(package['name']+'-'+package['version']+'-'+license.name))
     report=[{key:p.get(key) for key in ('name','version','source','license')} for p in meta['packages']]
     (output/'DEPENDENCIES.json').write_text(json.dumps(report,indent=2)+'\n')
-    (output/'BUILD.json').write_text(json.dumps({'compiler':subprocess.check_output(['rustc','--version'],text=True).strip(),'abi':'ukagaka-long','lua':args.lua,'unicode_identifiers':args.lua=='lua54','upstream':pin},indent=2)+'\n')
+    architecture={'architectures':[args.arch],'minimum_macos':env['MACOSX_DEPLOYMENT_TARGET']} if args.arch else {}
+    (output/'BUILD.json').write_text(json.dumps({**architecture,'compiler':subprocess.check_output(['rustc','--version'],text=True).strip(),'abi':'ukagaka-long','lua':args.lua,'unicode_identifiers':args.lua=='lua54','upstream':pin},indent=2)+'\n')
     print('Built actual emo-rs: '+str(library))
 if __name__=='__main__': main()

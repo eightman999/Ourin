@@ -99,10 +99,24 @@ public final class ResourceManager {
         try? store.write(cache)
     }
 
+    var remembersWindowPositions: Bool { AdvancedSettings.rememberPositions(in: defaults) }
+
+    // Keep previously stored coordinates intact while DontSaveWndPos is on.
+    // Other SHIORI resources, including the surface base points, remain live.
+    private func ignoresPosition(_ key: String) -> Bool {
+        guard key.hasSuffix(".defaultleft") || key.hasSuffix(".defaulttop") else { return false }
+        let scope = key.prefix { $0 != "." }
+        guard scope == "sakura" || scope == "kero" ||
+                (scope.hasPrefix("char") && Int(scope.dropFirst(4)) != nil) ||
+                (scope.hasPrefix("balloon") && Int(scope.dropFirst(7)) != nil) else { return false }
+        return !remembersWindowPositions
+    }
+
     // MARK: - Generic Accessors
 
     /// Get a SHIORI resource value.
     public func get(_ key: String) -> String? {
+        if ignoresPosition(key) { return nil }
         if fileStore != nil {
             return cache[key]
         }
@@ -111,6 +125,7 @@ public final class ResourceManager {
 
     /// Set a SHIORI resource value.
     public func set(_ key: String, value: String) {
+        if ignoresPosition(key) { return }
         if fileStore != nil {
             cache[key] = value
             persistCacheToFile()
@@ -121,6 +136,7 @@ public final class ResourceManager {
 
     /// Remove a SHIORI resource value.
     public func remove(_ key: String) {
+        if ignoresPosition(key) { return }
         if fileStore != nil {
             cache.removeValue(forKey: key)
             persistCacheToFile()
@@ -227,6 +243,7 @@ public final class ResourceManager {
 
     /// 位置が保存されている scope 2 以降（`charN.defaultleft` / `charN.defaulttop`）の一覧。
     public func savedExtraCharacterPositionScopes() -> [Int] {
+        guard remembersWindowPositions else { return [] }
         let keys: [String]
         if fileStore != nil {
             keys = Array(cache.keys)
@@ -278,6 +295,7 @@ public final class ResourceManager {
     /// materialized windows would leave a lazy-created scope at its old
     /// position after `resetballoonpos`.
     public func resetBalloonPositions() {
+        guard remembersWindowPositions else { return }
         func isBalloonPositionKey(_ key: String) -> Bool {
             let parts = key.split(separator: ".", omittingEmptySubsequences: false)
             guard parts.count == 2,

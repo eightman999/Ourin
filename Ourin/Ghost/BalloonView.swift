@@ -185,9 +185,19 @@ struct BalloonView: View {
 
     /// スコープ専用の画像を優先し、無ければ balloons* へフォールバックする。
     static func loadBackgroundImage(loader: BalloonImageLoader?, index: Int, scope: Int) -> NSImage? {
+        background(loader: loader, index: index, scope: scope, config: nil).image
+    }
+
+    static func background(loader: BalloonImageLoader?, index: Int, scope: Int, config: BalloonConfig?)
+        -> (image: NSImage?, config: BalloonConfig?) {
         let type = imageType(forScope: scope)
-        if let image = loader?.loadSurface(index: index, type: type) { return image }
-        return type == "s" ? nil : loader?.loadSurface(index: index, type: "s")
+        guard let loader else { return (nil, config) }
+        for candidate in type == "s" ? ["s"] : [type, "s"] {
+            if let image = loader.loadSurface(index: index, type: candidate) {
+                return (image, loader.surfaceConfig(index: index, type: candidate, base: config))
+            }
+        }
+        return (nil, config)
     }
 
     var body: some View {
@@ -204,12 +214,14 @@ struct BalloonView: View {
         let hasAuxiliaryText = !viewModel.balloonMarkerText.isEmpty || hasBalloonNumber
         let hasBalloonImages = !viewModel.balloonImages.isEmpty
         if !viewModel.text.isEmpty || hasAuxiliaryText || onlineMarkerImage != nil || hasBalloonImages {
-            let bImage = Self.loadBackgroundImage(
+            let background = Self.background(
                 loader: imageLoader,
                 index: viewModel.balloonID,
-                scope: viewModel.scope
+                scope: viewModel.scope,
+                config: config
             )
-            let size = Self.balloonSize(for: bImage, config: config)
+            let bImage = background.image
+            let size = Self.balloonSize(for: bImage, config: background.config)
             let scaledSize = Self.scaledSize(
                 for: size,
                 scaleX: viewModel.scaleX,
@@ -236,12 +248,12 @@ struct BalloonView: View {
                         .frame(width: markerSize.width, height: markerSize.height)
                         .offset(
                             x: markerOffset(
-                                coordinate: config?.onlineMarkerX ?? 16,
+                                coordinate: background.config?.onlineMarkerX ?? 16,
                                 markerLength: markerSize.width,
                                 containerLength: size.width
                             ),
                             y: markerOffset(
-                                coordinate: config?.onlineMarkerY ?? 6,
+                                coordinate: background.config?.onlineMarkerY ?? 6,
                                 markerLength: markerSize.height,
                                 containerLength: size.height
                             )
@@ -257,7 +269,7 @@ struct BalloonView: View {
 
                 if !viewModel.text.isEmpty {
                     let textLayout = Self.textLayoutRect(
-                        for: config,
+                        for: background.config,
                         size: size,
                         alignment: viewModel.textAlign
                     )
@@ -367,10 +379,7 @@ struct BalloonView: View {
     }
 
     private func font(for style: BalloonViewModel.TextStyle) -> Font {
-        if let named = style.namedFont {
-            return Font.custom(named.fontName, size: style.pointSize).weight(style.weight)
-        }
-        return Font.system(size: style.pointSize, weight: style.weight)
+        viewModel.textMetrics.face(for: style).display
     }
 
     /// 1行分のテキストを、アンカー範囲 / 非アンカーセグメントに分けて描画する。
@@ -378,26 +387,31 @@ struct BalloonView: View {
     /// 装飾は `anchorstyle`（選択中）→ `anchorvisited*`（訪問済み）→ `anchornotselect*`（非選択）の順で決まる。
     @ViewBuilder
     private func segmentText(_ segment: String, for vm: BalloonViewModel, textRange: NSRange, isAnchor: Bool, anchorIndex: Int?, surfaceImage: NSImage?, surfaceSize: CGSize) -> some View {
-        if isAnchor {
+        if isAnchor, let anchorIndex, vm.anchors.indices.contains(anchorIndex) {
+            let anchor = vm.anchors[anchorIndex]
             let decoration = vm.decoration(forAnchorAt: anchorIndex)
-            decoratedAnchorText(segment, for: vm, textRange: textRange, decoration: decoration, surfaceImage: surfaceImage, surfaceSize: surfaceSize)
-                .contentShape(Rectangle())
-                .onHover { hovering in
-                    guard let anchorIndex = anchorIndex else { return }
-                    if hovering {
-                        vm.activeAnchorIndex = anchorIndex
-                    } else if vm.activeAnchorIndex == anchorIndex {
-                        vm.activeAnchorIndex = nil
-                    }
-                    if vm.anchors.indices.contains(anchorIndex) {
-                        onAnchorHover?(vm.anchors[anchorIndex], hovering)
-                    }
+            // Nonactivating panels need a control that accepts the first
+            // mouse-down. A bare tap gesture can consume this click as focus.
+            Button {
+                if vm.anchors.indices.contains(anchorIndex), vm.anchors[anchorIndex] == anchor {
+                    onAnchorClick?(anchor)
                 }
-                .onTapGesture {
-                    if let anchorIndex = anchorIndex, vm.anchors.indices.contains(anchorIndex) {
-                        onAnchorClick?(vm.anchors[anchorIndex])
-                    }
+            } label: {
+                decoratedAnchorText(segment, for: vm, textRange: textRange, decoration: decoration, surfaceImage: surfaceImage, surfaceSize: surfaceSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                // A view may outlive the menu it was built for. Never look up
+                // a replacement choice by the previous menu's index.
+                guard vm.anchors.indices.contains(anchorIndex), vm.anchors[anchorIndex] == anchor else { return }
+                if hovering {
+                    vm.activeAnchorIndex = anchorIndex
+                } else if vm.activeAnchorIndex == anchorIndex {
+                    vm.activeAnchorIndex = nil
                 }
+                onAnchorHover?(anchor, hovering)
+            }
         } else {
             styledTextWithInlineImages(segment, for: vm, textRange: textRange)
         }

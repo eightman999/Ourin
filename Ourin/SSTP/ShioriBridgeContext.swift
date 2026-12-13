@@ -226,6 +226,13 @@ final class ShioriBridgeContext: @unchecked Sendable {
     /// SSTP ディスパッチャ向け: 完全な SHIORI/3.0 ワイヤ応答文字列を返す。
     /// ReferenceN / Value / ValueNotify / Status / Surface 等を保持できるよう、値でなく応答全体を返す。
     func handleResponse(event: String, references: [String], headers: [String: String], method: String) -> String {
+        // A pinned session must never fall back to a global resource or native bundle.
+        if headers[SstpGhostTarget.sessionHeader] != nil {
+            let (_, resolver) = snapshotSources()
+            guard let response = resolver?.resolve(method: method, event: event, references: references,
+                                                   headers: headers) else { return "" }
+            return ShioriBridgeWireCodec.serialize(response)
+        }
         if let registered = resources.registeredValue(event: event, references: references) {
             // テスト／明示登録値が既に完全なSHIORI応答なら二重包装しない。
             // `Value: SHIORI/3.0 ...` にすると Status や ReferenceN 等の応答ヘッダを失う。

@@ -9,6 +9,8 @@
 
 ## 🎯 入門・概要
 
+- [桜鈴の使い方](USER_GUIDE_ja-jp.md) · [オフライン HTML](html/USER_GUIDE_ja-jp.html) — ゴーストの導入、栞の選択、Wine 不要の Windows DLL、確認画面、依存 DLL、.NET、保存と解除
+- [Crave The Grave（ハイネ）v1.5.3](USER_GUIDE_ja-jp.md#crave-the-grave-haine) — 専用の栞のビルドと導入、初回の会話とメニュー操作
 - [ONBOARDING.md](ONBOARDING.md) - Ourin の概要と始め方
 - [監査項目 完了済み](AUDITS_COMPLETED.md) / [監査項目 未完](AUDITS_TODO.md) - UKADOC/SSP基準の監査結果（完了・未完）
 

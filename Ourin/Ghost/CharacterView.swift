@@ -48,7 +48,7 @@ struct CharacterView: View {
 
     /// The ViewModel that provides the character image.
     @ObservedObject var viewModel: CharacterViewModel
-    @StateObject private var compositionCache = SurfaceCompositionCache()
+    @StateObject private var compositionCache = SurfaceCompositionCache(prefixByteLimit: 8 * 1024 * 1024)
     /// Scope ID used by drag-and-drop SHIORI references.
     var scopeID: Int = 0
     /// Optional callback for handling drag and drop events
@@ -177,6 +177,37 @@ struct CharacterView: View {
 
 // MARK: - Pixel Hit Testing
 
+/// AppKit coordinates are already logical pixels. A point spans two backing
+/// pixels on a 2x screen, so no extra backingScaleFactor is needed.
+enum CharacterWindowSnap {
+    static func origin(for frame: CGRect, workArea: CGRect?, characters: [CGRect],
+                       settings: AdvancedSettings) -> CGPoint {
+        var dx: CGFloat?
+        var dy: CGFloat?
+        func consider(_ delta: CGFloat, within limit: Int, best: inout CGFloat?) {
+            guard limit > 0, abs(delta) <= CGFloat(limit), abs(delta) < abs(best ?? .infinity) else { return }
+            best = delta
+        }
+        if let area = workArea {
+            consider(area.minX - frame.minX, within: settings.desktop, best: &dx)
+            consider(area.maxX - frame.maxX, within: settings.desktop, best: &dx)
+            consider(area.minY - frame.minY, within: settings.desktop, best: &dy)
+            consider(area.maxY - frame.maxY, within: settings.desktop, best: &dy)
+        }
+        for other in characters where !other.isEmpty {
+            if frame.minY < other.maxY && frame.maxY > other.minY {
+                consider(other.minX - frame.maxX, within: settings.character, best: &dx)
+                consider(other.maxX - frame.minX, within: settings.character, best: &dx)
+            }
+            if frame.minX < other.maxX && frame.maxX > other.minX {
+                consider(other.minY - frame.maxY, within: settings.character, best: &dy)
+                consider(other.maxY - frame.minY, within: settings.character, best: &dy)
+            }
+        }
+        return CGPoint(x: frame.minX + (dx ?? 0), y: frame.minY + (dy ?? 0))
+    }
+}
+
 /// NSHostingView that only accepts mouse hits on visible character pixels.
 ///
 /// The ghost window itself is rectangular, but surface images are not. Filtering hitTest
@@ -184,6 +215,8 @@ struct CharacterView: View {
 final class CharacterHitTestingHostingView: NSHostingView<CharacterView> {
     private weak var characterViewModel: CharacterViewModel?
     private let alphaThreshold = 0.01
+    private var dragAnchor: NSPoint?
+    private var dragSettings = AdvancedSettings()
 
     @MainActor @preconcurrency required init(rootView: CharacterView) {
         self.characterViewModel = rootView.viewModel
@@ -217,9 +250,7 @@ final class CharacterHitTestingHostingView: NSHostingView<CharacterView> {
         return hitView
     }
 
-    override var mouseDownCanMoveWindow: Bool {
-        true
-    }
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
@@ -230,7 +261,14 @@ final class CharacterHitTestingHostingView: NSHostingView<CharacterView> {
             super.mouseDown(with: event)
             return
         }
+        dragAnchor = event.locationInWindow
+        dragSettings = .load()
         super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragAnchor = nil
+        super.mouseUp(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -238,7 +276,27 @@ final class CharacterHitTestingHostingView: NSHostingView<CharacterView> {
             super.mouseDragged(with: event)
             return
         }
-        window?.performDrag(with: event)
+        guard let window, window.isMovable else { return }
+        guard dragSettings.desktop > 0 || dragSettings.character > 0 else {
+            window.performDrag(with: event)
+            return
+        }
+        let pointer = window.convertPoint(toScreen: event.locationInWindow)
+        // Always use the grab point, never the last snapped frame. Otherwise
+        // small successive mouse movements cannot escape an edge.
+        if dragAnchor == nil { dragAnchor = event.locationInWindow }
+        guard let anchor = dragAnchor else { return }
+        let proposed = CGRect(origin: CGPoint(x: pointer.x - anchor.x, y: pointer.y - anchor.y),
+                              size: window.frame.size)
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? window.screen
+        let others = NSApp.windows.compactMap { candidate -> CGRect? in
+            guard candidate !== window, candidate.isVisible, candidate.isOnActiveSpace,
+                  !candidate.isMiniaturized, candidate.alphaValue > 0,
+                  candidate.identifier?.rawValue.hasPrefix("GhostCharacterWindow_") == true else { return nil }
+            return candidate.frame
+        }
+        window.setFrameOrigin(CharacterWindowSnap.origin(for: proposed, workArea: screen?.visibleFrame,
+                                                         characters: others, settings: dragSettings))
     }
 
     override func rightMouseUp(with event: NSEvent) {

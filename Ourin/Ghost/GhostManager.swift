@@ -9,10 +9,38 @@ import AVFoundation
 
 /// ViewModel for the character view.
 class CharacterViewModel: ObservableObject {
-    @Published var image: NSImage? {
-        didSet {
-            if let image { lastSurfaceSize = image.size }
+    // A SERIKO base replaces the visible pixels and collisions, while the
+    // script's surface still owns the executor, intervals and definitions.
+    struct BaseFrame {
+        let animationID: Int
+        let surfaceID: Int
+        let image: NSImage
+        let collisions: [CollisionRegion]
+    }
+    @Published private var surfaceImage: NSImage?
+    @Published private var baseFrames: [BaseFrame] = []
+    var baseFrame: BaseFrame? { baseFrames.last }
+    var image: NSImage? {
+        get { baseFrame?.image ?? surfaceImage }
+        set {
+            if !baseFrames.isEmpty { baseFrames.removeAll() }
+            surfaceImage = newValue
+            if let newValue { lastSurfaceSize = newValue.size }
         }
+    }
+
+    func setBaseFrame(_ frame: BaseFrame?, for animationID: Int) {
+        guard frame != nil || baseFrames.contains(where: { $0.animationID == animationID }) else { return }
+        var frames = baseFrames.filter { $0.animationID != animationID }
+        if let frame { frames.append(frame) }
+        baseFrames = frames
+        if let image { lastSurfaceSize = image.size }
+    }
+
+    func resetBaseFrames() {
+        guard !baseFrames.isEmpty else { return }
+        baseFrames.removeAll()
+        if let surfaceImage { lastSurfaceSize = surfaceImage.size }
     }
     private(set) var lastSurfaceSize: CGSize?
     @Published var currentSurfaceID: Int = 0
@@ -56,6 +84,7 @@ class CharacterViewModel: ObservableObject {
     // Dressup bindings
     var dressupBindings: [String: [String: String]] = [:] // category -> part -> value
     var displayedStaticBindAnimations: Set<Int> = []
+    var nestedBindCaches: [Int: SurfaceCompositionCache] = [:]
 
     // Dressup parts
     @Published var dressupParts: [DressupPart] = []
@@ -132,6 +161,7 @@ class BalloonViewModel: ObservableObject {
         let shadowColor: NSColor
         let shadow: BalloonShadowStyle
         let outlineWidth: CGFloat
+        var embeddedFont: NSFont? = nil
 
         var pointSize: CGFloat {
             guard size.isFinite, size > 0 else { return 1 }
@@ -139,6 +169,9 @@ class BalloonViewModel: ObservableObject {
         }
 
         var namedFont: NSFont? {
+            if let embeddedFont {
+                return CTFontCreateCopyWithAttributes(embeddedFont, pointSize, nil, nil)
+            }
             for candidate in name.split(separator: ",") {
                 if let font = NSFont(name: candidate.trimmingCharacters(in: .whitespaces), size: pointSize) {
                     return font
@@ -174,7 +207,11 @@ class BalloonViewModel: ObservableObject {
     @Published var balloonAlignment: BalloonAlignment = .none
 
     // Font settings for \f[...] commands
-    @Published var fontName: String = ""
+    @Published var fontName: String = "" {
+        didSet { if oldValue != fontName { embeddedFont = nil } }
+    }
+    var embeddedFont: NSFont?
+    let embeddedFontCache = NSCache<NSURL, NSFont>()
     @Published var fontSize: CGFloat = 12
     @Published var fontWeight: Font.Weight = .regular
     @Published var fontItalic: Bool = false
@@ -317,6 +354,7 @@ class BalloonViewModel: ObservableObject {
 
     /// 新規スクリプト開始時などにバルーン本文を初期化する（改行送り・アンカー範囲も同時にリセット）。
     func resetBalloonContent() {
+        cachedMetrics.reset()
         text = ""
         textPositions.removeAll()
         textStyleBoundaries.removeAll()
@@ -568,7 +606,7 @@ class BalloonViewModel: ObservableObject {
         TextStyle(name: fontName, size: fontSize, weight: fontWeight, italic: fontItalic,
                   underline: fontUnderline, strike: fontStrike, subscripted: fontSubscript,
                   superscripted: fontSuperscript, color: fontColor, shadowColor: shadowColor,
-                  shadow: shadowStyle, outlineWidth: outlineWidth)
+                  shadow: shadowStyle, outlineWidth: outlineWidth, embeddedFont: embeddedFont)
     }
 
     var hasTextShadow: Bool {
@@ -627,19 +665,18 @@ class BalloonViewModel: ObservableObject {
         return runs
     }
 
-    var textFont: NSFont { textStyle.measurementFont }
-
-    var textLineHeight: CGFloat {
-        Self.lineHeight(for: textFont)
+    private let cachedMetrics = BalloonTextMetrics()
+    var textMetrics: BalloonTextMetrics {
+        cachedMetrics.updateScale(x: scaleX, y: scaleY)
+        return cachedMetrics
     }
+
+    var textFont: NSFont { textMetrics.face(for: textStyle).font }
+    var textLineHeight: CGFloat { textMetrics.face(for: textStyle).height }
 
     func textLineHeight(at offset: Int, defaultHeight: CGFloat) -> CGFloat {
         guard let index = styleIndex(at: offset) else { return defaultHeight }
-        return Self.lineHeight(for: textStyleBoundaries[index].style.measurementFont)
-    }
-
-    private static func lineHeight(for font: NSFont) -> CGFloat {
-        return font.ascender + abs(font.descender) + font.leading
+        return textMetrics.face(for: textStyleBoundaries[index].style).height
     }
 
     func currentTextCursor(font: NSFont, lineHeight: CGFloat) -> CGPoint {
@@ -649,18 +686,9 @@ class BalloonViewModel: ObservableObject {
         let tail = source.substring(from: offset).components(separatedBy: "\n")
         let last = tail.last ?? ""
         let length = last.utf16.count
-        let width: CGFloat
-        if textStyleBoundaries.isEmpty || length == 0 {
-            width = (last as NSString).size(withAttributes: [.font: font]).width
-        } else {
-            let start = source.length - length
-            let styled = NSMutableAttributedString(string: last)
-            for run in styledTextRanges(in: NSRange(location: start, length: length)) {
-                styled.addAttribute(.font, value: run.style.measurementFont,
-                                    range: NSRange(location: run.range.location - start, length: run.range.length))
-            }
-            width = styled.size().width
-        }
+        let start = source.length - length
+        let runs = textStyleBoundaries.isEmpty ? [] : styledTextRanges(in: NSRange(location: start, length: length))
+        let width = textMetrics.width(of: last, font: font, runs: runs, start: start)
         guard tail.count > 1 else { return CGPoint(x: origin.x + width, y: origin.y) }
         let line = lineIndex(in: source, at: offset)
         let advances = (1..<tail.count).reduce(CGFloat(0)) { $0 + leadingAdvance(forLineIndex: line + $1) }
@@ -869,6 +897,7 @@ class BalloonViewModel: ObservableObject {
                 text: newAnchorText,
                 range: newRange,
                 pluginOrigin: anchor.pluginOrigin,
+                originPluginID: anchor.originPluginID,
                 visited: anchor.visited,
                 choiceIndex: anchor.choiceIndex
             )
@@ -1010,17 +1039,20 @@ struct BalloonAnchorRange: Equatable {
     let text: String
     let range: NSRange
     let pluginOrigin: Bool
+    let originPluginID: String?
     /// クリック済み（訪問済み）かどうか。true のとき `anchorvisited*` 装飾で描画する。
     var visited: Bool
     /// `\q` の選択肢をバルーン本文に描いた範囲なら、その `pendingChoices` の番号。通常のアンカーは nil。
     let choiceIndex: Int?
 
-    init(id: String, references: [String], text: String, range: NSRange, pluginOrigin: Bool = false, visited: Bool = false, choiceIndex: Int? = nil) {
+    init(id: String, references: [String], text: String, range: NSRange, pluginOrigin: Bool = false,
+         originPluginID: String? = nil, visited: Bool = false, choiceIndex: Int? = nil) {
         self.id = id
         self.references = references
         self.text = text
         self.range = range
         self.pluginOrigin = pluginOrigin
+        self.originPluginID = originPluginID
         self.visited = visited
         self.choiceIndex = choiceIndex
     }
@@ -1086,8 +1118,15 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     let sstpUniqueID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     /// FMO全行の接頭辞に使う、ゴースト単位のセッション固有ID。
     let fmoID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    var keyboardGamepad = KeyboardGamepad()
     /// 現在ロード中のSHIORIランタイム。YAYAは後方互換用の yayaAdapter からも参照できる。
-    var shioriRuntime: GhostShioriRuntime?
+    var shioriRuntime: GhostShioriRuntime? {
+        didSet {
+            if oldValue !== shioriRuntime {
+                keyboardGamepad = shioriRuntime.flatMap { KeyboardGamepad.restore(runtime: $0) } ?? KeyboardGamepad()
+            }
+        }
+    }
     var yayaAdapter: YayaAdapter?
     var ghostMakotoTranslator: MakotoTranslator?
     var shellMakotoTranslator: MakotoTranslator?
@@ -1157,6 +1196,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     /// 使用率ストアのセッションが開始済みか。テストやロード前の表示は統計へ混入させない。
     var usageSessionStarted = false
+    var usageStore = RateOfUseStore.shared
+    var sessionDefaults = UserDefaults.standard
 
     // ViewModels
     var characterViewModels: [Int: CharacterViewModel] = [:] // One per scope
@@ -1199,6 +1240,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         case waitForHTTP(UUID)
         case waitForSyncObject(name: String, timeout: TimeInterval, generation: UInt64)
         case waitForVisualEffect(String)
+        case waitForMove(scope: Int, id: UUID)
         case waitAnimation(Int) // wait until SERIKO animation ID completes
         case resetPrecise
         case clickWait(noclear: Bool)
@@ -1255,6 +1297,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
     var playbackQueue = PlaybackQueue()
     var isPlaying: Bool = false
+    private var waitingForTranslatedReply = false
+    // Keep the original tail separate from notifications appended during
+    // the GET. A successful embedrestart discards only the former.
+    private var pendingEmbeddedTail: PlaybackQueue?
+    var waitingForScriptReply: Bool { waitingForTranslatedReply || pendingEmbeddedTail != nil }
     var hasPendingScriptPlayback: Bool { isPlaying || !playbackQueue.isEmpty }
     /// OnVanishSelected の応答を再生中で、完了後に消滅処理を続ける状態。
     /// 元スクリプトと表示用スクリプトを分け、OnVanishButtonHold の Reference0 は
@@ -1265,7 +1312,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var vanishLastClickAt: Date?
     var vanishLastClickScope: Int?
     /// 非同期待機コールバックが古いスクリプトのキューを再開しないための世代番号。
-    private var playbackGeneration: UInt64 = 0
+    private(set) var playbackGeneration: UInt64 = 0
     /// Scoped to token emission; each queued event captures its source independently.
     private var emittedScriptSecurity: ShioriSecurityContext = .local
     private var quickMode: Bool = false
@@ -1280,7 +1327,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var pendingClick: Bool? = nil
     /// `\_a[ID,...]` 開始から `\_a` 閉じまでの範囲アンカー構築中の状態。
     /// textStart は開始時点のバルーン本文の UTF-16 文字数（閉じタグ時点との差分がアンカー範囲になる）。
-    private var pendingAnchorOpen: (id: String, references: [String], pluginOrigin: Bool, textStart: Int)? = nil
+    private var pendingAnchorOpen: (id: String, references: [String], pluginOrigin: Bool, originPluginID: String?, textStart: Int)?
     
     // Append mode flag - when true, balloon text is not cleared on script start
     private var appendModeEnabled: Bool = false
@@ -1300,6 +1347,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     // Sakura Script \__v 音声合成制御。自動読み上げは既定で無効にし、明示指定時だけ使う。
     // `voiceAlternateText` は次のテキストトークン1つにだけ適用し、\__v 終了タグで解除する。
     private let speechSynthesizer = AVSpeechSynthesizer()
+    private var localSpeech: LocalSpeechSynthesis?
     private var voiceSynthesisEnabled = false
     private var voiceAlternateText: String?
     private var voiceAlternateConsumed = false
@@ -1358,6 +1406,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var waitingForAnimation: Int? = nil  // Animation ID we're waiting for
 
     // Window management (used by Window extension)
+    var windowMoves: [Int: WindowMove] = [:]
+    var moveEpoch: UInt64 = 0
     var stickyWindowRelationships: [Int: Set<Int>] = [:] // Master scope -> follower scopes
     var stickyWindowOffsets: [Int: [Int: CGPoint]] = [:] // Master scope -> follower scope -> initial relative origin
     var windowZOrderScopes: [Int]? = nil // Persisted z-order group for windows created later
@@ -1377,7 +1427,13 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var sentInitialDisplayHandoverScopes: Set<Int> = []
 
     // Choice dialog state (used by System extension)
-    var pendingChoices: [(title: String, action: ChoiceAction, pluginOrigin: Bool)] = []
+    struct PendingChoice {
+        let title: String
+        let action: ChoiceAction
+        let pluginOrigin: Bool
+        let originPluginID: String?
+    }
+    var pendingChoices: [PendingChoice] = []
     var choiceHasCancelOption: Bool = false
     var choiceTimeout: TimeInterval? = nil
     /// 選択肢タイムアウトの Reference0 に渡す、選択肢を含む実行中スクリプト。
@@ -1390,12 +1446,17 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     var inlineChoiceTimer: Timer?
     /// シェル descript.txt の `sakura.balloon.*` / `kero.balloon.*` / `charN.balloon.*`（offsetx/y・alignment）。
     var shellBalloonSettings: [String: String] = [:]
+    var shellOverlapRatios: [String: Int] = [:]
+    let overlapImageBounds = NSMapTable<NSImage, NSValue>.weakToStrongObjects()
     var shellDesktopAlignmentDescriptors: [String: String] = [:]
     /// 自動配置でバルーン窓を動かしている間は、その移動を「ユーザーが動かした位置」として保存しない。
     var isAutoPositioningBalloons = false
     var localEventTimers: [String: Timer] = [:]
-    /// 実ポインタが入っているアンカー（scopeごとの一意キー）。
-    var hoveredAnchorKeysByScope: [Int: String] = [:]
+    // Per-scope script settings reset at \e; keep the displayed talk's values
+    // until its final waits and click continuations have actually completed.
+    var pendingBalloonTimeouts: [Int: TimeInterval] = [:]
+    /// Only one link or choice can be under the pointer in a given balloon.
+    var hoveredAnchorsByScope: [Int: BalloonAnchorRange] = [:]
     var remoteEventTimers: [String: Timer] = [:]
     var pluginEventTimers: [String: Timer] = [:]
     /// オンラインマーカーのスコープ別アニメーションタイマー。
@@ -1404,17 +1465,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// 新しい指定が来たときは、古い補間を中断して最新の目標値へ切り替える。
     var visualEffectAnimationTimers: [String: Timer] = [:]
     /// \![execute,websocket,URL] で開いた WebSocket 接続（URL 文字列でキー）
-    var webSocketTasks: [String: URLSessionWebSocketTask] = [:]
+    var webSockets: [String: GhostWebSocket] = [:]
     /// \![execute,http-stream*,URL] で開始した HTTP ストリーミング要求（URL 文字列でキー）。\![cancel,http,URL] で中断する。
     var httpStreamingTasks: [String: URLSessionDataTask] = [:]
-    /// URLSession delegate を保持するための HTTP ストリーミング実行器。
-    var httpStreamingRunners: [String: HTTPDataTaskRunner] = [:]
-    /// ストリーミングで `--sync` を指定した場合の待機ID。
-    var httpStreamingWaitIDs: [String: UUID] = [:]
-    /// チャンク境界で分割された UTF-8/Shift_JIS 文字を次のチャンクへ持ち越す。
-    var httpStreamingPendingData: [String: Data] = [:]
-    /// 通常の HTTP 要求も progress 通知中は delegate の寿命を保持する。
-    var httpRequestRunners: [UUID: HTTPDataTaskRunner] = [:]
+    /// 同じゴーストから同一 URL への二重取得を、種類とイベント名を問わず抑止する。
+    var httpRequestRunners: [String: HTTPDataTaskRunner] = [:]
     /// URLドロップの実ダウンロードはゴースト単位で一件だけ実行し、終了まで delegate を保持する。
     var activeURLDropTransferID: UUID?
     var activeURLDropTask: URLSessionDownloadTask?
@@ -1438,16 +1493,18 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     struct PluginTalkNotificationContext {
         let script: String
-        let reasons: Set<String>
+        var reasons: Set<String>
         let eventID: String
         let references: [String]
+        let securityLevel: PluginSecurityLevel
     }
     var pendingPluginTalkAfter: PluginTalkNotificationContext?
     var isEmittingPluginTalk = false
     var currentScriptIsPluginOrigin = false
     var sstpEventCommunicator: (any SSTPEventCommunicator)?
-    /// 直近にスクリプトを送ってきたプラグインの ID（選択肢・アンカーの横流し先。不明なら全プラグイン）。
-    var pluginScriptOriginID: String?
+    /// 解析中の送信元。nobreak で複数の応答が並ぶため、配送先はタグごとに保持する。
+    private var pluginScriptOriginID: String?
+    var currentPluginID: String? { currentScriptIsPluginOrigin ? pluginScriptOriginID : nil }
 
     // 終了シーケンス管理（OnClose 応答再生 → \- → 終了確定）
     var isShuttingDown: Bool = false
@@ -1481,7 +1538,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// 選択肢選択時に発火するイベントの仕様上の分岐。
     ///
     /// `On` で始まる ID は指定イベントを直接発火し、通常の ID は
-    /// `OnChoiceSelectEx` と `OnChoiceSelect` を発火する。`script:` は
+    /// `OnChoiceSelectEx` でトークが返らなければ `OnChoiceSelect` を発火する。`script:` は
     /// SHIORI イベントを発火せず、指定された SakuraScript を実行する。
     enum ChoiceSelectionDispatch: Equatable {
         case directEvent(id: String, references: [String])
@@ -1676,7 +1733,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     // MARK: - Character Name Persistence
     
     func loadPersistentCharacterNames() {
-        let defaults = UserDefaults.standard
+        let defaults = sessionDefaults
         
         if let savedSakuraName = defaults.string(forKey: "OurinSakuraName") {
             sakuraEngine.envExpander.selfname = savedSakuraName
@@ -1697,11 +1754,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         dressupMenuItemsByScope.removeAll()
         surfaceTransparencyMode = .legacy
         var alignmentDescriptors: [String: String] = [:]
+        var ratios: [String: Int] = [:]
         defer {
             if Thread.isMainThread {
+                shellOverlapRatios = ratios
                 shellDesktopAlignmentDescriptors = alignmentDescriptors
             } else {
-                DispatchQueue.main.async { [weak self, alignmentDescriptors] in
+                DispatchQueue.main.async { [weak self, alignmentDescriptors, ratios] in
+                    self?.shellOverlapRatios = ratios
                     self?.shellDesktopAlignmentDescriptors = alignmentDescriptors
                 }
             }
@@ -1725,6 +1785,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         let shellDescriptor = LegacyDescriptor.parseDictionary(fileContent)
         surfaceTransparencyMode = SurfaceTransparencyMode.parse(shellDescriptor["seriko.use_self_alpha"])
         shellBalloonSettings = shellDescriptor.filter { $0.key.lowercased().contains(".balloon.") }
+        applyShellBalloonEdits()
+        ratios = GhostConfiguration.overlapRatios(from: shellDescriptor)
         alignmentDescriptors = shellDescriptor.filter {
             $0.key == "seriko.alignmenttodesktop" || $0.key.hasSuffix(".seriko.alignmenttodesktop")
         }
@@ -1828,9 +1890,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
             if key.lowercased().hasSuffix(".addid"),
                let parsed = parseBindGroupDefaultKey(String(key.dropLast(6)) + ".default") {
-                bindGroupAddIDsByScope[parsed.scope, default: [:]][parsed.bindGroupID] = value.split(separator: ",").compactMap {
+                let ids = value.split(separator: ",").compactMap {
                     Int($0.trimmingCharacters(in: .whitespaces))
                 }
+                // シェルによっては同じ addid キーをアニメーションごとに繰り返す。
+                bindGroupAddIDsByScope[parsed.scope, default: [:]][parsed.bindGroupID, default: []] += ids
                 continue
             }
 
@@ -1922,7 +1986,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
     
     func saveCharacterNames(sakuraName: String, keroName: String?) {
-        let defaults = UserDefaults.standard
+        let defaults = sessionDefaults
         defaults.set(sakuraName, forKey: "OurinSakuraName")
         if let kero = keroName {
             defaults.set(kero, forKey: "OurinKeroName")
@@ -1957,7 +2021,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
 
     /// 共通Factoryとload(context:)を通じてSHIORIを生成・ロードする。
-    func createLoadedShioriRuntime(moduleName: String, ghostRoot: URL, isReload: Bool = false) -> GhostShioriRuntime? {
+    func createLoadedShioriRuntime(moduleName: String, ghostRoot: URL, isReload: Bool = false,
+                                   initialized: (ShioriRuntimeResponse?) -> Void = { _ in }) -> GhostShioriRuntime? {
         let context = makeShioriLoadContext(moduleName: moduleName, ghostRoot: ghostRoot)
         guard let runtime = ShioriRuntimeFactory.makeRuntime(context: context) else {
             Log.info("[GhostManager] Failed to create SHIORI runtime for \(moduleName)")
@@ -1970,7 +2035,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             return nil
         }
         // The runtime must finish its initialization notification before it receives boot events.
-        _ = runtime.request(
+        let initialization = runtime.request(
             method: "NOTIFY",
             id: EventID.OnInitialize.rawValue,
             headers: ShioriSecurityContext.local.shioriHeaders(),
@@ -1982,6 +2047,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             runtime.unload()
             return nil
         }
+        initialized(initialization)
         return runtime
     }
 
@@ -2022,13 +2088,6 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 DispatchQueue.main.async {
                     AppDelegate.resolve()?.recordActiveGhostForCrashRecovery(name: config.name, manager: self)
                 }
-                RateOfUseStore.shared.beginSession(
-                    identifier: self.ghostURL.standardizedFileURL.path,
-                    name: config.name,
-                    sakuraname: config.sakuraName,
-                    keroname: config.keroName ?? ""
-                )
-                self.usageSessionStarted = true
                 self.reloadMakotoTranslators()
                 self.loadDressupConfiguration()
                 Log.info("[GhostManager] Loaded ghost configuration: \(config.name)")
@@ -2048,7 +2107,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 Log.info("[GhostManager] Failed to load ghost configuration from descript.txt")
             }
 
-            self.loadStartupBalloon()
+            // Resolve the selection on the same thread as live balloon changes.
+            // This also keeps the session's base directory and the initial
+            // AppKit view models in sync before OnNotifySelfInfo is sent.
+            DispatchQueue.main.sync {
+                _ = self.loadStartupBalloon()
+            }
 
             let moduleName = ShioriRuntimeFactory.moduleName(for: self.ghostConfig)
             Log.info("[GhostManager] Loading configured SHIORI: \(moduleName)")
@@ -2060,6 +2124,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             let cachedRuntime = appDelegate?.shioriRuntimeCache.take(context: context)
             let isReload = bootRequest?.isReload == true
             let runtime: GhostShioriRuntime
+            var initialization: ShioriRuntimeResponse?
             if let cachedRuntime, !isReload {
                 runtime = cachedRuntime
                 runtime.resourceManager = self.resourceManager
@@ -2077,7 +2142,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                     cachedRuntime.unload()
                 }
                 guard let loaded = self.createLoadedShioriRuntime(
-                    moduleName: moduleName, ghostRoot: ghostRoot, isReload: isReload
+                    moduleName: moduleName, ghostRoot: ghostRoot, isReload: isReload,
+                    initialized: { initialization = $0 }
                 ) else {
                     DispatchQueue.main.async {
                         self.finishBootIfNeeded(with: GhostBootResult(
@@ -2095,25 +2161,31 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             Log.debug("[GhostManager] SHIORI load complete (kind=\(runtime.kind.rawValue)) in \(String(format: "%.2f", loadTime))s")
 
             // load成功後にだけ保持・イベント登録する。失敗したruntimeを配送先に残さない。
-            let attached = DispatchQueue.main.sync {
-                guard !self.didShutdown else { return false }
+            let previousBootCount: Int? = DispatchQueue.main.sync {
+                guard !self.didShutdown else { return nil }
                 self.shioriRuntime = runtime
                 self.yayaAdapter = runtime as? YayaAdapter
                 self.eventToken = EventBridge.shared.register(runtime: runtime, ghostManager: self)
                 self.emitInitialDisplayHandoverEvents()
-                return true
+                self.initializeKeyboardGamepad(initialization)
+                let defaults = self.sessionDefaults
+                let total = defaults.integer(forKey: "OurinBootCount")
+                defaults.set(total + 1, forKey: "OurinBootCount")
+                guard let config = self.ghostConfig else { return total }
+                let previous = self.usageStore.beginSession(
+                    identifier: self.ghostURL.standardizedFileURL.path,
+                    name: config.name,
+                    sakuraname: config.sakuraName,
+                    keroname: config.keroName ?? ""
+                )
+                self.usageSessionStarted = true
+                // Preserve the explicit first-start reset after a successful vanish.
+                return total == 0 ? 0 : previous
             }
-            guard attached else {
+            guard let bootCount = previousBootCount else {
                 Self.notifyShioriDestruction(runtime, reason: nil)
                 runtime.unload()
                 return
-            }
-
-            let defaults = UserDefaults.standard
-            let bootCount = defaults.integer(forKey: "OurinBootCount")
-
-            DispatchQueue.main.async {
-                defaults.set(bootCount + 1, forKey: "OurinBootCount")
             }
 
             // Start EventBridge immediately after OnBoot load (dictionary loading completed).
@@ -2148,10 +2220,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 if let result {
                     let trimmed = result.script.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        Log.debug("[GhostManager] Boot script resolved (len=\(trimmed.count))")
-                        // Print a safe preview via NSLog so it always appears in logs
-                        let preview = trimmed.replacingOccurrences(of: "\n", with: "\\n").prefix(160)
-                        NSLog("[GhostManager] Boot script preview: \(preview)")
+                        // A boot script can include private dialogue or a URL with credentials.
+                        NSLog("[GhostManager] Boot script resolved (len=\(trimmed.count))")
                         DispatchQueue.main.async {
                             self.pendingBootResult = GhostBootResult(
                                 eventID: result.eventID,
@@ -2258,7 +2328,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         discardPlayback()
         surfaceRequestGenerationByScope.removeAll()
         cancelActiveURLDropDownload()
-        cancelMoveWindowAsync(scope: nil)
+        cancelAllHTTPRequests()
+        for socket in Array(webSockets.values) { socket.close(normal: false) }
+        discardWindowMoves()
         osuwariTracker?.stop()
         vanishSelectedSourceScript = nil
         vanishSelectedDisplayScript = nil
@@ -2266,7 +2338,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         vanishLastClickAt = nil
         vanishLastClickScope = nil
         if usageSessionStarted {
-            RateOfUseStore.shared.endSession(identifier: ghostURL.standardizedFileURL.path)
+            usageStore.endSession(identifier: ghostURL.standardizedFileURL.path)
             usageSessionStarted = false
         }
         NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil)
@@ -2286,7 +2358,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             timer.invalidate()
         }
         localEventTimers.removeAll()
-        hoveredAnchorKeysByScope.removeAll()
+        hoveredAnchorsByScope.removeAll()
         for timer in remoteEventTimers.values {
             timer.invalidate()
         }
@@ -2329,6 +2401,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             closeOwnedWindow(w)
         }
         utilityWindows.removeAll()
+        clearBacklog()
         teachBoxTextField = nil
         teachBoxProgrammaticClose = false
         characterWindows.removeAll()
@@ -2337,7 +2410,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         // AVSpeechSynthesizer の状態参照自体が内部の Default QoS 処理を待つことがある。
         // `\__v` を一度も有効化していないゴーストの終了では問い合わせ不要であり、
         // UI/テストスレッドから不要な priority inversion を発生させない。
-        if voiceSynthesisEnabled {
+        if voiceSynthesisEnabled || localSpeech?.isBusy == true {
             stopSpeechSynthesis()
         }
         // OnDestroy（NOTIFY、UKADOC）: SHIORI unload の直前に対象ゴーストへのみ直接送信する。
@@ -2347,6 +2420,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             ? shioriRuntime : nil
         let cached: CachedRuntime?
         if let runtime = runtimeToCache {
+            sendKeyboardGamepad(keyboardGamepad.releaseAll())
+            keyboardGamepad.suspend(runtime: runtime)
             _ = runtime.request(
                 method: "NOTIFY",
                 id: "OnCacheSuspend",
@@ -2389,9 +2464,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     // MARK: - Scripting
 
     /// 今すぐトークを再生してよい状態かどうか（OnSecondChange 等の Reference3 / GET・NOTIFY 切替に使用）。
-    /// 再生中・タイムクリティカルセクション中・受動/誘導モード中は false。
+    /// 選択肢は \e で再生が終わった後もクリック・タイムアウトまで有効。
     func canPlayTalkNow() -> Bool {
-        return !isPlaying && !timeCriticalActive && !passiveModeActive && !inductionModeActive
+        !didShutdown && !isShuttingDown && !hasPendingScriptPlayback && pendingChoices.isEmpty && pendingClick == nil
+            && !timeCriticalActive && !passiveModeActive && !inductionModeActive
     }
 
     // MARK: - Termination sequence
@@ -2411,35 +2487,55 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         replyToTermination: Bool = false,
         completion: (() -> Void)? = nil
     ) -> Bool {
-        guard !isShuttingDown else { return false }
+        guard !isShuttingDown, !didShutdown else { return false }
         isShuttingDown = true
-        awaitingTerminateReply = replyToTermination
-        closeSequenceCompletion = completion
+        // Invalidate pending speech callbacks. The close completion belongs
+        // to the reply below, never to a previous script draining meanwhile.
+        discardPlayback()
         Log.info("[GhostManager] Close sequence started (reason: \(reason))")
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            var script = ""
-            if let runtime = self.shioriRuntime {
+        DispatchQueue.global(qos: .userInitiated).async { [runtime = shioriRuntime] in
+            let reply: (id: String, text: String)
+            if let runtime {
                 let hdrs: [String: String] = ["Charset": "UTF-8", "SecurityLevel": "local", "Sender": "Ourin"]
-                if let r = runtime.request(method: "GET", id: eventID, headers: hdrs, refs: [reason], timeout: 4.0),
-                   r.ok, let v = r.value {
-                    script = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                func request(_ id: String) -> ShioriRuntimeResponse? {
+                    runtime.request(method: "GET", id: id, headers: hdrs, refs: [reason], timeout: 4.0)
                 }
+                var response = request(eventID)
+                var id = eventID
+                // UKADOC: a ghost can implement only OnClose. Do not retry
+                // a timeout or an error as a second, unrelated close request.
+                if eventID == EventID.OnCloseAll.rawValue, response?.ok == true, response?.status == 204 {
+                    id = EventID.OnClose.rawValue
+                    response = request(id)
+                }
+                reply = (id, response?.ok == true && response?.status == 200 ? response?.value ?? "" : "")
             } else {
-                script = BridgeToSHIORI.handle(event: eventID, references: [reason])
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                reply = (eventID, BridgeToSHIORI.handle(event: eventID, references: [reason]))
             }
             DispatchQueue.main.async {
-                if script.isEmpty {
-                    self.finishCloseSequence()
-                } else {
-                    // OnClose は \- が含まれていなくても再生完了後に終了する。
-                    // OnCloseAll は AppDelegate の完了集約を使うため、同フラグを立てない。
+                guard !self.didShutdown else { return }
+                let script = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let context = ScriptTranslationContext(eventID: reply.id, references: [reason])
+                let play: (String) -> Void = { translated in
+                    guard !self.didShutdown else { return }
+                    // Only arm the completion once translation is finished.
+                    // A draining queue must not unload the SHIORI mid-request.
+                    self.awaitingTerminateReply = replyToTermination
+                    self.closeSequenceCompletion = completion
+                    guard !translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        self.finishCloseSequence()
+                        return
+                    }
                     self.terminateAfterPlayback = replyToTermination && completion == nil
-                    self.runScript(
-                        script,
-                        translationContext: .init(eventID: eventID, references: [reason])
-                    )
+                    self.runTranslatedScript(translated, translationContext: context)
+                }
+                if script.isEmpty || Self.shouldIgnoreNumericEventResponse(script, eventID: reply.id) {
+                    play("")
+                } else if let runtime, runtime.deferredScriptTimeout != nil {
+                    self.translateDeferredScript(script, context: context, runtime: runtime, completion: play)
+                } else {
+                    play(self.translateForDisplay(script, context: context))
                 }
             }
         }
@@ -2600,43 +2696,38 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     /// UKADOC順序: 環境変数展開 → OnTranslate → ghost MAKOTO → shell MAKOTO。
     func translateForDisplay(_ script: String, context: ScriptTranslationContext) -> String {
-        var translated = sakuraEngine.expandEnvironment(in: script)
+        let expanded = sakuraEngine.expandEnvironment(in: script)
         let bypassRequested = context.reasons.contains("notranslate")
         let forcedForSSTP = context.isSSTP && ghostConfig?.sstpAlwaysTranslate == true
-        guard !bypassRequested || forcedForSSTP else { return translated }
+        guard !bypassRequested || forcedForSSTP else { return expanded }
+        let translated = shioriRuntime.map { Self.requestTranslation(expanded, context: context, runtime: $0) }
+        return translateWithMakoto(translated ?? expanded)
+    }
 
-        if let runtime = shioriRuntime {
-            var headers = [
-                "Charset": "UTF-8",
-                "SecurityLevel": context.securityLevel,
-                "Sender": context.sender
-            ]
-            if let origin = context.securityOrigin, !origin.isEmpty {
-                headers["SecurityOrigin"] = origin
-            }
-            if let reasons = context.reasonHeader {
-                headers["Reference1"] = reasons
-            }
-            if let eventID = context.eventID, !eventID.isEmpty {
-                headers["Reference2"] = eventID
-            }
-            if let references = context.sourceReferencesHeader {
-                headers["Reference3"] = references
-            }
-            if let response = runtime.request(
-                method: "GET",
-                id: "OnTranslate",
-                headers: headers,
-                refs: [translated],
-                timeout: 2.0
-            ), response.ok, response.status == 200, let value = response.value {
-                if Self.shouldAcceptTranslationResponse(original: translated, candidate: value) {
-                    translated = value
-                } else {
-                    Log.info("[GhostManager] Ignoring numeric OnTranslate response for non-numeric script")
-                }
-            }
+    private static func requestTranslation(_ expanded: String, context: ScriptTranslationContext,
+                                           runtime: GhostShioriRuntime) -> String {
+        var headers = [
+            "Charset": "UTF-8",
+            "SecurityLevel": context.securityLevel,
+            "Sender": context.sender
+        ]
+        if let origin = context.securityOrigin, !origin.isEmpty { headers["SecurityOrigin"] = origin }
+        if let reasons = context.reasonHeader { headers["Reference1"] = reasons }
+        if let eventID = context.eventID, !eventID.isEmpty { headers["Reference2"] = eventID }
+        if let references = context.sourceReferencesHeader { headers["Reference3"] = references }
+        guard let response = runtime.request(
+            method: "GET", id: "OnTranslate", headers: headers, refs: [expanded],
+            timeout: runtime.deferredScriptTimeout ?? 2
+        ), response.ok, response.status == 200, let value = response.value else { return expanded }
+        guard shouldAcceptTranslationResponse(original: expanded, candidate: value) else {
+            Log.info("[GhostManager] Ignoring numeric OnTranslate response for non-numeric script")
+            return expanded
         }
+        return value
+    }
+
+    private func translateWithMakoto(_ script: String) -> String {
+        var translated = script
         if let value = ghostMakotoTranslator?.translate(translated) {
             translated = value
         }
@@ -2646,9 +2737,105 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         return translated
     }
 
+    /// Expansion and both MAKOTO translators belong to the manager. Only
+    /// the potentially slow SHIORI call leaves main. These local playback
+    /// callbacks do not accept SSTP translation flags.
+    private func translateDeferredScript(_ script: String, context: ScriptTranslationContext,
+                                         runtime: GhostShioriRuntime, completion: @escaping (String) -> Void) {
+        let expanded = sakuraEngine.expandEnvironment(in: script)
+        let generation = playbackGeneration
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let value = Self.requestTranslation(expanded, context: context, runtime: runtime)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.didShutdown else { return }
+                guard self.shioriRuntime === runtime, self.playbackGeneration == generation else {
+                    completion("")
+                    return
+                }
+                completion(self.translateWithMakoto(value))
+            }
+        }
+    }
+
+    private enum TranslatedCallback { case property, raise }
+
+    /// Suspend this script while waiting for a local GET and its translation.
+    /// A raise runs its answer before the tail. Property callbacks follow the
+    /// existing notification rules for scripts containing only commands.
+    private func deferTranslatedReply(_ kind: TranslatedCallback, runtime: GhostShioriRuntime,
+                                      timeout: TimeInterval, event: String, references: [String],
+                                      security: ShioriSecurityContext) {
+        let generation = playbackGeneration
+        let context = ScriptTranslationContext(eventID: event, references: references,
+                                              securityLevel: security.level, securityOrigin: security.origin)
+        waitingForTranslatedReply = true
+        let resume: (String) -> Void = { [weak self] script in
+            guard let self, !self.didShutdown, self.playbackGeneration == generation else { return }
+            self.waitingForTranslatedReply = false
+            if !script.isEmpty, self.shioriRuntime === runtime {
+                switch kind {
+                case .property:
+                    self.runTranslatedNotifyScript(script, security: security, translationContext: context)
+                case .raise:
+                    let following = self.playbackQueue
+                    self.playbackQueue.removeAll()
+                    self.runTranslatedScript(script, security: security, translationContext: context)
+                    self.playbackQueue.append(contentsOf: following)
+                }
+            }
+            self.processNextUnit(generation: generation)
+        }
+        // Capture this ghost's status at dispatch, before handing the request
+        // to a worker that must not consult AppKit while holding the DLL lock.
+        let headers = security.shioriHeaders(status: shioriStatusFlags())
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let reply = runtime.request(method: "GET", id: event, headers: headers,
+                                        refs: references, timeout: timeout)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.didShutdown, self.playbackGeneration == generation else { return }
+                guard self.shioriRuntime === runtime, reply?.ok == true, reply?.status == 200,
+                      let value = reply?.value else {
+                    resume("")
+                    return
+                }
+                let script = kind == .raise ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value
+                guard !script.isEmpty,
+                      !Self.shouldIgnoreNumericEventResponse(script, eventID: event) else {
+                    resume("")
+                    return
+                }
+                self.translateDeferredScript(script, context: context, runtime: runtime, completion: resume)
+            }
+        }
+    }
+
+    private func deferEmbeddedReply(runtime: GhostShioriRuntime, timeout: TimeInterval, event: String,
+                                    references: [String], security: ShioriSecurityContext, restart: Bool) {
+        let generation = playbackGeneration
+        pendingEmbeddedTail = playbackQueue
+        playbackQueue.removeAll()
+        let headers = security.shioriHeaders(status: shioriStatusFlags())
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let reply = runtime.request(method: "GET", id: event, headers: headers,
+                                        refs: references, timeout: timeout)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.didShutdown, self.playbackGeneration == generation,
+                      let tail = self.pendingEmbeddedTail else { return }
+                self.pendingEmbeddedTail = nil
+                let appended = self.playbackQueue
+                self.playbackQueue.removeAll()
+                let response = self.shioriRuntime === runtime && reply?.status == 200 ? reply : nil
+                let emitted = self.emitEmbeddedResponse(response, event: event, security: security)
+                guard !self.didShutdown, self.playbackGeneration == generation else { return }
+                if !restart || !emitted { self.playbackQueue.append(contentsOf: tail) }
+                self.playbackQueue.append(contentsOf: appended)
+                self.processNextUnit(generation: generation)
+            }
+        }
+    }
+
     func runScript(_ script: String, translationContext: ScriptTranslationContext = .baseware) {
-        let preview = script.prefix(200)
-        Log.debug("[GhostManager] runScript called with: \(preview)")
+        Log.debug("[GhostManager] runScript length=\(script.utf8.count)")
         guard !Self.shouldIgnoreNumericEventResponse(script, eventID: translationContext.eventID) else {
             Log.info("[GhostManager] Ignoring numeric SHIORI event response: event=\(translationContext.eventID ?? "unknown") value=\(script.trimmingCharacters(in: .whitespacesAndNewlines))")
             return
@@ -2657,7 +2844,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         runTranslatedScript(
             translated,
             security: .init(level: translationContext.securityLevel, origin: translationContext.securityOrigin),
-            queueAppendDuringPlayback: translationContext.eventID == EventID.OnSoundSpectrum.rawValue
+            queueAppendDuringPlayback: translationContext.eventID == EventID.OnSoundSpectrum.rawValue,
+            translationContext: translationContext
         )
     }
 
@@ -2690,21 +2878,22 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// 既にOnTranslate/MAKOTOを通過したスクリプトを再生する。
     /// SSTP応答と実再生で同じ翻訳結果を共有し、二重翻訳を避けるための内部境界。
     func runTranslatedScript(_ script: String, security: ShioriSecurityContext = .local,
-                             queueAppendDuringPlayback: Bool = false) {
+                             queueAppendDuringPlayback: Bool = false,
+                             translationContext: ScriptTranslationContext = .baseware) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let tokens = sakuraEngine.parse(script: trimmed, expandEnvironment: false)
-        if queueAppendDuringPlayback, tokens.first == .appendMode, hasPendingScriptPlayback {
+        if tokens.first == .appendMode,
+           appendKeepsInlineChoices(tokens) || (queueAppendDuringPlayback && hasPendingScriptPlayback) {
             playbackQueue.append(.deferredCommand { [weak self] in
-                self?.playQueuedAppendScript(trimmed, tokens: tokens, security: security)
+                self?.playQueuedAppendScript(trimmed, tokens: tokens, security: security, context: translationContext)
             })
             startPlaybackIfNeeded()
             return
         }
-        recordTranslatedScriptStart(trimmed, tokens: tokens)
-
         // Reset playback state and balloon text for new script
         discardPlayback()
+        recordTranslatedScriptStart(trimmed, tokens: tokens, context: translationContext, security: security)
         quickMode = false
         preciseBase = Date()
         resetVoiceSynthesisState()
@@ -2719,7 +2908,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             appendModeEnabled = true
             currentScope = 0
         } else {
-            for vm in balloonViewModels.values {
+            for (scope, vm) in balloonViewModels {
+                cancelBalloonHover(scope: scope)
                 vm.resetBalloonContent()
             }
         }
@@ -2728,12 +2918,34 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         startPlaybackIfNeeded()
     }
 
-    private func recordTranslatedScriptStart(_ script: String, tokens: [SakuraScriptEngine.Token]) {
-        choiceSourceScript = script
+    /// A timer or hover reply can use \C\1\c to clear an explanation while
+    /// leaving the menu in \0 clickable. Judge the scopes, not the event name.
+    private func appendKeepsInlineChoices(_ tokens: [SakuraScriptEngine.Token]) -> Bool {
+        guard !inlineChoiceIndices.isEmpty else { return false }
+        var scope = 0
+        for token in tokens.dropFirst() {
+            switch token {
+            case .scope(let id): scope = id
+            case .command(name: "c", args: _), .balloon(-1):
+                if balloonViewModels[scope]?.anchors.contains(where: { $0.choiceIndex != nil }) == true {
+                    return false
+                }
+            case .choiceCancel, .choiceLegacy, .choiceQueue, .choiceQueueContent, .command(name: "q", args: _):
+                return false
+            default: break
+            }
+        }
+        return true
+    }
+
+    private func recordTranslatedScriptStart(_ script: String, tokens: [SakuraScriptEngine.Token],
+                                             context: ScriptTranslationContext, security: ShioriSecurityContext,
+                                             preservingChoices: Bool = false) {
+        if !preservingChoices { choiceSourceScript = script }
         // Backlog and plugin notifications expand text variables themselves.
         let displayTokens = script.utf8.contains(0x25) ? nil : tokens
         recordBacklog(from: script, displayTokens: displayTokens)
-        beginPluginTalkNotification(script: script, reasons: ["owned"],
+        beginPluginTalkNotification(script: script, source: context, security: security,
                                     hasText: displayTokens.map(SakuraScriptEngine.containsText))
     }
 
@@ -2744,15 +2956,16 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         currentScriptIsPluginOrigin = previousPluginOrigin
     }
 
-    /// A leading \C from OnSoundSpectrum preserves the current or waiting script.
+    /// An append that leaves the current menu intact preserves its timeout source.
     /// Emit its commands only when earlier scripts have reached their end.
     private func playQueuedAppendScript(_ script: String, tokens: [SakuraScriptEngine.Token],
-                                        security: ShioriSecurityContext) {
+                                        security: ShioriSecurityContext, context: ScriptTranslationContext) {
         let generation = playbackGeneration
         finalizePendingAnchorIfNeeded()
         emitPluginTalkAfterIfNeeded()
         guard generation == playbackGeneration else { return }
-        recordTranslatedScriptStart(script, tokens: tokens)
+        recordTranslatedScriptStart(script, tokens: tokens, context: context, security: security,
+                                    preservingChoices: !inlineChoiceIndices.isEmpty)
         guard generation == playbackGeneration else { return }
         currentScope = 0
         quickMode = false
@@ -2774,21 +2987,23 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         }
         let translated = translateForDisplay(script, context: translationContext)
         runTranslatedNotifyScript(translated, security: .init(level: translationContext.securityLevel,
-                                                              origin: translationContext.securityOrigin))
+                                                              origin: translationContext.securityOrigin),
+                                  translationContext: translationContext)
     }
 
     /// 既に翻訳済みのNOTIFY由来スクリプトを、再翻訳せず適用する。
-    func runTranslatedNotifyScript(_ script: String, security: ShioriSecurityContext = .local) {
+    func runTranslatedNotifyScript(_ script: String, security: ShioriSecurityContext = .local,
+                                   translationContext: ScriptTranslationContext = .baseware) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        choiceSourceScript = trimmed
-
         let hasText = sakuraEngine.containsTextInPreprocessedScript(trimmed)
         if hasText {
+            choiceSourceScript = trimmed
             recordBacklog(from: trimmed)
-            beginPluginTalkNotification(script: trimmed, reasons: ["owned"])
             // New visible text: cancel pending playback and clear balloon
             discardPlayback()
+            cancelInlineChoices()
+            beginPluginTalkNotification(script: trimmed, source: translationContext, security: security, hasText: true)
             quickMode = false
             preciseBase = Date()
             timeCriticalActive = false
@@ -2804,6 +3019,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             // 有効範囲として扱い、前のスクリプトの一時設定を持ち越さない。
             resetScriptScopedBalloonSettings()
         }
+        if !hasText, translationContext.eventID == EventID.OnCommunicate.rawValue {
+            // A command-only reply can be the signal for a subscribed plugin.
+            // Keep any visible talk's pending "after" notification untouched.
+            beginPluginTalkNotification(script: trimmed, source: translationContext, security: security, hasText: false)
+        }
         let previousPluginOrigin = currentScriptIsPluginOrigin
         currentScriptIsPluginOrigin = false
         emitPlaybackTokens(sakuraEngine.parse(script: trimmed, expandEnvironment: false), security: security)
@@ -2818,27 +3038,37 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         sakuraEngine.emit(tokens)
     }
 
-    func runPluginScript(_ script: String, options: Set<String>, originPluginID: String? = nil) {
-        var reasons = options.intersection(["plugin-script", "plugin-event", "notranslate"])
-        if reasons.isEmpty {
-            reasons.insert("plugin-script")
-        }
-        let trimmed = translateForDisplay(script, context: .init(reasons: reasons))
+    func runPluginScript(_ script: String, options: Set<String>, originPluginID: String? = nil,
+                         translationContext: ScriptTranslationContext = .baseware) {
+        var source = translationContext
+        source.reasons.formUnion(options.intersection(["plugin-script", "plugin-event", "notranslate"]))
+        if !source.reasons.contains("plugin-event") { source.reasons.insert("plugin-script") }
+        let trimmed = translateForDisplay(script, context: source)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         choiceSourceScript = trimmed
         recordBacklog(from: trimmed)
+        let previousID = pluginScriptOriginID
         pluginScriptOriginID = originPluginID
+        defer { pluginScriptOriginID = previousID }
         if options.contains("nobreak") {
-            beginPluginTalkNotification(script: trimmed, reasons: reasons)
+            if hasPendingScriptPlayback {
+                playbackQueue.append(.deferredCommand { [weak self, source] in
+                    self?.emitPluginTalkAfterIfNeeded()
+                    self?.beginPluginTalkNotification(script: trimmed, source: source)
+                })
+            } else {
+                beginPluginTalkNotification(script: trimmed, source: source)
+            }
             let previousPluginOrigin = currentScriptIsPluginOrigin
             currentScriptIsPluginOrigin = true
             sakuraEngine.runPreprocessed(script: trimmed)
             currentScriptIsPluginOrigin = previousPluginOrigin
             startPlaybackIfNeeded()
         } else {
-            beginPluginTalkNotification(script: trimmed, reasons: reasons)
             discardPlayback()
+            cancelInlineChoices()
+            beginPluginTalkNotification(script: trimmed, source: source)
             quickMode = false
             preciseBase = Date()
             timeCriticalActive = false
@@ -2874,16 +3104,28 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         return candidates.contains(normalized)
     }
 
-    private func beginPluginTalkNotification(script: String, reasons: Set<String>, eventID: String = "", references: [String] = [], hasText: Bool? = nil) {
-        guard hasText ?? sakuraEngine.containsText(in: script) else { return }
-        let context = PluginTalkNotificationContext(script: script, reasons: reasons, eventID: eventID, references: references)
-        pendingPluginTalkAfter = context
+    private func beginPluginTalkNotification(script: String, source: ScriptTranslationContext,
+                                             security: ShioriSecurityContext = .local, hasText: Bool? = nil) {
+        guard !source.isPrivateInput else { return }
+        let visible = hasText ?? sakuraEngine.containsText(in: script)
+        let communicate = source.eventID == EventID.OnCommunicate.rawValue
+        guard visible || communicate else { return }
+        var reasons = source.reasons.intersection(PluginFrame.talkReasons)
+        if communicate { reasons.insert("communicate") }
+        let external = security.level != "local" || source.securityLevel != "local"
+        let context = PluginTalkNotificationContext(
+            script: script, reasons: reasons, eventID: source.eventID ?? "", references: source.references,
+            securityLevel: external ? .external : .local
+        )
+        if visible { pendingPluginTalkAfter = context }
         emitPluginTalkNotification(context, phase: .before)
+        if !visible { emitPluginTalkNotification(context, phase: .after) }
     }
 
-    private func emitPluginTalkAfterIfNeeded() {
-        guard let context = pendingPluginTalkAfter else { return }
+    private func emitPluginTalkAfterIfNeeded(interrupted: Bool = false) {
+        guard var context = pendingPluginTalkAfter else { return }
         pendingPluginTalkAfter = nil
+        if interrupted { context.reasons.insert("break") }
         emitPluginTalkNotification(context, phase: .after)
     }
 
@@ -2901,6 +3143,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             eventID: context.eventID,
             script: context.script,
             refs: context.references,
+            securityLevel: context.securityLevel,
             phase: phase
         )
     }
@@ -3154,6 +3397,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             executeCommandAtPlaybackPosition {
                 executeHTTP(subcommand: subcmd, params: Array(args.dropFirst(2)))
             }
+        } else if subcmd == "ical-get" || subcmd == "ical-post" {
+            executeCommandAtPlaybackPosition {
+                executeICal(subcommand: subcmd, params: Array(args.dropFirst(2)))
+            }
         } else if subcmd.hasPrefix("rss-") {
             executeCommandAtPlaybackPosition {
                 executeRSS(subcommand: subcmd, params: Array(args.dropFirst(2)))
@@ -3326,10 +3573,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         case .choiceLegacy(let title, let id, let numbered):
             // 旧式 q[ID][title] / q*[ID][title]。* は表示上の通し番号。
             let displayTitle = numbered ? "\(pendingChoices.count + 1). \(title)" : title
-            pendingChoices.append((
+            pendingChoices.append(PendingChoice(
                 title: displayTitle,
                 action: .event(id: id, references: []),
-                pluginOrigin: currentScriptIsPluginOrigin
+                pluginOrigin: currentScriptIsPluginOrigin,
+                originPluginID: currentPluginID
             ))
 
         case .moveAway:
@@ -3372,7 +3620,13 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             playbackQueue.append(.playSound(filename))
         
         case .choiceQueue(let title, let id, let references):
-            registerChoice(title: title, id: id, references: references)
+            // A text-only \__q[...]…\__q is a balloon range, just like \q.
+            // Keep the legacy queue for a standalone tag with no display text.
+            if title.isEmpty {
+                registerChoice(title: title, id: id, references: references)
+            } else {
+                handleChoiceCommand(args: [title, id] + references)
+            }
 
         case .choiceQueueContent(let title, let id, let references, let body):
             let index = registerChoice(title: title, id: id, references: references)
@@ -3383,7 +3637,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             })
             for element in body {
                 switch element {
-                case .text, .newline, .newlineVariation, .command("_l", _), .command("f", _):
+                case .text, .newline, .newlineVariation, .command("_l", _), .command("f", _), .command("_u", _):
                     sakuraEngine(engine, didEmit: element)
                 case .command("_b", let args):
                     playbackQueue.append(.deferredCommand { [weak self] in
@@ -3463,17 +3717,29 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 // パースだけで捨てず、後続テキストの音声合成状態へ反映する。
                 playbackQueue.append(.voiceCommand(args))
             case "!":
-                Log.debug("[GhostManager] ! command with args: \(args)")
                 let security = emittedScriptSecurity
+                if security.level != "local", Self.isTransferCommand(args) { return }
+                Log.debug("[GhostManager] ! command=\(args.first ?? "") arguments=\(args.count)")
                 if let first = args.first?.lowercased() {
-                    if first == "raise" {
+                    if first == "gamepad" {
+                        playbackQueue.append(.deferredCommand { [weak self, weak pad = keyboardGamepad] in
+                            guard let self, let pad, self.keyboardGamepad === pad else { return }
+                            self.sendKeyboardGamepad(pad.command(args, security: security))
+                        })
+                    } else if first == "raise" {
                         // \![raise,イベント名,Reference0,Reference1,...]
                         // raise は GET の返答スクリプトを現在のゴーストへ反映する。
                         if args.count >= 2 {
                             let eventName = args[1]
                             let refs = Array(args.dropFirst(2))
                             playbackQueue.append(.deferredCommand { [weak self] in
-                                self?.dispatchLocalEvent(
+                                guard let self, !eventName.isEmpty else { return }
+                                if let runtime = self.shioriRuntime, let timeout = runtime.deferredRaiseTimeout {
+                                    self.deferTranslatedReply(.raise, runtime: runtime, timeout: timeout, event: eventName,
+                                                              references: refs, security: security)
+                                    return
+                                }
+                                self.dispatchLocalEvent(
                                     event: eventName,
                                     references: refs,
                                     notifyOnly: false,
@@ -3607,9 +3873,9 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                             case "ghost":
                                 self.switchGhost(named: value, options: options)
                             case "shell":
-                                _ = self.switchShell(named: value, raiseEvent: options.contains("--option=raise-event"))
+                                _ = self.switchShell(named: value, raiseEvent: options.contains("--option=raise-event"), security: security)
                             case "balloon":
-                                _ = self.switchBalloon(named: value, scope: self.currentScope, raiseEvent: options.contains("--option=raise-event"))
+                                _ = self.switchBalloon(named: value, scope: self.currentScope, raiseEvent: true, security: security)
                             default:
                                 Log.info("[GhostManager] Unsupported change target: \(target)")
                             }
@@ -3632,11 +3898,31 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                             let eventName = args[2]
                             let propertyKeys = Array(args.dropFirst(3))
                             playbackQueue.append(.deferredCommand { [weak self] in
-                                guard let self else { return }
-                                let references = propertyKeys.map { self.sakuraEngine.propertyManager.get($0) ?? "" }
+                                guard let self, !self.didShutdown, !eventName.isEmpty else { return }
+                                let references = self.sakuraEngine.propertyManager.references(for: propertyKeys, from: self)
                                 Log.debug("[GhostManager] Property get: \(propertyKeys.count) values, raising GET event: \(eventName)")
-                                _ = self.requestDialogEvent(eventID: eventName, references: references,
-                                                            security: security == .local ? nil : security)
+                                // A 204/empty GET is a complete result. Do not deliver the
+                                // same callback again as a dialog fallback NOTIFY.
+                                if let runtime = self.shioriRuntime {
+                                    if let timeout = runtime.deferredScriptTimeout {
+                                        self.deferTranslatedReply(.property, runtime: runtime, timeout: timeout, event: eventName,
+                                                                references: references, security: security)
+                                        return
+                                    }
+                                    guard let reply = runtime.request(method: "GET", id: eventName,
+                                            headers: security.shioriHeaders(status: self.shioriStatusFlags()),
+                                            refs: references, timeout: 4),
+                                          reply.ok, reply.status == 200, let script = reply.value, !script.isEmpty,
+                                          !self.didShutdown, self.shioriRuntime === runtime else { return }
+                                    self.runNotifyScript(script, translationContext: .init(
+                                        eventID: eventName, references: references,
+                                        securityLevel: security.level, securityOrigin: security.origin))
+                                } else {
+                                    let params = Dictionary(uniqueKeysWithValues: references.enumerated().map {
+                                        ("Reference\($0.offset)", $0.element)
+                                    })
+                                    EventBridge.shared.requestCustom(eventName, params: params, to: self, security: security)
+                                }
                             })
                         } else {
                             let eventByGetType: [String: String] = [
@@ -4007,7 +4293,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         case "ghostexplorer":
                             let name = args.count >= 3 ? args[2] : nil
                             playbackQueue.append(.deferredCommand {
-                                self.openInstalledTypeDirectory(type: "ghost", name: name)
+                                if let name, !name.isEmpty {
+                                    self.openInstalledTypeDirectory(type: "ghost", name: name)
+                                } else {
+                                    DispatchQueue.main.async { GhostExplorerWindow.show() }
+                                }
                             })
                         case "shellexplorer":
                             let name = args.count >= 3 ? args[2] : nil
@@ -4316,7 +4606,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                             // \![set,trayballoon,options...]
                             let options = Array(args.dropFirst(2))
                             // プラグインが出したバルーンのクリック・タイムアウトはそのプラグインへ返す（SSP 互換）。
-                            let pluginOrigin = currentScriptIsPluginOrigin ? pluginScriptOriginID : nil
+                            let pluginOrigin = currentPluginID
                             playbackQueue.append(.deferredCommand { [weak self] in
                                 self?.setTrayBalloon(options: options, pluginOrigin: pluginOrigin)
                             })
@@ -4406,6 +4696,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                     } else if first == "unlock", args.count >= 2 {
                         playbackQueue.append(.deferredCommand { [weak self] in
                             self?.executeUnlockCommand(args: args)
+                        })
+                    } else if first == "execute", args.count >= 2, args[1].lowercased() == "schedule-add" {
+                        let params = Array(args.dropFirst(2))
+                        playbackQueue.append(.deferredCommand { [weak self] in
+                            guard let self, !self.didShutdown else { return }
+                            let result = EventBridge.shared.addGhostSchedule(params, security: security)
+                            self.dispatchLocalEvent(event: result.event, references: result.references, notifyOnly: false,
+                                                    preserveFollowingPlayback: true, security: security)
                         })
                     } else if first == "execute", args.count >= 2 {
                         playbackQueue.append(.deferredCommand { [weak self] in
@@ -4544,28 +4842,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                                 self?.clearFilters()
                             })
                         }
-                    } else if first == "move" {
-                        let params = Array(args.dropFirst())
+                    } else if first == "move" || first == "moveasync" {
+                        let params = Array(args.dropFirst(args.dropFirst().first?.lowercased() == "window" ? 2 : 1))
+                        let asynchronous = first == "moveasync"
                         playbackQueue.append(.deferredCommand { [weak self] in
-                            guard let self else { return }
-                            if params.first?.lowercased() == "window" {
-                                self.executeMoveCommand(args: Array(params.dropFirst()), async: false)
-                            } else {
-                                self.executeMoveCommand(args: params, async: false)
-                            }
-                        })
-                    } else if first == "moveasync" {
-                        let params = Array(args.dropFirst())
-                        playbackQueue.append(.deferredCommand { [weak self] in
-                            guard let self else { return }
-                            if params.first?.lowercased() == "cancel" {
-                                let scopeID = params.count >= 2 ? Int(params[1]) : nil
-                                self.cancelMoveWindowAsync(scope: scopeID)
-                            } else if params.first?.lowercased() == "window" {
-                                self.executeMoveCommand(args: Array(params.dropFirst()), async: true)
-                            } else {
-                                self.executeMoveCommand(args: params, async: true)
-                            }
+                            self?.executeMoveCommand(args: params, async: asynchronous, security: security)
                         })
                     } else if first == "resize" {
                         let params = Array(args.dropFirst())
@@ -4626,8 +4907,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                     let references = Array(args.dropFirst())
                     Log.debug("[GhostManager] Anchor open: \(eventID) with refs: \(references)")
                     let pluginOrigin = currentScriptIsPluginOrigin
+                    let originPluginID = currentPluginID
                     playbackQueue.append(.deferredCommand { [weak self] in
-                        self?.openAnchorRange(id: eventID, references: references, pluginOrigin: pluginOrigin)
+                        self?.openAnchorRange(id: eventID, references: references,
+                                              pluginOrigin: pluginOrigin, originPluginID: originPluginID)
                     })
                 }
             
@@ -4716,6 +4999,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                     break
                 }
                 let subcmd = args[0].lowercased()
+                let canUseGhostFont = emittedScriptSecurity.level == "local"
                 playbackQueue.append(.deferredCommand { [weak self] in
                     guard let self else { return }
                     let vm = self.getBalloonVM(for: self.currentScope)
@@ -4760,8 +5044,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                         if args.count >= 2 {
                             let fontNames = Array(args.dropFirst()).joined(separator: ",")
                             let normalized = fontNames.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                            if normalized == "default" { vm.fontName = self.balloonConfig?.fontName ?? "" }
-                            else { vm.fontName = normalized == "disable" ? "" : fontNames }
+                            if normalized == "default" {
+                                self.setBalloonFont(vm, name: self.balloonConfig?.fontName ?? "", directory: self.activeBalloonDirectoryURL)
+                            } else {
+                                self.setBalloonFont(vm, name: normalized == "disable" ? "" : fontNames,
+                                                    directory: canUseGhostFont ? self.ghostURL.appendingPathComponent("ghost/master") : nil)
+                            }
                             Log.debug("[GhostManager] Font name set to: \(vm.fontName)")
                         }
                     case "height":
@@ -5167,13 +5455,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     private func applyBalloonTimeout(_ rawValue: String?) {
         let timeout: TimeInterval
         if let rawValue,
-           let milliseconds = Double(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)) {
+           let milliseconds = Double(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)), milliseconds.isFinite {
             timeout = milliseconds / 1000.0
         } else {
             timeout = BalloonViewModel.defaultBalloonTimeout
         }
         let vm = getBalloonVM(for: currentScope)
         vm.balloonTimeout = timeout
+        if pendingBalloonTimeouts[currentScope] != nil { pendingBalloonTimeouts[currentScope] = timeout }
         Log.debug("[GhostManager] Balloon timeout set to: \(timeout)s")
     }
 
@@ -5238,13 +5527,26 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     private func speakText(_ text: String) {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return }
+        let settings = GhostManager.isRunningUnderTests ? LocalSpeechSettings() : LocalSpeechSettings.load()
+        let multiplier = UserDefaults.standard.double(forKey: SpeechRate.key)
+        if settings.provider != .native {
+            let speed = SpeechRate.range.contains(multiplier) ? multiplier : 1
+            guard let request = settings.request(text: normalized, speed: speed) else { return }
+            if localSpeech == nil { localSpeech = LocalSpeechSynthesis() }
+            localSpeech?.enqueue(request)
+            return
+        }
         let utterance = AVSpeechUtterance(string: normalized)
+        if let rate = SpeechRate.rate(for: multiplier) {
+            utterance.rate = rate
+        }
         // 日本語ゴーストを優先しつつ、システムに音声が無ければ既定音声へフォールバックする。
         utterance.voice = AVSpeechSynthesisVoice(language: "ja-JP")
         speechSynthesizer.speak(utterance)
     }
 
     private func stopSpeechSynthesis() {
+        localSpeech?.stop()
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
@@ -5257,9 +5559,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     }
 
     func discardPlayback() {
+        emitPluginTalkAfterIfNeeded(interrupted: true)
+        cancelTalkTimers()
         playbackGeneration &+= 1
+        waitingForTranslatedReply = false
+        pendingEmbeddedTail = nil
         playbackQueue.removeAll()
         isPlaying = false
+        timeCriticalActive = false
         pendingClick = nil
         waitingForAnimation = nil
     }
@@ -5274,12 +5581,13 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     // MARK: - \_a 範囲アンカー構築
 
     /// `\_a[ID,...]` 開始: 現在位置を開始文字位置としてアンカー構築を開始する。
-    func openAnchorRange(id: String, references: [String], pluginOrigin: Bool? = nil) {
+    func openAnchorRange(id: String, references: [String], pluginOrigin: Bool? = nil, originPluginID: String? = nil) {
         let vm = getBalloonVM(for: currentScope)
         pendingAnchorOpen = (
             id: id,
             references: references,
             pluginOrigin: pluginOrigin ?? currentScriptIsPluginOrigin,
+            originPluginID: originPluginID,
             textStart: (vm.text as NSString).length
         )
         vm.anchorActive = true
@@ -5300,7 +5608,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             references: open.references,
             text: vm.anchorText(in: open.textStart),
             range: vm.anchorRange(from: open.textStart),
-            pluginOrigin: open.pluginOrigin
+            pluginOrigin: open.pluginOrigin,
+            originPluginID: open.originPluginID
         ))
         vm.anchorActive = !vm.anchors.isEmpty
     }
@@ -5311,10 +5620,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     private func processNextUnit(generation: UInt64) {
         // A deferred command can synchronously replace the script mid-loop.
-        while !didShutdown, generation == playbackGeneration {
+        while !didShutdown, !waitingForScriptReply, generation == playbackGeneration {
             guard let unit = playbackQueue.popFirst() else {
                 isPlaying = false
+                // A response can end implicitly, including after an embed.
+                // Do not keep suppressing pointer input after playback ends.
+                timeCriticalActive = false
                 flushSerikoStamps()
+                finishTalkTiming()
                 resetScriptScopedBalloonSettings()
                 // \e を含まないスクリプトの終端でもアンカー範囲を確定する。
                 finalizePendingAnchorIfNeeded()
@@ -5339,7 +5652,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             switch unit {
             case .textToken(let text):
                 guard !text.isEmpty else { continue }
-                if quickMode || typingInterval == 0 {
+                if quickMode || typingInterval == 0 || keyboardGamepad.speedsUpText {
                     // 即時表示の指定は文字送りだけを省き、専用のウェイトや制御タグは順番に実行する。
                     appendText(text)
                     continue
@@ -5481,9 +5794,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 return
             case .waitForAudio:
                 let hasSound = estimatedSoundWaitDuration() > 0
-                let hasSpeech = speechSynthesizer.isSpeaking
+                let hasSpeech = localSpeech?.isBusy == true || speechSynthesizer.isSpeaking
                 let hasVideo = estimatedVideoWaitDuration() > 0
                 if hasSound || hasSpeech || hasVideo {
+                    // popFirst() 済みの待機を戻す。同じファイルの次の再生も別々に完了を待つ。
+                    playbackQueue.prepend(unit)
+                    flushSerikoStamps()
                     scheduleNext(after: 0.05)
                     return
                 }
@@ -5491,6 +5807,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             case .waitForHTTP(let taskID):
                 if pendingHTTPWaits.contains(taskID) {
                     scheduleNext(after: 0.05)
+                    return
+                }
+                continue
+            case .waitForMove(let scope, let id):
+                if windowMoves[scope]?.id == id {
+                    playbackQueue.prepend(unit)
+                    flushSerikoStamps()
+                    scheduleNext(after: 1.0 / 60)
                     return
                 }
                 continue
@@ -5542,6 +5866,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             case .text(let ch):
                 // Character-by-character mode with typing effect
                 appendText(String(ch))
+                if keyboardGamepad.speedsUpText { continue }
                 scheduleNext(after: typingInterval)
                 return
             case .textChunk(let s):
@@ -5557,12 +5882,12 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             case .newline:
                 // Display newline with delay
                 appendNewline(advance: 1.0)
-                if typingInterval == 0 { continue }
+                if typingInterval == 0 || keyboardGamepad.speedsUpText { continue }
                 scheduleNext(after: typingInterval)
                 return
             case .newlineVariation(let type):
                 appendNewline(advance: BalloonViewModel.newlineAdvance(for: type))
-                if typingInterval == 0 { continue }
+                if typingInterval == 0 || keyboardGamepad.speedsUpText { continue }
                 scheduleNext(after: typingInterval)
                 return
             case .deferredCommand(let command):
@@ -5570,6 +5895,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 command()
                 continue
             case .embeddedEvent(let event, let references, let security):
+                if let runtime = shioriRuntime, let timeout = runtime.deferredScriptTimeout {
+                    deferEmbeddedReply(runtime: runtime, timeout: timeout, event: event, references: references,
+                                       security: security, restart: false)
+                    return
+                }
                 // `\![embed]` の結果は、タグの後ろに既に積まれている本文より先に
                 // 再生する。応答側のトークンを一時キューへ収集して先頭へ戻す。
                 let followingPlayback = playbackQueue
@@ -5578,6 +5908,11 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 playbackQueue.append(contentsOf: followingPlayback)
                 continue
             case .embedRestart(let event, let references, let security):
+                if let runtime = shioriRuntime, let timeout = runtime.deferredScriptTimeout {
+                    deferEmbeddedReply(runtime: runtime, timeout: timeout, event: event, references: references,
+                                       security: security, restart: true)
+                    return
+                }
                 // SSP 2.9.43: それまでのスクリプトを捨て、イベントの結果を先頭から実行する。
                 // スクリプトの開始処理（バルーン初期化・履歴・OnTranslate・`\__w` の基準の
                 // 取り直し）は行わない。基準を引き継ぐので、フレームを連鎖させても
@@ -5627,7 +5962,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         bootRecovery: GhostBootRecovery? = nil
     ) -> GhostBootResult? {
         let hdrs: [String: String] = ["Charset": "UTF-8", "SecurityLevel": "local", "Sender": "Ourin"]
-        let shellName = activeShellName
+        let shellName = currentShellDisplayName
 
         if let initialRequest, !initialRequest.isReload {
             var refs = initialRequest.references
@@ -5642,8 +5977,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
                 timeout: 4.0
             ), r.ok {
                 let v = r.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let pv = v.replacingOccurrences(of: "\n", with: "\\n").prefix(160)
-                NSLog("[GhostManager] \(initialRequest.eventID.rawValue) response: ok=true, len=\(v.count), preview=\(pv)")
+                NSLog("[GhostManager] \(initialRequest.eventID.rawValue) response: ok=true, len=\(v.count)")
                 if !v.isEmpty {
                     return GhostBootResult(
                         eventID: initialRequest.eventID.rawValue,
@@ -5662,11 +5996,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         // falls back to OnBoot; OnFirstBoot is only for an ordinary first start.
         if bootCount == 0, initialRequest == nil {
             // UKADOC: OnFirstBoot Reference0 = vanish された回数（通常 0）
-            let vanishCount = UserDefaults.standard.integer(forKey: "OurinVanishCount")
+            let vanishCount = sessionDefaults.integer(forKey: "OurinVanishCount")
             if let r = runtime.request(method: "GET", id: "OnFirstBoot", headers: hdrs, refs: [String(vanishCount)], timeout: 4.0), r.ok {
                 let v = r.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let pv = v.replacingOccurrences(of: "\n", with: "\\n").prefix(160)
-                NSLog("[GhostManager] OnFirstBoot response: ok=true, len=\(v.count), preview=\(pv)")
+                NSLog("[GhostManager] OnFirstBoot response: ok=true, len=\(v.count)")
                 if !v.isEmpty {
                     return GhostBootResult(
                         eventID: "OnFirstBoot",
@@ -5688,8 +6021,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         )
         if let r = runtime.request(method: "GET", id: "OnBoot", headers: hdrs, refs: onBootReferences, timeout: 4.0), r.ok {
             let v = r.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let pv = v.replacingOccurrences(of: "\n", with: "\\n").prefix(160)
-            NSLog("[GhostManager] OnBoot response: ok=true, len=\(v.count), preview=\(pv)")
+            NSLog("[GhostManager] OnBoot response: ok=true, len=\(v.count)")
             if !v.isEmpty {
                 return GhostBootResult(
                     eventID: "OnBoot",
@@ -5731,14 +6063,10 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         return references
     }
 
-    /// CommunicateBox の入力を、ゴースト間の ECHO/1.0 コミュニケートと同じ
-    /// Reference 配置で渡す。
-    ///
-    /// OnCommunicate の R0 は送信元、R1 は SSTP Reference0、R2 は
-    /// コミュニケート種別、R3 は本文である。ローカル入力には SSTP の
-    /// Reference0 が存在しないため、R1 を空文字で保持して位置を詰めない。
+    /// UKADOC OnCommunicate の R0 は入力元、R1 は発言本文。
+    /// R2 以降の台本コミュニケート拡張は実際の送信側が指定した時だけ渡す。
     static func communicateBoxReferences(sentence: String) -> [String] {
-        ["user", "", "ECHO/1.0", sentence]
+        ["user", sentence]
     }
 
     /// 単体テスト実行中かどうか。テスト時は自動システムイベント（タイマー/入力監視等）を抑止する。
@@ -5769,19 +6097,86 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
 
     // MARK: - SHIORI Initialization NOTIFYs
 
-    /// hwnd: Reference0 = キャラクター窓、Reference1 = バルーン窓（カンマ区切り）。
+    /// UKADOC OnNotifyBalloonInfo R2. Exclude arrow, communication, sidecar
+    /// and PNA files. Empty scopes must not shift the following scope's ID.
+    static func balloonSurfaceList(files: [String]) -> String {
+        ["balloons", "balloonk"].enumerated().compactMap { scope, prefix -> String? in
+            let ids = Set(files.compactMap { file -> Int? in
+                let name = file.lowercased()
+                guard name.hasPrefix(prefix), name.hasSuffix(".png") else { return nil }
+                let number = name.dropFirst(prefix.count).dropLast(4)
+                guard number.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+                return Int(number)
+            })
+            guard !ids.isEmpty else { return nil }
+            return String(scope) + ":" + ids.sorted().map(String.init).joined(separator: ",")
+        }.joined(separator: " ")
+    }
+
+    /// hwnd: Reference0 = キャラクター窓、Reference1 = バルーン窓（バイト値1区切り）。
     func sendWindowHandleNotify() {
         let bridge = EventBridge.shared
         let hwndValues = characterWindows.sorted(by: { $0.key < $1.key })
             .map { String($0.value.windowNumber) }
-        let hwndRef0 = hwndValues.joined(separator: ",")
+        let hwndRef0 = hwndValues.joined(separator: "\u{01}")
         let balloonHwnds = balloonWindows.sorted(by: { $0.key < $1.key })
             .map { String($0.value.windowNumber) }
-        let hwndRef1 = balloonHwnds.joined(separator: ",")
+        let hwndRef1 = balloonHwnds.joined(separator: "\u{01}")
         bridge.notifyCustom("hwnd", params: [
             "Reference0": hwndRef0,
             "Reference1": hwndRef1
-        ], ignoreResponseScript: true)
+        ], to: self, ignoreResponseScript: true)
+    }
+
+    var currentShellDisplayName: String {
+        loadShellPath().flatMap { LegacyDescriptor.readDictionary(from: $0.appendingPathComponent("descript.txt"))?["name"] }
+            ?? activeShellName
+    }
+
+    private var currentBalloonPath: String {
+        let path = activeBalloonDirectoryURL?.path ?? balloonImageLoader?.balloonPath ?? ""
+        return path.isEmpty || path.hasSuffix("/") ? path : path + "/"
+    }
+
+    /// A SAORI can have adjusted the offsets inside the notification itself.
+    /// Do not reload dress-up or trigger another shell change for this.
+    private func applyShellBalloonEdits() {
+        guard let shell = loadShellPath(), let copies = (shioriRuntime as? SatoriAdapter)?.shellDescriptors,
+              let edits = copies.balloonSettings(for: shell.appendingPathComponent("descript.txt")) else { return }
+        shellBalloonSettings.merge(edits) { _, adjusted in adjusted }
+    }
+
+    func sendShellInfoNotify(security: ShioriSecurityContext = .local) {
+        let shellURL = loadShellPath()
+        let shellPath = shellURL.map { $0.path + "/" } ?? ""
+        let shellName = currentShellDisplayName
+        var surfaces = Set(parsedSurfaceDefs.keys)
+        if let table = surfaceTable { surfaces.formUnion(table.definedSurfaceIDs) }
+        if let shellURL, let files = try? FileManager.default.contentsOfDirectory(atPath: shellURL.path) {
+            surfaces.formUnion(SurfaceTestCatalog.imageSurfaceIDs(fileNames: files))
+        }
+        EventBridge.shared.notify(.OnNotifyShellInfo, params: [
+            "Reference0": shellName,
+            "Reference1": shellPath,
+            "Reference2": surfaces.sorted().map(String.init).joined(separator: ",")
+        ], to: self, ignoreResponseScript: true, security: security)
+        // Reloading a shell, even under the same name, replaces its parts.
+        // Publish the definitions together, without a user-change event.
+        sendDressupInfo(scope: currentScope, requestResponse: false, security: security)
+        applyShellBalloonEdits()
+    }
+
+    func sendBalloonInfoNotify(security: ShioriSecurityContext = .local) {
+        let balloonName = balloonConfig?.name ?? ""
+        let balloonPath = currentBalloonPath
+        let balloonFiles = balloonPath.isEmpty ? [] :
+            ((try? FileManager.default.contentsOfDirectory(atPath: balloonPath)) ?? [])
+        EventBridge.shared.notify(.OnNotifyBalloonInfo, params: [
+            "Reference0": balloonName,
+            "Reference1": balloonPath,
+            "Reference2": Self.balloonSurfaceList(files: balloonFiles)
+        ], to: self, ignoreResponseScript: true, security: security)
+        applyShellBalloonEdits()
     }
 
     func sendInitializationNotifies(config: GhostConfiguration) {
@@ -5793,13 +6188,14 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         // 起動セッション固有のIDを通知する。
         bridge.notifyCustom("uniqueid", params: [
             "Reference0": sstpUniqueID
-        ], ignoreResponseScript: true)
+        ], to: self, ignoreResponseScript: true)
 
         // basewareversion
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         bridge.notifyCustom("basewareversion", params: [
-            "Reference0": "Ourin/\(version)"
-        ], ignoreResponseScript: true)
+            "Reference0": version,
+            "Reference1": "Ourin"
+        ], to: self, ignoreResponseScript: true)
 
         // capability
         bridge.notifyCustom("capability", params: [
@@ -5808,39 +6204,28 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             "Reference2": "communicate",
             "Reference3": "lock",
             "Reference4": "notify"
-        ], ignoreResponseScript: true)
+        ], to: self, ignoreResponseScript: true)
 
         // OnNotifySelfInfo: ref0=ghostName, ref1=sakuraName, ref2=keroName,
         //   ref3=shellName, ref4=shellPath, ref5=balloonName, ref6=balloonPath
-        let shellPath = loadShellPath()?.path ?? ""
-        let shellName = activeShellName
+        let shellName = currentShellDisplayName
+        let shellPath = loadShellPath().map { $0.path + "/" } ?? ""
         let balloonName = balloonConfig?.name ?? ""
-        let balloonPath = activeBalloonDirectoryURL?.path ?? balloonImageLoader?.balloonPath ?? ""
+        let balloonPath = currentBalloonPath
+        saveCharacterNames(sakuraName: config.sakuraName, keroName: config.keroName)
         bridge.notify(.OnNotifySelfInfo, params: [
-            "Reference0": config.sakuraName,
+            "Reference0": config.name,
             "Reference1": config.sakuraName,
             "Reference2": config.keroName ?? "",
             "Reference3": shellName,
             "Reference4": shellPath,
             "Reference5": balloonName,
             "Reference6": balloonPath
-        ])
+        ], to: self, ignoreResponseScript: true)
 
-        // OnNotifyShellInfo: ref0=shellName, ref1=shellPath
-        bridge.notify(.OnNotifyShellInfo, params: [
-            "Reference0": shellName,
-            "Reference1": shellPath
-        ])
+        sendShellInfoNotify()
 
-        // OnNotifyDressupInfo は起動時だけ NOTIFY で完全な着せ替え定義を送る。
-        // デフォルト着せ替えの反映は loadGhost() 内で先に完了させ、ここで状態を確定する。
-        notifyDressupInfo(scope: currentScope, requestResponse: false)
-
-        // OnNotifyBalloonInfo: ref0=balloonName, ref1=balloonPath
-        bridge.notify(.OnNotifyBalloonInfo, params: [
-            "Reference0": balloonName,
-            "Reference1": balloonPath
-        ])
+        sendBalloonInfoNotify()
         if let dispatcher = AppDelegate.resolve()?.pluginDispatcher {
             let windows = characterWindows.sorted(by: { $0.key < $1.key }).map { $0.value }
             dispatcher.onGhostBoot(
@@ -5862,25 +6247,25 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
         sendUserInfoNotify()
 
         // OnNotifyOSInfo: macOS/CPU/memory/uptime を実環境から通知する。
-        bridge.notify(.OnNotifyOSInfo, params: SystemNotificationData.currentOSInfo().parameters)
+        bridge.notify(.OnNotifyOSInfo, params: SystemNotificationData.currentOSInfo().parameters, to: self, ignoreResponseScript: true)
 
         // OnNotifyFontInfo: Reference* にインストール済みフォントを1件ずつ並べる。
         bridge.notify(.OnNotifyFontInfo,
-                      params: SystemNotificationData.fontParameters(SystemNotificationData.currentFontNames()))
+                      params: SystemNotificationData.fontParameters(SystemNotificationData.currentFontNames()), to: self, ignoreResponseScript: true)
 
         // OnNotifyInternationalInfo: タイムゾーン・DST・国・言語を通知する。
         bridge.notify(.OnNotifyInternationalInfo,
-                      params: SystemNotificationData.currentInternationalInfo().parameters)
+                      params: SystemNotificationData.currentInternationalInfo().parameters, to: self, ignoreResponseScript: true)
 
         // OnLanguageChange は起動直後も NOTIFY で通知し、言語リソースの場所を渡す。
         bridge.notify(.OnLanguageChange,
-                      params: SystemNotificationData.currentLanguageInfo().parameters)
+                      params: SystemNotificationData.currentLanguageInfo().parameters, to: self, ignoreResponseScript: true)
 
         // ownerghostname: list of all running ghosts
         let ghostName = config.sakuraName
         bridge.notifyCustom("ownerghostname", params: [
             "Reference0": ghostName
-        ], ignoreResponseScript: true)
+        ], to: self, ignoreResponseScript: true)
 
         Log.info("[GhostManager] Sent initialization NOTIFY events (hwnd, uniqueid, capability, OnNotifySelfInfo, etc.)")
     }
@@ -5889,7 +6274,7 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
     /// 起動時だけでなく、設定ダイアログで呼び方が変更された時にも使用する。
     func sendUserInfoNotify() {
         let info = SystemNotificationData.currentUserInfo(addressName: resourceManager.username)
-        EventBridge.shared.notify(.OnNotifyUserInfo, params: info.parameters)
+        EventBridge.shared.notify(.OnNotifyUserInfo, params: info.parameters, to: self, ignoreResponseScript: true)
     }
 }
 
@@ -5902,6 +6287,8 @@ extension GhostManager {
             return
         }
         switch action {
+        case "menu_dictation":
+            DictationPalette.shared.toggle(for: self)
         case "menu_plugin_browser":
             DispatchQueue.main.async { PluginBrowserWindow.show() }
         case "menu_ghost_info":

@@ -55,6 +55,11 @@ public struct PluginMeta {
     public let secondChangeInterval: Int?
     public let otherGhostTalk: Bool?
     public let otherGhostTalkTiming: PluginOtherGhostTalkTiming?
+
+    func receivesOtherGhostTalk(at phase: PluginOtherGhostTalkTiming) -> Bool {
+        otherGhostTalk == true && (otherGhostTalkTiming ?? .after) == phase
+    }
+
     public let craftman: String?
     public let craftmanURL: String?
     public let isNative: Bool
@@ -72,9 +77,21 @@ public struct PluginMeta {
     public let packagePath: String?
     /// descript.txt `othersurfacechange`（SSP 本体のキー）。他ゴーストのサーフェス変更を OnOtherSurfaceChange で受け取る。
     public var otherSurfaceChange: Bool = false
+    var packageIdentity: UkagakaPackageIdentity?
+    public var uuid: String? { packageIdentity?.uuid }
+    public var uuidBase: String? { packageIdentity?.uuidBase }
+    weak var windowsHost: WindowsDLL?
+    public var isWindowsDLL: Bool { windowsHost?.isLoaded == true }
+    public var canDispatchRequests: Bool { isNative || isWindowsDLL }
 
     /// 従来の `path`。`compatibilityPath` の alias。
     public var path: String { compatibilityPath }
+
+    func matchesPath(_ identifier: String) -> Bool {
+        UkagakaPackageIdentity.samePath(compatibilityPath, identifier) ||
+            UkagakaPackageIdentity.samePath(executablePath, identifier) ||
+            UkagakaPackageIdentity.samePath(packagePath, identifier)
+    }
 
     public func message(for key: String, language: String? = nil) -> String? {
         if let language {
@@ -107,10 +124,11 @@ public struct PluginMeta {
 /// macOS ホスト上で plugin metadata を SSP 互換名と実行実体の両面から見るためのビュー。
 ///
 /// `path` / `compatibilityPath` は descript.txt の `filename` から得られる互換パスを指す。
-/// Windows DLL 資産はこのビューには現れるが、`canDispatchRequests == false` の metadata-only として扱う。
+/// 未許可・ロード失敗の Windows DLL は metadata-only、実行中のものは windowsDLL。
 public struct PluginCompatibilityEntry: Equatable {
     public enum ExecutionState: String {
         case native
+        case windowsDLL
         case metadataOnly
     }
 
@@ -130,6 +148,9 @@ public struct PluginCompatibilityEntry: Equatable {
     public let installDirectory: String?
     public let localizedMessages: [String: [String: String]]
     public let localizedMessageLanguages: [String]
+    let packageIdentity: UkagakaPackageIdentity?
+    public var uuid: String? { packageIdentity?.uuid }
+    public var uuidBase: String? { packageIdentity?.uuidBase }
 
     public var path: String {
         compatibilityPath
@@ -146,15 +167,16 @@ public extension PluginMeta {
             craftman: craftman,
             craftmanURL: craftmanURL,
             native: isNative,
-            executionState: isNative ? .native : .metadataOnly,
-            canDispatchRequests: isNative,
+            executionState: isNative ? .native : (isWindowsDLL ? .windowsDLL : .metadataOnly),
+            canDispatchRequests: canDispatchRequests,
             compatibilityPath: compatibilityPath,
-            executablePath: executablePath,
+            executablePath: windowsHost?.url.path ?? executablePath,
             packagePath: packagePath,
             installType: installType,
             installDirectory: installDirectory,
             localizedMessages: localizedMessages,
-            localizedMessageLanguages: localizedMessages.keys.sorted()
+            localizedMessageLanguages: localizedMessages.keys.sorted(),
+            packageIdentity: packageIdentity
         )
     }
 }
@@ -189,8 +211,7 @@ public final class PluginRegistry {
 
     /// UI・property・診断向けの互換ビュー。
     ///
-    /// Native `.plugin` / `.bundle` は `canDispatchRequests == true`、Windows DLL 由来の legacy plugin は
-    /// metadata-only として列挙だけ行い、PLUGIN request の送信対象にはしない。
+    /// ネイティブ・Windows 実行中・情報のみの区別を保つ。
     public var compatibilityEntries: [PluginCompatibilityEntry] {
         allMetas
             .map(\.compatibilityEntry)
@@ -201,6 +222,38 @@ public final class PluginRegistry {
                 if lhsID != .orderedSame { return lhsID == .orderedAscending }
                 return $0.compatibilityPath.localizedStandardCompare($1.compatibilityPath) == .orderedAscending
             }
+    }
+
+    /// Resolve on each delivery, including timer ticks. UUIDs are case-sensitive
+    /// and only participate after the existing ID/name/path lookup.
+    func resolveTargets(spec: String) -> [Plugin] {
+        let token = spec.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return [] }
+        if token.caseInsensitiveCompare("random") == .orderedSame {
+            return plugins.randomElement().map { [$0] } ?? []
+        }
+        if token.caseInsensitiveCompare("lastinstalled") == .orderedSame {
+            guard let latest = NarRegistry.shared.lastInstalled("plugin"),
+                  let loaded = plugins.first(where: { metas[$0]?.matchesPath(latest.path) == true }) else { return [] }
+            return [loaded]
+        }
+        func matches(_ meta: PluginMeta) -> Bool {
+            meta.id.caseInsensitiveCompare(token) == .orderedSame
+                || meta.name.caseInsensitiveCompare(token) == .orderedSame
+                || meta.filename.caseInsensitiveCompare(token) == .orderedSame
+                || meta.matchesPath(token)
+        }
+        let direct = plugins.filter { plugin in
+            if let meta = metas[plugin] { return matches(meta) }
+            return plugin.url.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(token) == .orderedSame
+        }
+        guard direct.isEmpty, UkagakaPackageIdentity.isUUID(token),
+              !legacyMetas.contains(where: { matches($0.meta) }) else { return direct }
+        // A shared UUID is not a broadcast. Use pluginlist order, independent
+        // of dictionary iteration order during discovery.
+        guard let entry = compatibilityEntries.first(where: { $0.uuid == token && $0.canDispatchRequests }),
+              let target = plugins.first(where: { metas[$0]?.id == entry.id }) else { return [] }
+        return [target]
     }
 
     public func pluginMenuEntries(language: String? = nil) -> [PluginMenuEntry] {
@@ -214,7 +267,7 @@ public final class PluginRegistry {
                     packagePath: meta.packagePath,
                     itemID: definition.itemID,
                     title: meta.menuTitle(for: definition, language: language),
-                    canDispatchRequests: meta.isNative
+                    canDispatchRequests: meta.canDispatchRequests
                 )
             }
         }
@@ -244,11 +297,18 @@ public final class PluginRegistry {
     /// 優先順位（同一 ID が複数ある場合は高いものを採用）:
     /// 1. install.txt 付き package directory 内の native `.plugin`
     /// 2. 直置き native `.plugin`
-    /// 3. legacy metadata-only directory
+    /// 3. Explicitly approved Windows module
+    /// 4. legacy metadata-only directory
     public func discoverAndLoad() {
+        discoverAndLoad(in: Self.searchPaths())
+    }
+
+    /// Use the same resolution and approval checks for isolated package trees
+    /// without loading plugins installed in the user's Application Support.
+    func discoverAndLoad(in directories: [URL]) {
         // 全検索パスから候補を収集し、ID ごとに優先順位の高いものを選ぶ。
         var candidates: [String: [PluginCandidate]] = [:]  // id -> candidates (descending priority)
-        for dir in PluginRegistry.searchPaths() {
+        for dir in directories {
             guard let items = try? FileManager.default.contentsOfDirectory(
                 at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
             ) else { continue }
@@ -338,11 +398,21 @@ public final class PluginRegistry {
 
     /// OnOtherGhostTalk - Another ghost is talking
     public func dispatchOnOtherGhostTalk(script: String, ghostName: String) {
-        let refs = [
-            "Reference0": script,
-            "Reference1": ghostName
-        ]
-        dispatchNotify(id: "OnOtherGhostTalk", references: refs)
+        dispatchOnOtherGhostTalk(script: script, ghostName: ghostName, baseName: "")
+    }
+
+    /// Synchronous NOTIFY compatibility API. Keep the same subscription,
+    /// phase and Reference layout as the normal event dispatcher.
+    public func dispatchOnOtherGhostTalk(script: String, ghostName: String, baseName: String,
+                                         reasons: String = "", eventID: String = "", references: [String] = [],
+                                         phase: PluginOtherGhostTalkTiming = .after) {
+        let refs = PluginFrame.otherGhostTalkReferences(ghostName: ghostName, baseName: baseName, reasons: reasons,
+                                                        eventID: eventID, script: script, refs: references)
+        let frame = PluginFrame(id: "OnOtherGhostTalk", references: refs, notify: true)
+        let wire = frame.build()
+        for plugin in plugins where metas[plugin]?.receivesOtherGhostTalk(at: phase) == true {
+            _ = plugin.send(wire, charset: frame.charset)
+        }
     }
 
     /// OnGhostChanging - Ghost is about to change
@@ -379,13 +449,15 @@ public final class PluginRegistry {
     private enum PluginCandidate {
         case nativePackage(bundleURL: URL, packageURL: URL, installManifest: InstallManifest?)
         case nativeDirect(bundleURL: URL)
+        case windows(LegacyPluginRecord, WindowsDLL)
         case legacy(record: LegacyPluginRecord)
 
         var priority: Int {
             switch self {
             case .nativePackage: return 0
             case .nativeDirect: return 1
-            case .legacy: return 2
+            case .windows: return 2
+            case .legacy: return 3
             }
         }
 
@@ -395,7 +467,7 @@ public final class PluginRegistry {
                 return PluginRegistry.peekID(at: pkg) ?? ""
             case .nativeDirect(let bundleURL):
                 return PluginRegistry.peekID(at: bundleURL.deletingLastPathComponent()) ?? ""
-            case .legacy(let record):
+            case .windows(let record, _), .legacy(let record):
                 return record.meta.id
             }
         }
@@ -404,9 +476,17 @@ public final class PluginRegistry {
             switch self {
             case .nativePackage(let url, _, _): return url
             case .nativeDirect(let url): return url
+            case .windows(_, let module): return module.url
             case .legacy: return nil
             }
         }
+    }
+
+    private func windowsCandidate(for record: LegacyPluginRecord) -> PluginCandidate? {
+        guard let dll = WindowsDLLConfiguration.current?.resolve(
+            record.meta.filename, in: record.directoryURL, role: .plugin
+        ) else { return nil }
+        return .windows(record, dll)
     }
 
     /// 1 項目を走査し、候補リストへ追加する。
@@ -423,6 +503,11 @@ public final class PluginRegistry {
 
         if isDirectory(item) {
             if PluginRegistry.isNonExecutableMigrationDirectory(at: item) {
+                if let record = PluginRegistry.readLegacyMeta(from: item),
+                   let candidate = windowsCandidate(for: record) {
+                    candidates[record.meta.id, default: []].append(candidate)
+                    return
+                }
                 NSLog("Plugin metadata skipped (migration record): \(item.path)")
                 return
             }
@@ -440,6 +525,13 @@ public final class PluginRegistry {
                     }
                     return
                 }
+                let record = PluginRegistry.readLegacyMeta(from: item, installManifest: installManifest, packageURL: item)
+                // A historical scaffold is never executable. It can sit beside
+                // the original, independently approved DLL in the same package.
+                if let record, let candidate = windowsCandidate(for: record) {
+                    candidates[record.meta.id, default: []].append(candidate)
+                    return
+                }
                 if PluginRegistry.allNativePluginBundles(in: item).contains(where: {
                     PluginRegistry.isNonExecutableMigrationBundle(at: $0)
                 }) {
@@ -447,7 +539,7 @@ public final class PluginRegistry {
                     return
                 }
                 // legacy package
-                if let record = PluginRegistry.readLegacyMeta(from: item, installManifest: installManifest, packageURL: item) {
+                if let record {
                     candidates[record.meta.id, default: []].append(.legacy(record: record))
                 }
                 return
@@ -470,7 +562,7 @@ public final class PluginRegistry {
 
             // legacy directory (install.txt 無し)
             if let record = PluginRegistry.readLegacyMeta(from: item) {
-                candidates[record.meta.id, default: []].append(.legacy(record: record))
+                candidates[record.meta.id, default: []].append(windowsCandidate(for: record) ?? .legacy(record: record))
             }
         }
     }
@@ -489,6 +581,22 @@ public final class PluginRegistry {
             loadNativePlugin(bundleURL: bundleURL, metadataRootURL: packageURL, installManifest: installManifest, loadPathURL: packageURL)
         case .nativeDirect(let bundleURL):
             loadNativePlugin(bundleURL: bundleURL, metadataRootURL: nil, installManifest: nil, loadPathURL: bundleURL)
+        case .windows(let record, let dll):
+            let plugin = Plugin(windowsDLL: dll)
+            // SSP BUGTRAQ Shared Value creates values.dat on its first failed
+            // load. Preserve the file verbatim and permit a single fresh load
+            // only when this particular module created it.
+            let sharedValue = record.meta.id.caseInsensitiveCompare("ABED14AF-F34B-4ff2-95B7-30ED37D5802D") == .orderedSame
+                && dll.url.lastPathComponent.caseInsensitiveCompare("shared_value.dll") == .orderedSame
+            let state = sharedValue ? dll.url.deletingLastPathComponent().appendingPathComponent("values.dat") : nil
+            if dll.load(retryIfCreated: state) {
+                var meta = record.meta
+                meta.windowsHost = dll
+                plugins.append(plugin)
+                metas[plugin] = meta
+            } else {
+                appendLegacyMeta(record)
+            }
         case .legacy(let record):
             appendLegacyMeta(record)
         }
@@ -537,13 +645,21 @@ public final class PluginRegistry {
                                   loadPathURL: URL) {
         do {
             let plug = try Plugin(url: bundleURL)
-            if !plug.load(directoryURL: loadPathURL) {
-                NSLog("Plugin load() returned failure: \(bundleURL.lastPathComponent)")
+            let loaded = plug.load(directoryURL: loadPathURL)
+            let meta = PluginRegistry.readMeta(from: plug, metadataRootURL: metadataRootURL,
+                                               installManifest: installManifest, isNative: loaded)
+            // A failed module has no live instance. Keep its descriptor for
+            // diagnostics, but never schedule request() or call unload().
+            guard loaded else {
+                NSLog("Plugin initialization failed: \(bundleURL.lastPathComponent)")
+                if let meta {
+                    appendLegacyMeta(LegacyPluginRecord(meta: meta, directoryURL: metadataRootURL ?? bundleURL,
+                                                        packageURL: metadataRootURL))
+                }
+                return
             }
             plugins.append(plug)
-            if let meta = PluginRegistry.readMeta(from: plug,
-                                                  metadataRootURL: metadataRootURL,
-                                                  installManifest: installManifest) {
+            if let meta {
                 metas[plug] = meta
                 if !meta.id.isEmpty {
                     loadedIDs.insert(meta.id)
@@ -566,7 +682,7 @@ public final class PluginRegistry {
         if !legacy.meta.id.isEmpty {
             loadedIDs.insert(legacy.meta.id)
         }
-        NSLog("Legacy Windows plugin registered as metadata only: \(legacy.meta.name) (\(legacy.meta.filename))")
+        NSLog("Plugin registered as metadata only: \(legacy.meta.name) (\(legacy.meta.filename))")
     }
 
     static func searchPaths() -> [URL] {
@@ -586,7 +702,8 @@ public final class PluginRegistry {
 
     private static func readMeta(from plugin: Plugin,
                                  metadataRootURL: URL?,
-                                 installManifest: InstallManifest?) -> PluginMeta? {
+                                 installManifest: InstallManifest?,
+                                 isNative: Bool) -> PluginMeta? {
         let bundle = plugin.bundle
         let descriptorURL = metadataRootURL?.appendingPathComponent("descript.txt")
             ?? bundle?.url(forResource: "descript", withExtension: "txt")
@@ -595,7 +712,7 @@ public final class PluginRegistry {
         return readMetaDictionary(
             LegacyDescriptor.readDictionary(from: descriptorURL),
             directoryURL: directoryURL,
-            isNative: true,
+            isNative: isNative,
             installManifest: installManifest,
             localizedMessages: readMessages(from: metadataRootURL) ?? readMessages(from: bundle?.resourceURL),
             executableURL: plugin.url,
@@ -634,7 +751,7 @@ public final class PluginRegistry {
         let id = dict["id"] ?? ""
         let filename = dict["filename"] ?? dict["dllname"] ?? ""
         guard !name.isEmpty, !id.isEmpty, !filename.isEmpty else { return nil }
-        let moduleURL = directoryURL.appendingPathComponent(filename)
+        let moduleURL = directoryURL.appendingPathComponent(filename.replacingOccurrences(of: "\\", with: "/"))
         let otherGhostTalk = parseOtherGhostTalk(dict["otherghosttalk"])
         let messages = localizedMessages ?? [:]
         var meta = PluginMeta(
@@ -656,6 +773,7 @@ public final class PluginRegistry {
             executablePath: (executableURL ?? moduleURL).path,
             packagePath: packageURL?.path
         )
+        meta.packageIdentity = UkagakaPackageIdentity(descriptor: rawDict)
         meta.otherSurfaceChange = parseOtherGhostTalk(dict["othersurfacechange"]).enabled ?? false
         return meta
     }
@@ -671,7 +789,7 @@ public final class PluginRegistry {
         case "after", "1", "true", "yes", "on":
             return (true, .after)
         default:
-            return (true, .after)
+            return (false, nil)
         }
     }
 

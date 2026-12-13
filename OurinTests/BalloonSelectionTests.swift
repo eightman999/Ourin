@@ -8,6 +8,24 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct BalloonSelectionTests {
+    @Test func leadingSlashInUUIDIsACharacterNotAnAbsolutePath() throws {
+        try withFixture { manager, base in
+            let id = "/CM30MHieOPd8Tua9VBDpw=="
+            let shared = try writeBalloon(name: "風船25", directory: base.appendingPathComponent("balloon/group/B"))
+            manager.ghostConfig = GhostConfiguration(name: "テスト", sakuraName: "A")
+            manager.ghostConfig?.recommendedBalloon = id
+            #expect(manager.loadStartupBalloon())
+            #expect(manager.activeBalloonDirectoryURL?.resolvingSymlinksInPath().path == shared.resolvingSymlinksInPath().path)
+            #expect(manager.resolveBalloonDirectory(named: id.lowercased()) == nil)
+            #expect(manager.resolveBalloonDirectory(named: "/group/B") == nil)
+            #expect(manager.resolveBalloonDirectory(named: "../group/B") == nil)
+            #expect(manager.switchBalloon(named: "random", scope: 0))
+            #expect(manager.balloonConfig?.name == "Local")
+            #expect(manager.switchBalloon(named: id, scope: 0))
+            #expect(manager.balloonConfig?.name == "風船25")
+        }
+    }
+
     @Test func rootAndUnrelatedPathsCannotBecomeSavedBalloonSelections() throws {
         try withFixture { manager, base in
             for directory in [URL(fileURLWithPath: "/", isDirectory: true),
@@ -256,5 +274,82 @@ struct BalloonSelectionTests {
     }
     private func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+@MainActor
+@Suite(.serialized, .eventBridgeIsolated)
+struct BalloonChangeEventTests {
+    private final class Runtime: GhostShioriRuntime {
+        let kind: ShioriRuntimeKind = .native
+        var isLoaded = true
+        var resourceManager: ResourceManager?
+        var calls: [(method: String, refs: [String], headers: [String: String])] = []
+        var reply: String?
+        func load(context: ShioriRuntimeLoadContext) -> Bool { true }
+        func unload() { isLoaded = false }
+        func request(method: String, id: String, headers: [String: String], refs: [String],
+                     timeout: TimeInterval) -> ShioriRuntimeResponse? {
+            guard id == "OnBalloonChange" else { return .init(ok: true, status: 204) }
+            calls.append((method, refs, headers))
+            return .init(ok: true, status: reply == nil ? 204 : 200, value: reply)
+        }
+    }
+
+    @Test func scriptChangeGetsNewNameAndPathAndReplaysOnlyForOwner() async throws {
+        let root = try TestGhostFixture.makeRoot("ourin-balloon-change")
+        let oldBase = OurinPaths.testBaseOverride
+        OurinPaths.testBaseOverride = root
+        defer { OurinPaths.testBaseOverride = oldBase; try? FileManager.default.removeItem(at: root) }
+        let domain = "Ourin.BalloonChangeEventTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let owner = GhostManager(ghostURL: root.appendingPathComponent("ghost/owner"))
+        owner.balloonSelectionDefaults = defaults
+        let other = GhostManager(ghostURL: root.appendingPathComponent("ghost/other"))
+        let runtime = Runtime(), unrelated = Runtime()
+        let token = EventBridge.shared.register(runtime: runtime, ghostManager: owner)
+        let second = EventBridge.shared.register(runtime: unrelated, ghostManager: other)
+        defer {
+            EventBridge.shared.unregister(token)
+            EventBridge.shared.unregister(second)
+            _ = owner.shutdown()
+            _ = other.shutdown()
+        }
+        let local = owner.ghostURL.appendingPathComponent("balloon")
+        let target = root.appendingPathComponent("balloon/custom")
+        for (directory, name) in [(local, "Default"), (target, "別のバルーン")] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try "charset,UTF-8\nname,\(name)\n".write(to: directory.appendingPathComponent("descript.txt"),
+                                                     atomically: true, encoding: .utf8)
+        }
+        try #require(owner.loadStartupBalloon())
+        #expect(owner.balloonConfig?.name == "Default")
+        #expect(!owner.switchBalloon(named: "missing", scope: 0, raiseEvent: true))
+        #expect(owner.switchBalloon(named: "2", scope: 0, raiseEvent: true))
+        #expect(runtime.calls.isEmpty)
+
+        // The change tag needs no --option=raise-event. Its return script
+        // continues the scenario even before automatic observers are started.
+        runtime.reply = #"\0\_qcontinued\e"#
+        owner.runTranslatedScript(#"\![change,balloon,custom]"#, security: .external(origin: "test"))
+        try await waitUntil { owner.getBalloonVM(for: 0).text.contains("continued") }
+        #expect(owner.getBalloonVM(for: 0).text.contains("continued"))
+        let call = try #require(runtime.calls.first)
+        #expect(runtime.calls.count == 1)
+        #expect(call.method == "GET")
+        #expect(call.refs == ["別のバルーン", owner.activeBalloonDirectoryURL?.path ?? ""])
+        #expect(owner.activeBalloonDirectoryURL?.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path)
+        #expect(call.headers["SecurityLevel"] == "external")
+        #expect(call.headers["SecurityOrigin"] == "test")
+
+        // Re-selecting an installed entry still reapplies its descriptor.
+        // The legacy option must not add a pre-change event or extra fields.
+        runtime.reply = nil
+        #expect(owner.switchBalloon(named: "別のバルーン", scope: 0, raiseEvent: true))
+        #expect(runtime.calls.count == 2)
+        #expect(runtime.calls.last?.refs == call.refs)
+        #expect(runtime.calls.last?.headers["SecurityLevel"] == "local")
+        #expect(unrelated.calls.isEmpty)
     }
 }

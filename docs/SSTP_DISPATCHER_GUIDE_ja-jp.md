@@ -15,6 +15,25 @@
 
 非対応メソッドは `400` を返します。
 
+## 同名のゴーストを区別する（開発版）
+
+`EXECUTE` の `Command` に `GetGhostUUIDList`、`GetShellUUIDList`、`GetBalloonUUIDList` を指定すると、対応する名前の一覧と同じ順で UUID が返ります。シェルの一覧は宛先のゴーストに属するものです。インストール済みでも起動していないゴーストにリクエストは届きません。
+
+例えば、確認した配布版のルストリカが起動中なら、次の要求で使用中のシェル名を取得できます。各行を CRLF で区切り、最後に空行を付けます。
+
+```text
+EXECUTE SSTP/1.4
+Sender: OurinExample
+Charset: UTF-8
+ReceiverGhostUUID: m4n64KPs99B4GodmLythlw==
+Command: GetShellName
+
+```
+
+宛先を複数指定した場合は `ReceiverGhostHWnd`、`ReceiverGhostUUID`、`ReceiverGhostName` の順で最初に一致した相手を選びます。UUID だけを指定して該当する相手がいないときは `404` です。`ReceiverGhostName` と `IfGhost` にも UUID を使えます。同じ UUID が複数ある場合は表示中のゴーストを優先し、その中で先に起動した相手を選びます。
+
+[UUID の計算方法](https://ukatech.shillest.net/ukadoc-spec/list_propertysystem.html#uuid)はゴースト、シェル、バルーン、プラグインで共通です。大文字と小文字を区別し、末尾の `==` も含めて渡します。UUID は宛先の特定に使います。DLL の実行許可や送信者の認証には使えません。
+
 ## ディスパッチフロー
 
 主要エントリー：

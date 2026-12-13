@@ -10,7 +10,7 @@ struct MoveCommandTests {
     }
 
     @Test
-    func moveWaitAppendsPlaybackWait() async throws {
+    func moveWaitUsesTheMatchingAnimationInsteadOfFixedDelay() async throws {
         let gm = makeGhostManager()
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 200, height: 200),
                               styleMask: .borderless, backing: .buffered, defer: false)
@@ -18,8 +18,9 @@ struct MoveCommandTests {
 
         gm.executeMoveCommand(args: ["--x=120", "--y=150", "--time=200", "--wait=true"], async: false)
 
+        defer { _ = gm.shutdown() }
         let hasWait = gm.playbackQueue.contains { unit in
-            if case .wait(let sec) = unit { return abs(sec - 0.2) < 0.001 }
+            if case .waitForMove(let scope, let id) = unit { return scope == 0 && gm.windowMoves[scope]?.id == id }
             return false
         }
         #expect(hasWait)

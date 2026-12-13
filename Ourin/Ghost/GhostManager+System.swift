@@ -548,168 +548,6 @@ extension GhostManager: NSWindowDelegate {
         }
     }
 
-    /// HTTP/RSS コマンドのオプション。`parseCommandArguments` は一般コマンド用に
-    /// 単一値へ正規化するため、HTTP の複数 `--param` / `--header` はここで保持する。
-    struct HTTPCommandOptions {
-        let positionals: [String]
-        let asyncID: String
-        let customEventID: String?
-        let waitForCompletion: Bool
-        let noFile: Bool
-        let noFileEncoding: String.Encoding
-        let fileName: String?
-        let cookie: String
-        let headers: [(String, String)]
-        let parameters: [String]
-        let parameterInputData: Data?
-        let parameterInputFileError: String?
-        let parameterEncoding: String.Encoding
-        let body: String?
-        let contentType: String?
-        let timeout: TimeInterval?
-        let progressNotify: Bool
-        let noCache: Bool
-        let streaming: Bool
-
-        init(arguments: [String], parameterRoot: URL? = nil) {
-            var positionals: [String] = []
-            var asyncID = ""
-            var customEventID: String?
-            var waitForCompletion = false
-            var noFile = false
-            var noFileEncoding: String.Encoding = .utf8
-            var fileName: String?
-            var cookie = ""
-            var headers: [(String, String)] = []
-            var parameters: [String] = []
-            var parameterInputData: Data?
-            var parameterInputFileError: String?
-            var parameterEncoding: String.Encoding = .utf8
-            var body: String?
-            var contentType: String?
-            var timeout: TimeInterval?
-            var progressNotify = false
-            var noCache = false
-            var streaming = false
-
-            for argument in arguments {
-                let trimmed = argument.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard trimmed.hasPrefix("--") else {
-                    if !trimmed.isEmpty { positionals.append(trimmed) }
-                    continue
-                }
-
-                let option = String(trimmed.dropFirst(2))
-                let separator = option.firstIndex(of: "=")
-                let key = String(option[..<(separator ?? option.endIndex)]).lowercased()
-                let value = separator.map { String(option[option.index(after: $0)...]) }
-
-                switch key {
-                case "async", "sync":
-                    asyncID = value ?? ""
-                    waitForCompletion = key == "sync"
-                    if let value, value.hasPrefix("On"), !value.isEmpty {
-                        customEventID = value
-                    }
-                case "nofile":
-                    noFile = true
-                    if let value, !value.isEmpty { noFileEncoding = Self.encoding(for: value) }
-                case "file":
-                    fileName = value
-                case "cookie":
-                    cookie = value ?? ""
-                case "header":
-                    if let pair = value, let header = Self.header(from: pair) { headers.append(header) }
-                case "authorization", "accept", "accept-language", "user-agent":
-                    if let value { headers.append((key, value)) }
-                case "param":
-                    if let value { parameters.append(value) }
-                case "param-input-file":
-                    guard let value, !value.isEmpty else {
-                        parameterInputFileError = "missing_path"
-                        break
-                    }
-                    let rawURL = URL(fileURLWithPath: value)
-                    let candidate = value.hasPrefix("/")
-                        ? rawURL
-                        : parameterRoot?.appendingPathComponent(value)
-                    guard let candidate else {
-                        parameterInputFileError = "missing_parameter_root"
-                        break
-                    }
-                    let normalized = candidate.standardizedFileURL
-                    if let parameterRoot {
-                        let root = parameterRoot.standardizedFileURL
-                        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-                        guard normalized.path == root.path || normalized.path.hasPrefix(rootPrefix) else {
-                            parameterInputFileError = "path_outside_ghost"
-                            break
-                        }
-                    }
-                    do {
-                        parameterInputData = try Data(contentsOf: normalized)
-                    } catch {
-                        parameterInputFileError = "file_not_found"
-                    }
-                case "param-charset":
-                    if let value { parameterEncoding = Self.encoding(for: value) }
-                case "body":
-                    body = value
-                case "content-type":
-                    contentType = value
-                case "timeout":
-                    timeout = value.flatMap(TimeInterval.init).map { min(max($0, 0), 300) }
-                case "progress-notify":
-                    progressNotify = true
-                case "no-cache":
-                    noCache = true
-                case "streaming":
-                    streaming = true
-                default:
-                    break
-                }
-            }
-
-            self.positionals = positionals
-            self.asyncID = asyncID
-            self.customEventID = customEventID
-            self.waitForCompletion = waitForCompletion
-            self.noFile = noFile
-            self.noFileEncoding = noFileEncoding
-            self.fileName = fileName
-            self.cookie = cookie
-            self.headers = headers
-            self.parameters = parameters
-            self.parameterInputData = parameterInputData
-            self.parameterInputFileError = parameterInputFileError
-            self.parameterEncoding = parameterEncoding
-            self.body = body
-            self.contentType = contentType
-            self.timeout = timeout
-            self.progressNotify = progressNotify
-            self.noCache = noCache
-            self.streaming = streaming
-        }
-
-        private static func header(from raw: String) -> (String, String)? {
-            guard let separator = raw.firstIndex(of: ":") else { return nil }
-            let key = String(raw[..<separator]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let value = String(raw[raw.index(after: separator)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !key.isEmpty else { return nil }
-            return (key, value)
-        }
-
-        private static func encoding(for raw: String) -> String.Encoding {
-            switch raw.lowercased().replacingOccurrences(of: "-", with: "_") {
-            case "shift_jis", "sjis", "cp932", "windows_31j", "ms932": return .shiftJIS
-            case "euc_jp", "eucjp": return .japaneseEUC
-            case "utf8", "utf_8": return .utf8
-            default: return .utf8
-            }
-        }
-    }
-
-
     // MARK: - Ghost Booting via SSTP
 
     private struct GhostEventInfo {
@@ -730,9 +568,7 @@ extension GhostManager: NSWindowDelegate {
     }
 
     private func ghostEventInfo(named name: String) -> GhostEventInfo {
-        let item = NarRegistry.shared.installedItems(ofType: "ghost").first {
-            $0.name.caseInsensitiveCompare(name) == .orderedSame
-        }
+        let item = NarRegistry.shared.ghost(matching: name)
         let fallbackName = item?.name ?? name
         guard let path = item?.path else {
             return GhostEventInfo(
@@ -1127,7 +963,7 @@ extension GhostManager: NSWindowDelegate {
 
     private func remoteEventTimerKey(ghostSpec: String, event: String, notifyOnly: Bool) -> String {
         let mode = notifyOnly ? "notifyother" : "raiseother"
-        return "\(mode)|\(ghostSpec.lowercased())|\(event.lowercased())"
+        return "\(mode)|\(Self.timerTargetKey(ghostSpec))|\(event.lowercased())"
     }
 
     private func localEventTimerKey(event: String, notifyOnly: Bool) -> String {
@@ -1137,7 +973,13 @@ extension GhostManager: NSWindowDelegate {
 
     private func pluginEventTimerKey(pluginSpec: String, event: String, notifyOnly: Bool) -> String {
         let mode = notifyOnly ? "timernotifyplugin" : "timerraiseplugin"
-        return "\(mode)|\(pluginSpec.lowercased())|\(event.lowercased())"
+        return "\(mode)|\(Self.timerTargetKey(pluginSpec))|\(event.lowercased())"
+    }
+
+    static func timerTargetKey(_ target: String) -> String {
+        target.components(separatedBy: "\u{1}").map {
+            UkagakaPackageIdentity.lookupKey($0.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.joined(separator: "\u{1}")
     }
 
     private func currentPluginRegistry() -> PluginRegistry? {
@@ -1415,7 +1257,8 @@ extension GhostManager: NSWindowDelegate {
     func registerChoice(title: String, id: String, references: [String]) -> Int {
         let action: ChoiceAction = id.hasPrefix("script:") ? .script(String(id.dropFirst(7)))
             : .event(id: id, references: references)
-        pendingChoices.append((title: title, action: action, pluginOrigin: currentScriptIsPluginOrigin))
+        pendingChoices.append(PendingChoice(title: title, action: action, pluginOrigin: currentScriptIsPluginOrigin,
+                                            originPluginID: currentPluginID))
         return pendingChoices.count - 1
     }
 
@@ -1437,6 +1280,7 @@ extension GhostManager: NSWindowDelegate {
             text: vm.anchorText(in: start),
             range: vm.anchorRange(from: start),
             pluginOrigin: pendingChoices[index].pluginOrigin,
+            originPluginID: pendingChoices[index].originPluginID,
             choiceIndex: index
         ))
         vm.anchorActive = true
@@ -1451,8 +1295,8 @@ extension GhostManager: NSWindowDelegate {
             showChoiceDialog()
             return
         }
-        inlineChoiceTimer?.invalidate()
-        inlineChoiceTimer = nil
+        // An appended preview must not restart an existing choice deadline.
+        guard inlineChoiceTimer?.isValid != true else { return }
         if !choiceTimeoutDisabled, let timeout = choiceTimeout, timeout > 0 {
             // 選択・新しいスクリプト開始ではタイマーごと破棄される（cancelInlineChoices）
             inlineChoiceTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
@@ -1479,6 +1323,9 @@ extension GhostManager: NSWindowDelegate {
         inlineChoiceTimer?.invalidate()
         inlineChoiceTimer = nil
         guard !inlineChoiceIndices.isEmpty else { return }
+        for (scope, target) in hoveredAnchorsByScope where target.choiceIndex != nil {
+            cancelBalloonHover(scope: scope)
+        }
         inlineChoiceIndices.removeAll()
         pendingChoices.removeAll()
         choiceHasCancelOption = false
@@ -1489,24 +1336,32 @@ extension GhostManager: NSWindowDelegate {
     }
 
     /// 選ばれた選択肢を UKADOC どおりに処理する（ダイアログ・バルーン本文共通）。
-    func performChoiceSelection(_ choice: (title: String, action: ChoiceAction, pluginOrigin: Bool)) {
+    func performChoiceSelection(_ choice: PendingChoice) {
         switch Self.choiceSelectionDispatch(title: choice.title, action: choice.action) {
         case .directEvent(let id, let references):
             // \q[title,OnID,r0,...] は指定イベントだけを直接発火する。
             _ = requestDialogEvent(eventID: id, references: references, security: .local)
             if choice.pluginOrigin {
-                forwardEventToPlugins(id: id, references: references)
+                forwardEventToPlugins(id: id, references: references, originPluginID: choice.originPluginID)
             }
 
         case .choiceEvents(let label, let choiceID, let extendedReferences):
-            // UKADOC: 通常の選択肢は OnChoiceSelectEx を先に発火し、続いて
-            // OnChoiceSelect を発火する。choiceID 自体を GET する仕様ではない。
+            // UKADOC の選択肢のフォールバック。Ex がトークを返した場合に
+            // 通常版も起動すると、里々が同じ選択肢を二度評価してしまう。
             let selectExReferences = [label, choiceID] + extendedReferences
-            _ = requestDialogEvent(eventID: "OnChoiceSelectEx", references: selectExReferences, security: .local)
-            _ = requestDialogEvent(eventID: "OnChoiceSelect", references: [choiceID], security: .local)
+            let answered = requestDialogEvent(eventID: "OnChoiceSelectEx", references: selectExReferences,
+                                              security: .local, notifyIfUnhandled: false)
+            if !answered {
+                _ = requestDialogEvent(eventID: "OnChoiceSelect", references: [choiceID],
+                                       security: .local, notifyIfUnhandled: false)
+            }
             if choice.pluginOrigin {
-                forwardEventToPlugins(id: "OnChoiceSelectEx", references: selectExReferences)
-                forwardEventToPlugins(id: "OnChoiceSelect", references: [choiceID])
+                forwardEventToPlugins(id: "OnChoiceSelectEx", references: selectExReferences,
+                                      originPluginID: choice.originPluginID)
+                if !answered {
+                    forwardEventToPlugins(id: "OnChoiceSelect", references: [choiceID],
+                                          originPluginID: choice.originPluginID)
+                }
             }
 
         case .script(let script):
@@ -1519,10 +1374,18 @@ extension GhostManager: NSWindowDelegate {
     /// - Returns: 結果のスクリプトを再生キューへ積んだら true。空・失敗・数値応答なら false。
     @discardableResult
     func executeEmbeddedEvent(event: String, references: [String], security: ShioriSecurityContext = .local) -> Bool {
-        let headers = security == .local ? [:] : security.shioriHeaders()
-        guard let response = shioriRuntime?.request(method: "GET", id: event, headers: headers,
-                                                    refs: references, timeout: 4.0),
-              response.ok,
+        // Embedded events keep the source's security level. A missing level is
+        // an untrusted request to SATORI and prevents its local SAORI calls.
+        let headers = security.shioriHeaders(status: shioriStatusFlags())
+        let response = shioriRuntime?.request(method: "GET", id: event, headers: headers,
+                                               refs: references, timeout: 4.0)
+        return emitEmbeddedResponse(response, event: event, security: security)
+    }
+
+    // Both playback paths inline the response without a second OnTranslate.
+    func emitEmbeddedResponse(_ response: ShioriRuntimeResponse?, event: String,
+                              security: ShioriSecurityContext) -> Bool {
+        guard let response, response.ok,
               let script = response.value,
               !script.isEmpty else {
             Log.info("[GhostManager] embed event failed or returned empty: \(event)")
@@ -1556,7 +1419,7 @@ extension GhostManager: NSWindowDelegate {
             let response = runtime.request(
                 method: method,
                 id: event,
-                headers: security.shioriHeaders(),
+                headers: security.shioriHeaders(status: shioriStatusFlags()),
                 refs: references,
                 timeout: notifyOnly ? 2.0 : 4.0
             )
@@ -1627,11 +1490,12 @@ extension GhostManager: NSWindowDelegate {
     /// Display choice dialog when choices are ready
     /// 選択肢/アンカー選択イベントを、登録済みプラグインへも横流しする（PLUGIN_EVENT/2.0M）。
     /// EventBridge への notifyCustom と並行して PluginEventDispatcher.onArbitraryEvent を呼ぶ。
-    func forwardEventToPlugins(id: String, references: [String], notify: Bool = false) {
+    func forwardEventToPlugins(id: String, references: [String], originPluginID: String?, notify: Bool = false) {
         guard let dispatcher = AppDelegate.resolve()?.pluginDispatcher else { return }
         // ukadoc plugin-event: 横流しはスクリプトを送ったプラグインに対してだけ行う。
-        if let origin = pluginScriptOriginID,
-           dispatcher.forwardSelection(id: id, refs: references, notify: notify, toPluginID: origin) {
+        if let origin = originPluginID {
+            // An unloaded plugin's selection must not be delivered to unrelated plugins.
+            dispatcher.forwardSelection(id: id, refs: references, notify: notify, toPluginID: origin, callerGhost: self)
             return
         }
         dispatcher.onArbitraryEvent(id: id, refs: references, notify: notify)
@@ -1670,7 +1534,7 @@ extension GhostManager: NSWindowDelegate {
         }
     }
 
-    private func choiceEventReferences(for choice: (title: String, action: ChoiceAction, pluginOrigin: Bool)) -> [String] {
+    func choiceEventReferences(for choice: PendingChoice) -> [String] {
         switch choice.action {
         case .event(let id, let references):
             return [choice.title, id] + references
@@ -2622,594 +2486,6 @@ extension GhostManager: NSWindowDelegate {
             ],
             to: self
         )
-    }
-
-    /// Execute HTTP commands for `\![execute,http-*]`.
-    func executeHTTP(subcommand: String, params: [String]) {
-        let options = HTTPCommandOptions(arguments: Array(params.dropFirst()), parameterRoot: httpParameterRoot())
-        if options.streaming {
-            let suffix = String(subcommand.dropFirst("http-".count))
-            executeHTTPStreaming(subcommand: "http-stream-\(suffix)", params: params, options: options)
-            return
-        }
-        let method = httpMethod(for: subcommand, prefix: "http-")
-        let rawURL = params.first ?? ""
-        if let inputError = options.parameterInputFileError {
-            notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                            url: rawURL, data: "", result: "param_input_\(inputError)", cookie: "", responseHeaders: "")
-            return
-        }
-        guard let url = URL(string: rawURL), !rawURL.isEmpty else {
-            notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                            url: rawURL, data: "", result: "invalid_url", cookie: "", responseHeaders: "")
-            return
-        }
-
-        var request = makeHTTPRequest(url: url, method: method, options: options)
-        request.httpShouldHandleCookies = false
-        let outputURL = options.noFile ? nil : httpOutputURL(fileName: options.fileName, sourceURL: url)
-        let taskID = UUID()
-        let runner = HTTPDataTaskRunner(request: request, onData: { [weak self] _, accumulated, response in
-            guard let self, options.progressNotify else { return }
-            let output = self.httpEventData(options: options, data: accumulated, outputURL: outputURL)
-            self.notifyHTTPEvent(.OnExecuteHTTPProgress, method: method, options: options,
-                                 url: url.absoluteString, data: output,
-                                 result: response.map { String($0.statusCode) } ?? "0",
-                                 cookie: self.httpResponseCookie(response, url: url),
-                                 responseHeaders: self.httpResponseHeaders(response))
-        }, onComplete: { [weak self] data, response, metrics, error in
-            guard let self else { return }
-            self.completeHTTPWait(taskID)
-            self.httpRequestRunners.removeValue(forKey: taskID)
-
-            let responseHeaders = self.httpResponseHeaders(response)
-            let responseCookie = self.httpResponseCookie(response, url: url)
-            if url.scheme?.lowercased() == "https", self.hasTLSConnection(response: response, metrics: metrics) {
-                self.notifyHTTPSSLInfo(asyncID: options.asyncID, url: url.absoluteString,
-                                       statusCode: response.map { String($0.statusCode) } ?? "0",
-                                       metrics: metrics)
-            }
-
-            if let error {
-                let result = self.httpFailureResult(error)
-                self.notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                                     url: url.absoluteString,
-                                     data: outputURL?.path ?? "", result: result,
-                                     cookie: responseCookie, responseHeaders: responseHeaders)
-                return
-            }
-            guard let response else {
-                self.notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                                     url: url.absoluteString,
-                                     data: outputURL?.path ?? "", result: "invalid_response",
-                                     cookie: responseCookie, responseHeaders: responseHeaders)
-                return
-            }
-
-            let result = String(response.statusCode)
-            let dataValue: String
-            do {
-                if let outputURL {
-                    try FileManager.default.createDirectory(
-                        at: outputURL.deletingLastPathComponent(),
-                        withIntermediateDirectories: true
-                    )
-                    try data.write(to: outputURL, options: [.atomic])
-                    dataValue = outputURL.path
-                } else {
-                    dataValue = self.httpEventData(options: options, data: data, outputURL: nil)
-                }
-            } catch {
-                self.notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                                     url: url.absoluteString,
-                                     data: outputURL?.path ?? "", result: "fileio",
-                                     cookie: responseCookie, responseHeaders: responseHeaders)
-                return
-            }
-
-            self.notifyHTTPEvent(.OnExecuteHTTPComplete, method: method, options: options,
-                                 url: url.absoluteString, data: dataValue, result: result,
-                                 cookie: responseCookie, responseHeaders: responseHeaders)
-            if options.progressNotify {
-                self.notifyHTTPEvent(.OnExecuteHTTPProgress, method: method, options: options,
-                                     url: url.absoluteString, data: dataValue, result: result,
-                                     cookie: responseCookie, responseHeaders: responseHeaders)
-            }
-        })
-        httpRequestRunners[taskID] = runner
-        if options.waitForCompletion {
-            pendingHTTPWaits.insert(taskID)
-            playbackQueue.append(.waitForHTTP(taskID))
-        }
-        runner.start()
-    }
-
-    /// Execute streaming HTTP for `\![execute,http-stream,*]`.
-    /// UKADOC では受信チャンクごとに OnExecuteHTTPStreaming を通知する。
-    func executeHTTPStreaming(subcommand: String, params: [String], options suppliedOptions: HTTPCommandOptions? = nil) {
-        let options = suppliedOptions ?? HTTPCommandOptions(arguments: Array(params.dropFirst()), parameterRoot: httpParameterRoot())
-        let method = httpMethod(for: subcommand, prefix: "http-stream-")
-        let rawURL = params.first ?? ""
-        if let inputError = options.parameterInputFileError {
-            notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                            url: rawURL, data: "", result: "param_input_\(inputError)", cookie: "", responseHeaders: "")
-            return
-        }
-        guard let url = URL(string: rawURL), !rawURL.isEmpty else {
-            notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                            url: rawURL, data: "", result: "invalid_url", cookie: "", responseHeaders: "")
-            return
-        }
-
-        let request = makeHTTPRequest(url: url, method: method, options: options)
-        let key = url.absoluteString
-        httpStreamingRunners[key]?.cancel()
-        httpStreamingRunners.removeValue(forKey: key)
-        httpStreamingTasks.removeValue(forKey: key)
-        httpStreamingPendingData.removeValue(forKey: key)
-
-        let waitID = options.waitForCompletion ? UUID() : nil
-        let runner = HTTPDataTaskRunner(request: request, onData: { [weak self] chunk, _, response in
-            guard let self, !chunk.isEmpty else { return }
-            let body = self.httpStreamingText(chunk, key: key, encoding: options.noFileEncoding)
-            guard !body.isEmpty else { return }
-            self.notifyHTTPEvent(.OnExecuteHTTPStreaming, method: method, options: options,
-                                 url: key, data: "", result: body,
-                                 cookie: self.httpResponseCookie(response, url: url),
-                                 responseHeaders: self.httpResponseHeaders(response))
-        }, onComplete: { [weak self] _, response, metrics, error in
-            guard let self else { return }
-            if let waitID {
-                self.completeHTTPWait(waitID)
-                self.httpStreamingWaitIDs.removeValue(forKey: key)
-            }
-            self.httpStreamingRunners.removeValue(forKey: key)
-            self.httpStreamingTasks.removeValue(forKey: key)
-            self.httpStreamingPendingData.removeValue(forKey: key)
-            if let error {
-                if (error as NSError).code == NSURLErrorCancelled {
-                    // \![cancel,http,URL] による意図的な中断。失敗イベントは送らない。
-                    return
-                }
-                self.notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                                     url: key, data: "", result: self.httpFailureResult(error),
-                                     cookie: self.httpResponseCookie(response, url: url),
-                                     responseHeaders: self.httpResponseHeaders(response))
-                return
-            }
-            guard let response else {
-                self.notifyHTTPEvent(.OnExecuteHTTPFailure, method: method, options: options,
-                                     url: key, data: "", result: "invalid_response",
-                                     cookie: "", responseHeaders: "")
-                return
-            }
-            if url.scheme?.lowercased() == "https", self.hasTLSConnection(response: response, metrics: metrics) {
-                self.notifyHTTPSSLInfo(asyncID: options.asyncID, url: key,
-                                       statusCode: String(response.statusCode), metrics: metrics)
-            }
-        })
-        httpStreamingRunners[key] = runner
-        if let waitID {
-            pendingHTTPWaits.insert(waitID)
-            httpStreamingWaitIDs[key] = waitID
-            playbackQueue.append(.waitForHTTP(waitID))
-        }
-        runner.start()
-        httpStreamingTasks[key] = runner.task
-    }
-
-    /// \![cancel,http,URL] — 実行中の HTTP ストリーミング要求を即時中断する。
-    func cancelHTTPStreaming(params: [String]) {
-        guard let rawURL = params.first, let url = URL(string: rawURL) else { return }
-        let key = url.absoluteString
-        let runner = httpStreamingRunners.removeValue(forKey: key)
-        let task = httpStreamingTasks.removeValue(forKey: key)
-        httpStreamingPendingData.removeValue(forKey: key)
-        if let waitID = httpStreamingWaitIDs.removeValue(forKey: key) {
-            completeHTTPWait(waitID)
-        }
-        runner?.cancel()
-        task?.cancel()
-    }
-
-    private func httpMethod(for subcommand: String, prefix: String) -> String {
-        let suffix = String(subcommand.dropFirst(prefix.count)).uppercased()
-        let supported = Set(["GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"])
-        return supported.contains(suffix) ? suffix : "GET"
-    }
-
-    private func httpParameterRoot() -> URL {
-        ghostURL
-            .appendingPathComponent("ghost", isDirectory: true)
-            .appendingPathComponent("master", isDirectory: true)
-            .standardizedFileURL
-    }
-
-    /// URLSession の完了通知は delegate queue 上で届くため、再生キューと同じ
-    /// メインスレッド上で待機集合を解放する。
-    private func completeHTTPWait(_ taskID: UUID) {
-        let complete = { [weak self] in
-            _ = self?.pendingHTTPWaits.remove(taskID)
-        }
-        if Thread.isMainThread {
-            complete()
-        } else {
-            DispatchQueue.main.async(execute: complete)
-        }
-    }
-
-    private func makeHTTPRequest(url: URL, method: String, options: HTTPCommandOptions) -> URLRequest {
-        let parameters = options.parameters + options.positionals
-        var requestURL = url
-        if ["GET", "HEAD", "DELETE", "OPTIONS"].contains(method) {
-            if let parameterInputData = options.parameterInputData,
-               let rawQuery = String(data: parameterInputData, encoding: options.parameterEncoding),
-               !rawQuery.isEmpty {
-                requestURL = appendHTTPRawQuery(rawQuery, to: url)
-            } else if !parameters.isEmpty {
-                requestURL = appendHTTPQuery(parameters, to: url)
-            }
-        }
-
-        var request = URLRequest(url: requestURL)
-        request.httpMethod = method
-        if let timeout = options.timeout, timeout > 0 {
-            request.timeoutInterval = timeout
-        }
-        if options.noCache {
-            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        }
-        if !options.cookie.isEmpty {
-            request.setValue(options.cookie, forHTTPHeaderField: "Cookie")
-        }
-
-        if !["GET", "HEAD", "DELETE", "OPTIONS"].contains(method) {
-            if let parameterInputData = options.parameterInputData {
-                request.httpBody = parameterInputData
-            } else if let body = options.body {
-                request.httpBody = body.data(using: options.parameterEncoding)
-            } else if !parameters.isEmpty {
-                let contentType = options.contentType?.lowercased() ?? "application/x-www-form-urlencoded"
-                let body = contentType.contains("application/x-www-form-urlencoded")
-                    ? parameters.map(formEncode).joined(separator: "&")
-                    : parameters.joined(separator: "\r\n")
-                request.httpBody = body.data(using: options.parameterEncoding)
-            }
-            if let contentType = options.contentType, !contentType.isEmpty {
-                request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-            } else if request.httpBody != nil {
-                request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-            }
-        }
-        for (key, value) in options.headers {
-            request.setValue(value, forHTTPHeaderField: key)
-        }
-        return request
-    }
-
-    private func appendHTTPQuery(_ parameters: [String], to url: URL) -> URL {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        let encoded = parameters.map(formEncode).joined(separator: "&")
-        if encoded.isEmpty { return url }
-        if let existing = components.percentEncodedQuery, !existing.isEmpty {
-            components.percentEncodedQuery = existing + "&" + encoded
-        } else {
-            components.percentEncodedQuery = encoded
-        }
-        return components.url ?? url
-    }
-
-    /// `--param-input-file` は既に送信用に組み立てられたデータを受け取るため、
-    /// `--param` と異なり再エンコードせずクエリへ連結する。
-    private func appendHTTPRawQuery(_ rawQuery: String, to url: URL) -> URL {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return url }
-        if let existing = components.percentEncodedQuery, !existing.isEmpty {
-            components.percentEncodedQuery = existing + "&" + query
-        } else {
-            components.percentEncodedQuery = query
-        }
-        return components.url ?? url
-    }
-
-    private func formEncode(_ raw: String) -> String {
-        guard let separator = raw.firstIndex(of: "=") else {
-            return percentEncode(raw)
-        }
-        let key = String(raw[..<separator])
-        let value = String(raw[raw.index(after: separator)...])
-        return "\(percentEncode(key))=\(percentEncode(value))"
-    }
-
-    private func percentEncode(_ raw: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
-    }
-
-    private func httpOutputURL(fileName: String?, sourceURL: URL) -> URL {
-        let root = ghostURL
-            .appendingPathComponent("ghost", isDirectory: true)
-            .appendingPathComponent("master", isDirectory: true)
-            .appendingPathComponent("var", isDirectory: true)
-            .standardizedFileURL
-        let fallback = sourceURL.lastPathComponent.isEmpty ? "index.html" : sourceURL.lastPathComponent
-        let rawName = fileName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = (rawName?.isEmpty == false ? rawName! : fallback)
-        let candidate: URL
-        if name.hasPrefix("/") {
-            candidate = root.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent)
-        } else {
-            candidate = root.appendingPathComponent(name).standardizedFileURL
-        }
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard candidate.path.hasPrefix(rootPrefix) else {
-            return root.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent)
-        }
-        return candidate
-    }
-
-    private func httpEventData(options: HTTPCommandOptions, data: Data, outputURL: URL?) -> String {
-        guard options.noFile else { return outputURL?.path ?? "" }
-        let decoded = String(data: data, encoding: options.noFileEncoding)
-            ?? String(data: data, encoding: .utf8)
-            ?? String(decoding: data, as: UTF8.self)
-        return httpWireText(decoded)
-    }
-
-    private func httpStreamingText(_ data: Data, key: String, encoding: String.Encoding) -> String {
-        var combined = httpStreamingPendingData[key, default: Data()]
-        combined.append(data)
-        if let decoded = String(data: combined, encoding: encoding) {
-            httpStreamingPendingData.removeValue(forKey: key)
-            return httpWireText(decoded)
-        }
-
-        // String(data:encoding:) rejects an incomplete multibyte suffix. Keep the
-        // shortest suffix that cannot yet be decoded and emit the valid prefix.
-        if combined.count > 1 {
-            for prefixLength in stride(from: combined.count - 1, through: 1, by: -1) {
-                let prefix = Data(combined.prefix(prefixLength))
-                guard let decoded = String(data: prefix, encoding: encoding) else { continue }
-                httpStreamingPendingData[key] = Data(combined.dropFirst(prefixLength))
-                return httpWireText(decoded)
-            }
-        }
-
-        // Invalid data is not allowed to block the stream forever. Preserve the
-        // existing replacement-character behavior after dropping the bad prefix.
-        httpStreamingPendingData.removeValue(forKey: key)
-        let decoded = String(data: data, encoding: encoding)
-            ?? String(decoding: data, as: UTF8.self)
-        return httpWireText(decoded)
-    }
-
-    private func httpWireText(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "\r\n", with: "\u{1}")
-            .replacingOccurrences(of: "\r", with: "\u{1}")
-            .replacingOccurrences(of: "\n", with: "\u{1}")
-    }
-
-    private func notifyHTTPEvent(_ id: EventID,
-                                 method: String,
-                                 options: HTTPCommandOptions,
-                                 url: String,
-                                 data: String,
-                                 result: String,
-                                 cookie: String,
-                                 responseHeaders: String) {
-        var refs = [
-            "method": method,
-            "asyncID": options.asyncID,
-            "url": url,
-            "data": data,
-            "cookie": cookie,
-            "responseHeaders": responseHeaders
-        ]
-        if id == .OnExecuteHTTPStreaming {
-            refs["body"] = result
-        } else {
-            refs["result"] = result
-        }
-        let params = EventReferenceTable.params(forEvent: id.rawValue, refs: refs)
-        if let customEventID = options.customEventID {
-            EventBridge.shared.notifyCustom(httpEventName(for: id, customEventID: customEventID), params: params)
-        } else {
-            EventBridge.shared.notify(id, params: params)
-        }
-    }
-
-    private func httpEventName(for id: EventID, customEventID: String) -> String {
-        switch id {
-        case .OnExecuteHTTPComplete, .OnExecuteRSSComplete:
-            return customEventID
-        case .OnExecuteHTTPProgress:
-            return customEventID + "Progress"
-        case .OnExecuteHTTPFailure, .OnExecuteRSSFailure:
-            return customEventID + "Failure"
-        case .OnExecuteHTTPStreaming:
-            return customEventID + "Streaming"
-        default:
-            return id.rawValue
-        }
-    }
-
-    private func httpResponseHeaders(_ response: HTTPURLResponse?) -> String {
-        guard let response else { return "" }
-        return response.allHeaderFields
-            .map { "\($0.key): \($0.value)" }
-            .sorted()
-            .joined(separator: "\u{1}")
-    }
-
-    private func httpResponseCookie(_ response: HTTPURLResponse?, url: URL) -> String {
-        guard let response else { return "" }
-        let rawHeaders = response.allHeaderFields.reduce(into: [String: String]()) { result, pair in
-            result[String(describing: pair.key)] = String(describing: pair.value)
-        }
-        guard let setCookie = rawHeaders.first(where: { $0.key.caseInsensitiveCompare("Set-Cookie") == .orderedSame })?.value else {
-            return ""
-        }
-        let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: url)
-        return cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-    }
-
-    private func httpFailureResult(_ error: Error) -> String {
-        if let urlError = error as? URLError, urlError.code == .timedOut {
-            return "timeout"
-        }
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled {
-            return "cancelled"
-        }
-        return error.localizedDescription.isEmpty ? "connection_failed" : error.localizedDescription
-    }
-
-    private func notifyHTTPSSLInfo(eventID: EventID = .OnExecuteHTTPSSLInfo,
-                                   asyncID: String,
-                                   url: String,
-                                   statusCode: String,
-                                   metrics: URLSessionTaskMetrics?) {
-        let tlsVersion = metrics?.transactionMetrics.reversed()
-            .compactMap { $0.negotiatedTLSProtocolVersion }
-            .first
-            .map(tlsVersionName) ?? ""
-        EventBridge.shared.notify(eventID, params: [
-            "Reference0": asyncID,
-            "Reference1": url,
-            "Reference2": statusCode,
-            "Reference3": tlsVersion
-        ])
-    }
-
-    private func hasTLSConnection(response: HTTPURLResponse?, metrics: URLSessionTaskMetrics?) -> Bool {
-        if response != nil { return true }
-        return metrics?.transactionMetrics.contains {
-            $0.negotiatedTLSProtocolVersion != nil
-        } == true
-    }
-
-    private func tlsVersionName(_ value: tls_protocol_version_t) -> String {
-        switch value {
-        case .TLSv10: return "TLSv1"
-        case .TLSv11: return "TLSv1.1"
-        case .TLSv12: return "TLSv1.2"
-        case .TLSv13: return "TLSv1.3"
-        default: return ""
-        }
-    }
-
-    /// Execute RSS commands for `\![execute,rss-*]`.
-    func executeRSS(subcommand: String, params: [String]) {
-        let options = HTTPCommandOptions(arguments: Array(params.dropFirst()), parameterRoot: httpParameterRoot())
-        let rawURL = params.first ?? ""
-        let methodSuffix = String(subcommand.dropFirst("rss-".count)).uppercased()
-        let method = Set(["GET", "POST"]).contains(methodSuffix) ? methodSuffix : "GET"
-        if let inputError = options.parameterInputFileError {
-            notifyExecuteRSSFailure(method: method, options: options, url: rawURL,
-                                     reason: "param_input_\(inputError)", data: "", cookie: "", responseHeaders: "")
-            return
-        }
-        guard let url = URL(string: rawURL), !rawURL.isEmpty else {
-            notifyExecuteRSSFailure(method: method, options: options, url: rawURL, reason: "invalid_url",
-                                    data: "", cookie: "", responseHeaders: "")
-            return
-        }
-        let request = makeHTTPRequest(url: url, method: method, options: options)
-        let taskID = UUID()
-        let waitID = options.waitForCompletion ? UUID() : nil
-        let runner = HTTPDataTaskRunner(request: request, onData: { _, _, _ in
-            // RSS はレスポンス全体を XML として解析するため、途中イベントは発火しない。
-        }, onComplete: { [weak self] data, response, metrics, error in
-            guard let self else { return }
-            if let waitID { self.completeHTTPWait(waitID) }
-            self.httpRequestRunners.removeValue(forKey: taskID)
-            let responseHeaders = self.httpResponseHeaders(response)
-            let responseCookie = self.httpResponseCookie(response, url: url)
-            if url.scheme?.lowercased() == "https", self.hasTLSConnection(response: response, metrics: metrics) {
-                self.notifyHTTPSSLInfo(eventID: .OnExecuteRSS_SSLInfo, asyncID: options.asyncID, url: url.absoluteString,
-                                       statusCode: response.map { String($0.statusCode) } ?? "0",
-                                       metrics: metrics)
-            }
-            if let error {
-                self.notifyExecuteRSSFailure(method: method, options: options, url: url.absoluteString,
-                                             reason: self.httpFailureResult(error), data: "",
-                                             cookie: responseCookie, responseHeaders: responseHeaders)
-                return
-            }
-
-            guard let response else {
-                self.notifyExecuteRSSFailure(method: method, options: options, url: url.absoluteString,
-                                             reason: "invalid_response", data: "",
-                                             cookie: responseCookie, responseHeaders: responseHeaders)
-                return
-            }
-            let statusCode = response.statusCode
-            guard (200..<300).contains(statusCode) else {
-                self.notifyExecuteRSSFailure(method: method, options: options, url: url.absoluteString,
-                                             reason: String(statusCode), data: "",
-                                             cookie: responseCookie, responseHeaders: responseHeaders)
-                return
-            }
-
-            do {
-                let items = try RSSFeedParser().parse(data)
-                let eventParams: [String: String]
-                if items.isEmpty {
-                    eventParams = ["Reference0": "no update"]
-                } else {
-                    eventParams = Dictionary(uniqueKeysWithValues: items.enumerated().map { index, item in
-                        ("Reference\(index)", self.sanitizeRSSWireValue(item.wireValue))
-                    })
-                }
-                if let customEventID = options.customEventID {
-                    EventBridge.shared.notifyCustom(customEventID, params: eventParams)
-                } else {
-                    EventBridge.shared.notify(.OnExecuteRSSComplete, params: eventParams)
-                }
-            } catch {
-                self.notifyExecuteRSSFailure(method: method, options: options, url: url.absoluteString,
-                                             reason: "parse", data: "",
-                                             cookie: responseCookie, responseHeaders: responseHeaders)
-            }
-        })
-        httpRequestRunners[taskID] = runner
-        if let waitID {
-            pendingHTTPWaits.insert(waitID)
-            playbackQueue.append(.waitForHTTP(waitID))
-        }
-        runner.start()
-    }
-
-    private func sanitizeRSSWireValue(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-    }
-
-    private func notifyExecuteRSSFailure(method: String,
-                                         options: HTTPCommandOptions,
-                                         url: String,
-                                         reason: String,
-                                         data: String,
-                                         cookie: String,
-                                         responseHeaders: String) {
-        let refs = [
-            "method": method,
-            "asyncID": options.asyncID,
-            "url": url,
-            "data": data,
-            "result": reason,
-            "cookie": cookie,
-            "responseHeaders": responseHeaders
-        ]
-        let params = EventReferenceTable.params(forEvent: EventID.OnExecuteRSSFailure.rawValue, refs: refs)
-        if let customEventID = options.customEventID {
-            EventBridge.shared.notifyCustom(customEventID + "Failure", params: params)
-        } else {
-            EventBridge.shared.notify(.OnExecuteRSSFailure, params: params)
-        }
     }
 
     /// Execute update check
@@ -4620,7 +3896,7 @@ extension GhostManager: NSWindowDelegate {
             completeVanishSelectedPlayback()
             return
         }
-        runTranslatedScript(displayScript)
+        runTranslatedScript(displayScript, translationContext: context)
         // 数値応答などで runTranslatedScript が再生を拒否した場合も、消滅処理を
         // 保留したままにしない。
         if !isPlaying, playbackQueue.isEmpty {
@@ -5950,7 +5226,11 @@ extension GhostManager: NSWindowDelegate {
         defer { NotificationCenter.default.post(name: .fmoNeedsRefresh, object: nil) }
         let ghostRoot = ghostURL.appendingPathComponent("ghost/master", isDirectory: true)
         let moduleName = ShioriRuntimeFactory.moduleName(for: ghostConfig)
-        guard let runtime = createLoadedShioriRuntime(moduleName: moduleName, ghostRoot: ghostRoot, isReload: isReload) else {
+        var initialization: ShioriRuntimeResponse?
+        guard let runtime = createLoadedShioriRuntime(
+            moduleName: moduleName, ghostRoot: ghostRoot, isReload: isReload,
+            initialized: { initialization = $0 }
+        ) else {
             EventBridge.shared.notifyCustom("OnShioriLoadFailure", refs: ["reason": "shiori"])
             return
         }
@@ -5960,6 +5240,7 @@ extension GhostManager: NSWindowDelegate {
             EventBridge.shared.unregister(oldToken)
         }
         eventToken = EventBridge.shared.register(runtime: runtime, ghostManager: self)
+        initializeKeyboardGamepad(initialization)
         EventBridge.shared.notifyCustom(
             "OnShioriLoaded",
             refs: ["name": moduleName]
@@ -5967,16 +5248,7 @@ extension GhostManager: NSWindowDelegate {
     }
 
     static func parseScalarLiteral(_ raw: String?) -> UInt32? {
-        guard var token = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else { return nil }
-        let radix: Int
-        if token.hasPrefix("0x") || token.hasPrefix("0X") {
-            token = String(token.dropFirst(2))
-            radix = 16
-        } else {
-            // UKADOC: 0x-prefixed values are hexadecimal; otherwise values are decimal.
-            radix = 10
-        }
-        return UInt32(token, radix: radix)
+        SakuraScriptEngine.parseScalarLiteral(raw)
     }
 
     func decodeScalarLiteral(_ raw: String?) -> UnicodeScalar? {
@@ -6262,9 +5534,11 @@ extension GhostManager: NSWindowDelegate {
                 return
             }
         case "random":
-            resolvedName = nil
+            resolvedName = randomOtherGhost()
+            guard resolvedName != nil else { return }
         default:
-            resolvedName = normalized
+            guard let name = resolvedGhostCommandTarget(normalized) else { return }
+            resolvedName = name
         }
 
         let eventTargetName = resolvedName ?? normalized
@@ -6371,6 +5645,20 @@ extension GhostManager: NSWindowDelegate {
         }
     }
 
+    private func randomOtherGhost() -> String? {
+        NarRegistry.shared.installedItems(ofType: "ghost")
+            .filter { $0.path.standardizedFileURL != ghostURL.standardizedFileURL }
+            .randomElement()?.name
+    }
+
+    /// An unknown UUID must not reach bootOtherGhost's untargeted OnBoot fallback.
+    private func resolvedGhostCommandTarget(_ requested: String) -> String? {
+        if UkagakaPackageIdentity.isUUID(requested) || requested.caseInsensitiveCompare("lastinstalled") == .orderedSame {
+            return NarRegistry.shared.ghost(matching: requested)?.name
+        }
+        return requested
+    }
+
     func callGhost(named target: String, options: [String]) {
         let normalized = target.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return }
@@ -6381,11 +5669,11 @@ extension GhostManager: NSWindowDelegate {
         let targetName: String
         switch normalized.lowercased() {
         case "random":
-            let candidates = NarRegistry.shared.installedGhosts().filter { $0 != sourceInfo.ghostName }
-            guard let randomName = candidates.randomElement() else { return }
+            guard let randomName = randomOtherGhost() else { return }
             targetName = randomName
         default:
-            targetName = normalized
+            guard let name = resolvedGhostCommandTarget(normalized) else { return }
+            targetName = name
         }
         let targetInfo = ghostEventInfo(named: targetName)
 
@@ -6674,7 +5962,7 @@ extension GhostManager: NSWindowDelegate {
         if consumeInputDialogCloseRequest() { return }
 
         if response == .alertFirstButtonReturn {
-            emitUserInput(id: id, value: options.limited(textField.stringValue), options: options)
+            emitUserInput(id: id, value: options.limited(textField.stringValue), options: options, isPrivateInput: true)
         } else {
             emitUserInputCancel(id: id, timedOut: timedOut, options: options)
         }
@@ -7072,15 +6360,18 @@ extension GhostManager: NSWindowDelegate {
         id: String,
         value: String,
         supplemental: String = "",
-        options: InputDialogOptions = .none
+        options: InputDialogOptions = .none,
+        isPrivateInput: Bool = false
     ) {
         let normalizedValue = options.limited(value)
         if id.lowercased().hasPrefix("on") {
-            _ = requestDialogEvent(eventID: id, references: [normalizedValue, supplemental] + options.references)
+            _ = requestDialogEvent(eventID: id, references: [normalizedValue, supplemental] + options.references,
+                                   isPrivateInput: isPrivateInput)
         } else {
             _ = requestDialogEvent(
                 eventID: "OnUserInput",
-                references: [id, normalizedValue, supplemental] + options.references
+                references: [id, normalizedValue, supplemental] + options.references,
+                isPrivateInput: isPrivateInput
             )
         }
     }
@@ -7293,21 +6584,28 @@ extension GhostManager: NSWindowDelegate {
     }
 
     @discardableResult
-    func requestDialogEvent(eventID: String, references: [String], security: ShioriSecurityContext? = nil) -> Bool {
+    func requestDialogEvent(eventID: String, references: [String], security: ShioriSecurityContext? = nil,
+                            notifyIfUnhandled: Bool = true, isPrivateInput: Bool = false) -> Bool {
         guard !eventID.isEmpty else { return false }
         let context = security ?? .local
-        if let response = shioriRuntime?.request(method: "GET", id: eventID, headers: security?.shioriHeaders() ?? [:],
-                                                   refs: references, timeout: 4.0),
-           response.ok,
-           let script = response.value,
-           !script.isEmpty {
+        if let runtime = shioriRuntime {
+            // A GET can change the ghost's state even if it returns 204, no
+            // script, or times out. Never send the same input a second time.
+            guard let response = runtime.request(method: "GET", id: eventID,
+                                                 headers: context.shioriHeaders(status: shioriStatusFlags()),
+                                                 refs: references, timeout: 4.0),
+                  response.ok, response.status == 200, let script = response.value,
+                  !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            guard !Self.shouldIgnoreNumericEventResponse(script, eventID: eventID) else { return false }
             runNotifyScript(
                 script,
                 translationContext: .init(eventID: eventID, references: references,
-                                          securityLevel: context.level, securityOrigin: context.origin)
+                                          securityLevel: context.level, securityOrigin: context.origin,
+                                          isPrivateInput: isPrivateInput)
             )
             return true
         } else {
+            guard notifyIfUnhandled else { return false }
             var params: [String: String] = [:]
             for (index, value) in references.enumerated() {
                 params["Reference\(index)"] = value

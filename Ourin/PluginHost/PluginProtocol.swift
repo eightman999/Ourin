@@ -264,10 +264,7 @@ public struct PluginProtocolBuilder {
             lines.append("\(key): \(value)")
         }
 
-        // Empty line to terminate headers
-        lines.append("")
-
-        return lines.joined(separator: "\r\n")
+        return lines.joined(separator: "\r\n") + "\r\n\r\n"
     }
 
     /// Build PLUGIN/2.0M response wire text (CRLF-delimited, empty line terminated)
@@ -302,9 +299,6 @@ public struct PluginProtocolBuilder {
             lines.append("\(key): \(value)")
         }
 
-        // Empty line to terminate headers
-        lines.append("")
-
-        return lines.joined(separator: "\r\n")
+        return lines.joined(separator: "\r\n") + "\r\n\r\n"
     }
 }

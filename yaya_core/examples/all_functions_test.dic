@@ -80,8 +80,8 @@ TestArrayOperations
     _size = ARRAYSIZE(_arr)              // Array size (3)
     _sorted = ASORT(_arr)                // Sort array
     _random = ANY(_arr)                  // Random element
-    _pos = ASEARCH(_arr, "banana")       // Search (returns 1)
-    _posEx = ASEARCHEX(_arr, "cherry", 0) // Search from position
+    _pos = ASEARCH("banana", _arr)        // Search (returns 1)
+    _posEx = ASEARCHEX("cherry", _arr)    // Array of matching indices
     _posFrom = ASEARCHPOS(_arr, "cherry", 0) // Search from position (returns 2)
     
     // String split

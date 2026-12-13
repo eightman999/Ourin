@@ -20,11 +20,32 @@ struct PluginFrame {
     var notify: Bool = false
     /// SecurityLevel ヘッダ値（既定 local。SSTP 中継等では external を指定）
     var securityLevel: PluginSecurityLevel = .local
-    /// Sender ヘッダ値。ゴーストの `\![raiseplugin]` / `\![notifyplugin]` 由来ならゴースト名、ホスト発なら既定値。
+    /// Sender ヘッダ値。ゴースト発ならゴースト名、ホスト発なら空欄（UKADOC PLUGIN/2.0）。
     var sender: String = PluginFrame.hostSender
 
-    static let hostSender = "Ourin"
+    static let hostSender = ""
     static let protocolVersion = "PLUGIN/2.0"
+    static let talkReasons: Set<String> = [
+        "break", "communicate", "sstp-send", "owned",
+        "remote", "notranslate", "plugin-script", "plugin-event"
+    ]
+
+    // A SHIORI Reference or script can include a literal line break. It must
+    // never create a second header or terminate a PLUGIN frame.
+    static func headerValue(_ value: String) -> String {
+        guard value.utf8.contains(where: { $0 == 0 || $0 == 10 || $0 == 13 }) else { return value }
+        return value.replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\0", with: " ")
+    }
+
+    /// Preserve all six positions, including empty ones. Some plugins
+    /// consume these as an ordered list instead of looking up each name.
+    static func otherGhostTalkReferences(ghostName: String, baseName: String, reasons: String,
+                                         eventID: String, script: String, refs: [String]) -> [String] {
+        [ghostName, baseName, reasons, eventID, script, ListDelimiter.join(refs)]
+    }
 
     /// SSP の Language ヘッダ（data/language/*/descript.txt の locale）と同じ英語名を返す。
     static func languageHeader(preferred: [String] = Locale.preferredLanguages) -> String {
@@ -43,13 +64,13 @@ struct PluginFrame {
         // SSP 本体（sp_plugin）の要求行は "GET PLUGIN/2.0" / "NOTIFY PLUGIN/2.0"。
         // 要求行を完全一致で判定するプラグインがあるため "2.0M" は付けない。
         lines.append("\(method) \(PluginFrame.protocolVersion)")
-        lines.append("Charset: \(charset)")
-        lines.append("ID: \(id)")
-        lines.append("Sender: \(sender)")
+        lines.append("Charset: \(Self.headerValue(charset))")
+        lines.append("ID: \(Self.headerValue(id))")
+        lines.append("Sender: \(Self.headerValue(sender))")
         lines.append("SecurityLevel: \(securityLevel.rawValue)")
         lines.append("Language: \(PluginFrame.languageHeader())")
         for (i, ref) in references.enumerated() {
-            lines.append("Reference\(i): \(ref)")
+            lines.append("Reference\(i): \(Self.headerValue(ref))")
         }
         lines.append("")
         // CRLF 区切りで末尾にも CRLF

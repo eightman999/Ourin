@@ -40,7 +40,7 @@ struct PluginSSPCompatTests {
     @Test
     func senderIsGhostNameForGhostOriginatedRequests() {
         let host = PluginFrame(id: "OnSecondChange").build()
-        #expect(host.contains("Sender: \(PluginFrame.hostSender)\r\n"))
+        #expect(host.contains("\r\nSender: \r\n"))
 
         let ghost = PluginFrame(id: "OnCustom", sender: "さくら").build()
         #expect(ghost.contains("Sender: さくら\r\n"))

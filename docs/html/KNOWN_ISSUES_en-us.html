@@ -146,7 +146,7 @@
             <a href="index.html">← Back to Index</a>
         </div>
         <h1 id="known-issues-and-verification-coverage">Known Issues and Verification Coverage</h1>
-<p>Updated: 2026-10-25. This document describes the development integration build, not a guarantee that changes are included in a published release. <a href="KNOWN_ISSUES_ja-jp.html">日本語</a></p>
+<p>Updated: 2026-12-13. This document describes the development integration build, not a guarantee that changes are included in a published release. <a href="KNOWN_ISSUES_ja-jp.html">日本語</a></p>
 <p>Use this document for defects and user-visible limitations, the <a href="SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.html">compatibility matrix</a> for runtime implementation/test coverage, and the <a href="TODO_ISSUE_STATUS_unknown.html">TODO reconciliation</a> for issue status. Distinguish implemented, locally integrated, verified with a real ghost, and fixed in a published release. Latest measurements are in the <a href="REAL_GHOST_VERIFICATION_2026-10-25_unknown.html">real-ghost verification record</a> and <a href="KAWARI_KAGARI_ENGINES_en-us.html">KAWARI/KAGARI guide</a>; the detailed real-ghost measurement record is currently in Japanese.</p>
 <h2 id="limitations-and-unverified-coverage">Limitations and unverified coverage</h2>
 <table>
@@ -160,7 +160,7 @@
 <tbody>
 <tr>
 <td>Windows-only modules</td>
-<td>Ourin does not directly execute Windows DLLs on macOS. SHIORI/SAORI support depends on macOS modules, built-in compatibility implementations, and each runtime's coverage. Renaming an extension does not make a module executable.</td>
+<td>The optional development helper supports approved x86 and x64 DLLs, selected message boxes, dependencies in the same folder, and some .NET methods. <code>TaskDialog</code> and <code>TaskDialogIndirect</code> support standard buttons. Selected Windows Forms and WPF <code>MessageBox.Show</code> calls and Visual Basic <code>Interaction.MsgBox</code> calls require separate approval. Custom forms, XAML views and unimplemented Windows APIs are unsupported. See the <a href="USER_GUIDE_en-us.html">setup guide and limits</a>.</td>
 <td><a href="https://github.com/eightman999/Ourin/issues/101">#101</a>, <a href="NATIVE_SHIORI_ABI_en-us.html">Native ABI</a>. Report the public ghost name, version, and SHIORI type.</td>
 </tr>
 <tr>
@@ -207,7 +207,7 @@
 <p>Use the <a href="BUG_REPORT_GUIDE_en-us.html">Bug Report Guide</a> for symptoms not listed here or still reproducible in a fixed build. Environment, reproduction steps, expected behavior, and actual results are enough to begin a report; logs and ghost data are not required.</p>
 <p>Translation: body, tables, and link targets checked against the <a href="KNOWN_ISSUES_ja-jp.html">Japanese version</a> on 2026-10-25. Keep both languages synchronized when updating.</p>
         <div class="footer">
-            <p>Generated: 2026-10-25 | <a href="../KNOWN_ISSUES_en-us.md">Source (MD)</a></p>
+            <p>Generated: 2026-12-13 | <a href="../KNOWN_ISSUES_en-us.md">Source (MD)</a></p>
         </div>
     </div>
 </body>

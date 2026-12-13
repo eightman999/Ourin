@@ -54,6 +54,6 @@ D.N.Proxy's pinned upstream is CC0. Crawler dictionary/text is NYSDL 0.9982; its
 
 ## Standalone engine plug-in products
 
-`python3 engines/package-dotnet-engines.py --destination /absolute/staging` stages D.N.Proxy, Kanahebi and Rosalind with their own pinned **.NET runtime 10.0.12**. Ourin can install the generated engine plug-in separately; execution does not require an SDK, a global `dotnet`, or a ghost-side SHIOLINK configuration. This staging command does not publish or install anything by itself. It writes `dotnet-manifest.json` for the plug-in packager.
+`python3 engines/package-dotnet-engines.py --destination /absolute/staging` stages D.N.Proxy, Kanahebi and Rosalind with their own pinned **.NET runtime 10.0.16**. Ourin can install the generated engine plug-in separately; execution does not require an SDK, a global `dotnet`, or a ghost-side SHIOLINK configuration. This staging command does not publish or install anything by itself. It writes `dotnet-manifest.json` for the plug-in packager.
 
 For this engine alone, run `python3 engines/dnproxy/build.py --self-contained --runtime osx-arm64 --output /absolute/products`. `--runtime osx-x64` builds an Intel variant. These publishes use separate checked-in RID lockfiles and an exact runtime version; they keep the real Roslyn compilers, upstream interface and Logger. The stage command defaults to the build host's architecture and can repeat `--runtime` to stage both. Dependency and .NET runtime license/third-party notices accompany each staged engine. No Windows-native API compatibility is implied.

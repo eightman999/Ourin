@@ -1,8 +1,8 @@
 import Foundation
 
 /// SSTP リクエストを表す構造体
-public struct SSTPRequest {
-    public enum Option: String, CaseIterable, Hashable {
+public struct SSTPRequest: Sendable {
+    public enum Option: String, CaseIterable, Hashable, Sendable {
         case notify
         case notranslate
         case nobreak
@@ -11,7 +11,7 @@ public struct SSTPRequest {
 
     /// IfGhost ヘッダと Script ヘッダの組（UKADOC: IfGhost は直後の Script と対応付け）。
     /// ifGhost が nil のものはデフォルトスクリプト。
-    public struct ScriptBinding: Equatable {
+    public struct ScriptBinding: Equatable, Sendable {
         public let ifGhost: String?
         public let script: String
 
@@ -109,6 +109,29 @@ public struct SSTPRequest {
 
     public var receiverGhostHWnd: UInt? {
         parseUnsigned(headerValue("ReceiverGhostHWnd"))
+    }
+
+    public var receiverGhostUUID: String? {
+        // Even an empty dedicated header is an explicit, invalid selector.
+        headerValue("ReceiverGhostUUID")?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var route = SstpGhostRoute()
+
+    mutating func prepareRouting(using registry: SstpRoutingRegistry) -> Bool {
+        headerEntries.removeAll {
+            $0.key.caseInsensitiveCompare(SstpGhostTarget.sessionHeader) == .orderedSame
+        }
+        guard let resolved = SstpGhostRoute(request: self, registry: registry) else { return false }
+        route = resolved
+        return true
+    }
+
+    // Only hand the internal session key to the local bridge/UI resolver.
+    var routedHeaders: [String: String] {
+        var result = headers
+        result[SstpGhostTarget.sessionHeader] = route.receiver?.sessionID
+        return result
     }
 
     public var receiverGhostName: String? {

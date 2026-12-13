@@ -92,10 +92,20 @@ public final class SakuraScriptEngine {
                 result.append(text)
             case .newline, .newlineVariation:
                 result.append("\n")
+            case .command("_u", let args):
+                if let value = parseScalarLiteral(args.first), let scalar = UnicodeScalar(value) {
+                    result.unicodeScalars.append(scalar)
+                }
             default:
                 break
             }
         }
+    }
+
+    static func parseScalarLiteral(_ raw: String?) -> UInt32? {
+        guard let token = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else { return nil }
+        if token.hasPrefix("0x") || token.hasPrefix("0X") { return UInt32(token.dropFirst(2), radix: 16) }
+        return UInt32(token, radix: 10)
     }
 
     public func runPreprocessed(script: String) {
@@ -739,6 +749,9 @@ public final class SakuraScriptEngine {
             return args.count == 2
         case .command("f", let args):
             return !args.isEmpty
+        case .command("_u", let args):
+            guard args.count == 1, let value = parseScalarLiteral(args.first) else { return false }
+            return UnicodeScalar(value) != nil
         case .command("_b", let args):
             return args.first.map(isChoiceImagePath) ?? false
         default:

@@ -79,6 +79,43 @@ struct ShioriEnginePluginTests {
         return source
     }
 
+    @Test func multiArchitecturePackageChoosesItsOwnHostAndChecksBothPaths() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let previous = OurinPaths.testBaseOverride
+        OurinPaths.testBaseOverride = root
+        defer { OurinPaths.testBaseOverride = previous }
+        let source = try package(in: root)
+        let fm = FileManager.default
+        let local = ShioriEnginePlugin.currentArchitecture
+        let other = local == "arm64" ? "x86_64" : "arm64"
+        let manifest = source.appendingPathComponent("engine.json")
+        try fm.copyItem(at: source.appendingPathComponent("host"), to: source.appendingPathComponent("other"))
+        try Data().write(to: source.appendingPathComponent("plain.txt"))
+        func write(_ targets: [String: String], fallback: String, architectures: [String] = ["arm64", "x86_64"]) throws {
+            let object: [String: Any] = ["schema": 1, "id": "probe", "name": "probe", "kind": "shiolink",
+                "moduleNames": ["probe.dll"], "architectures": architectures,
+                "executable": fallback, "architectureExecutables": targets]
+            try JSONSerialization.data(withJSONObject: object).write(to: manifest)
+        }
+        try write([local: "host"], fallback: "host")
+        #expect(throws: Error.self) { try ShioriEnginePlugins.read(from: source) }
+        try write([local: "host"], fallback: "host", architectures: [local, local])
+        #expect(throws: Error.self) { try ShioriEnginePlugins.read(from: source) }
+        for path in ["../other", "/other", "./other", "missing", "plain.txt"] {
+            try write([local: "host", other: path], fallback: "host")
+            #expect(throws: Error.self) { try ShioriEnginePlugins.read(from: source) }
+        }
+        try write([local: "host", other: "other"], fallback: "other")
+        let installed = try ShioriEnginePlugins.install(from: source)
+        #expect(installed.descriptor.selectedExecutable == "host")
+        let master = root.appendingPathComponent("ghost/master")
+        try fm.createDirectory(at: master, withIntermediateDirectories: true)
+        let context = ShioriRuntimeLoadContext(ghostURL: root, ghostRoot: master, moduleName: "probe.dll")
+        let configuration = try #require(ShioriEnginePlugins.processConfiguration(context: context))
+        #expect(configuration.executable.lastPathComponent == "host")
+    }
+
     @Test func importPreservesSourceAndRefusesDuplicateOrExternalReferences() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -241,7 +278,8 @@ struct ShioriEnginePluginTests {
         }
         if id == "rosalind" {
             let script = master.appendingPathComponent("Ghost.csx")
-            let products = installed.directory.appendingPathComponent("osx-arm64").path
+            let program = try #require(installed.descriptor.selectedExecutable)
+            let products = installed.directory.appendingPathComponent(program).deletingLastPathComponent().path
             let text = try String(contentsOf: script, encoding: .utf8)
             try text.replacingOccurrences(of: "@ROSALIND_PRODUCTS@", with: products)
                 .write(to: script, atomically: true, encoding: .utf8)
@@ -259,6 +297,11 @@ struct ShioriEnginePluginTests {
         }
         let context = ShioriRuntimeLoadContext(ghostURL: root, ghostRoot: master, moduleName: module)
         #expect(ShioriEnginePlugins.matching(context: context)?.id == id)
+        if ["kanahebi", "dnproxy", "rosalind"].contains(id) {
+            let executable = try #require(ShioriEnginePlugins.processConfiguration(context: context)?.executable)
+            let rid = ShioriEnginePlugin.currentArchitecture == "arm64" ? "osx-arm64" : "osx-x64"
+            #expect(executable.deletingLastPathComponent().lastPathComponent == rid)
+        }
         let runtime = try #require(ShioriRuntimeFactory.makeRuntime(context: context))
         defer { runtime.unload() }
         for _ in 0..<2 {

@@ -258,6 +258,11 @@ final class NarInstaller {
                                               path: componentTarget.path))
         }
 
+        NarRegistry.shared.recordInstallation(objects)
+        if objects.contains(where: { $0.identifier == "ghost" || $0.identifier == "balloon" }),
+           !GhostManager.isRunningUnderTests {
+            DispatchQueue.main.async { AppDelegate.resolve()?.refreshInstalledPackages() }
+        }
         log.info("install finished")
         return NarInstallResult(target: target, manifest: manifest, objects: objects)
     }

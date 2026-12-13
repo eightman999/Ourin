@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 
-from macho_bundle import is_macho, relocate_tree
+from macho_bundle import is_macho, minimum_os_version, relocate_tree, sign_local_binary
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -55,7 +55,7 @@ def recipes(arch: str, products: Path) -> list[Recipe]:
                build("aosora"), ["aosora.dll"], ["ghost.asproj"],
                extra_files=["libaosora.dylib.plist"], abi="aosora"),
         Recipe("aktk", "aktk", "aktk-shiolink", "shiolink", "unconfirmed",
-               build("aktk"), ["aktk.dll"], ["index.rb"]),
+               build("aktk", "aktk", "--arch", arch), ["aktk.dll"], ["index.rb"]),
         Recipe("dktrtk", dktrtk, "dktrtk-host", "shiolink", "unconfirmed",
                build("dktrtk", dktrtk, "--arch", arch), ["dktrtk.dll"], ["index.as"]),
         Recipe("krht", krht, "krht-shiolink", "shiolink", "unconfirmed",
@@ -72,11 +72,11 @@ def recipes(arch: str, products: Path) -> list[Recipe]:
         Recipe("minato", "minato", "minato-shiolink", "shiolink", "redistributable",
                build("minato", "minato", "--arch", arch), ["minato.dll"]),
         Recipe("emo-rs", "emo-rs", "libemo.dylib", "native", "redistributable",
-               [sys.executable, str(HERE / "emo-rs/build.py"), "--lua", "luajit52"],
+               build("emo-rs", "emo-rs", "--lua", "luajit52", "--arch", arch),
                extra_files=["libemo.dylib.plist", "Cargo.lock", "DEPENDENCIES.json"],
                extra_directories=["licenses"]),
         Recipe("emo-rs-lua54", "emo-rs-lua54", "libemo.dylib", "native", "redistributable",
-               [sys.executable, str(HERE / "emo-rs/build.py"), "--lua", "lua54"],
+               build("emo-rs", "emo-rs-lua54", "--lua", "lua54", "--arch", arch),
                ["emo.dll"], ["emo/shiori/init.lua"],
                extra_files=["libemo.dylib.plist", "Cargo.lock", "DEPENDENCIES.json"],
                extra_directories=["licenses"]),
@@ -107,7 +107,68 @@ def required(recipe: Recipe, product: Path) -> list[Path]:
     return result
 
 
-def stage(recipe: Recipe, product: Path, target: Path, arch: str) -> dict:
+def merge_arm64(entry: dict, target: Path, packages: Path) -> None:
+    """Merge a matching arm64 package with a newly staged Intel build."""
+    source = packages / (entry["id"] + ".plugin") / "Contents/Resources"
+    if not source.resolve().is_relative_to(packages.resolve()) or source.is_symlink():
+        raise ValueError("Invalid arm64 package root: " + str(source))
+    manifest = source / "STAGED_ENGINE.json"
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("Missing native stage metadata: " + str(manifest))
+    previous = json.loads(manifest.read_text())
+    for key in ("id", "kind", "charset", "arguments", "module", "executable", "abi",
+                "licenseScope", "markers", "moduleNames"):
+        if previous.get(key) != entry.get(key):
+            raise ValueError(f"{entry['id']}: incompatible {key}")
+    inputs = {str(f.relative_to(target)): f for f in target.rglob("*") if f.is_file()}
+    if set(inputs) != set(previous["files"]):
+        raise ValueError(f"{entry['id']}: different build resources")
+    binaries = []
+    for name, file in inputs.items():
+        other = source / name
+        if (file.is_symlink() or other.is_symlink() or not other.resolve().is_relative_to(source.resolve())
+                or not other.is_file() or hashlib.sha256(other.read_bytes()).hexdigest() != previous["files"][name]):
+            raise ValueError("Invalid package resource: " + str(other))
+        if is_macho(file):
+            if architectures(file) != ["x86_64"] or architectures(other) != ["arm64"]:
+                raise ValueError("Expected a pair of thin Mach-O files: " + name)
+            binaries.append((file, other))
+        elif name != "BUILD.json" and file.read_bytes() != other.read_bytes():
+            # Target-specific dependencies (e.g. Pasta's Intel cpufeatures)
+            # may add license notices. Preserve both original texts verbatim.
+            if (not name.startswith("LICENSE.") or not name.endswith(".txt")
+                    or f"{entry['id']}/{name}" not in entry["notices"]):
+                raise ValueError(f"{entry['id']}: mismatched shared file {name}")
+            copy = file.with_suffix(".arm64.txt")
+            if copy.exists():
+                raise ValueError("Conflicting architecture-specific notice: " + name)
+            shutil.copy2(other, copy)
+            entry["notices"].append(f"{entry['id']}/{copy.name}")
+    if not binaries:
+        raise ValueError("No native binary to merge")
+    for intel, arm in binaries:
+        # Only temporary, staged files are changed. Sign after creating the
+        # fat binary so each slice has the same final on-disk identity.
+        merged = intel.with_name(intel.name + ".universal")
+        subprocess.run(["/usr/bin/lipo", "-create", arm, intel, "-output", merged], check=True)
+        merged.replace(intel)
+        sign_local_binary(intel)
+        if set(architectures(intel)) != {"arm64", "x86_64"}:
+            raise ValueError("Unexpected slices: " + str(intel))
+    entry["architectures"] = ["arm64", "x86_64"]
+    builds = {arch: json.loads((root / "BUILD.json").read_text())
+              for arch, root in (("arm64", source), ("x86_64", target))}
+    metadata = {"architectures": entry["architectures"], "builds": builds}
+    versions = [entry["minimumOSVersion"], minimum_os_version(target)]
+    if previous.get("minimumOSVersion"):
+        versions.append(previous["minimumOSVersion"])
+    entry["minimumOSVersion"] = max(versions, key=lambda value: tuple(map(int, value.split("."))))
+    metadata["minimum_macos"] = entry["minimumOSVersion"]
+    (target / "BUILD.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
+
+
+def stage(recipe: Recipe, product: Path, target: Path, arch: str,
+          arm64_packages: Path | None = None, adhoc_sign: bool = False) -> dict:
     missing = [str(path) for path in required(recipe, product) if not path.exists()]
     if missing:
         raise FileNotFoundError("Incomplete native engine build: " + ", ".join(missing))
@@ -144,8 +205,10 @@ def stage(recipe: Recipe, product: Path, target: Path, arch: str) -> dict:
         "buildMetadata": recipe.id + "/BUILD.json",
     }
     build_metadata = json.loads((product / "BUILD.json").read_text())
+    versions = [minimum_os_version(target)]
     if minimum := build_metadata.get("minimum_macos"):
-        entry["minimumOSVersion"] = minimum
+        versions.append(minimum)
+    entry["minimumOSVersion"] = max(versions, key=lambda value: tuple(map(int, value.split("."))))
     key = "module" if recipe.binary.endswith(".dylib") else "executable"
     entry[key] = recipe.id + "/" + recipe.binary
     if key == "module":
@@ -153,6 +216,12 @@ def stage(recipe: Recipe, product: Path, target: Path, arch: str) -> dict:
     if recipe.kind == "development-sample":
         entry["sampleOnly"] = True
         entry["compatibility"] = "Compiled callback example; not a generic Windows DLL replacement."
+    if arm64_packages is not None:
+        merge_arm64(entry, target, arm64_packages)
+    elif adhoc_sign:
+        for binary in target.rglob("*"):
+            if is_macho(binary):
+                sign_local_binary(binary)
     # Record hashes after relocation; the source build remains unchanged.
     entry["files"] = {
         str(path.relative_to(target)): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -167,7 +236,11 @@ def main():
     parser.add_argument("--destination", required=True, type=Path)
     parser.add_argument("--products", type=Path, default=ROOT / "build/engines")
     parser.add_argument("--arch", choices=["arm64", "x86_64"], default=platform.machine())
+    parser.add_argument("--only", action="append", help="Stage this engine ID (repeatable)")
+    parser.add_argument("--merge-arm64-packages", type=Path,
+                        help="Merge matching arm64 .plugin products into the staged x86_64 binaries")
     parser.add_argument("--build-missing", action="store_true")
+    parser.add_argument("--adhoc-sign", action="store_true", help="Sign only the local staged copies")
     args = parser.parse_args()
     products = args.products.resolve()
     destination = args.destination.resolve()
@@ -175,13 +248,21 @@ def main():
     if destination == products or products in destination.parents or destination in products.parents:
         raise ValueError("Native resource destination must be separate from build products")
     selected = recipes(args.arch, products)
+    if args.only:
+        selected = [item for item in selected if item.id in args.only]
+        if {item.id for item in selected} != set(args.only):
+            parser.error("Unknown engine in --only")
+    if args.merge_arm64_packages is not None:
+        if args.arch != "x86_64":
+            parser.error("--merge-arm64-packages needs --arch x86_64")
+        source = args.merge_arm64_packages.resolve()
+        if source.is_relative_to(destination) or destination.is_relative_to(source):
+            parser.error("Keep input packages separate from the staging directory")
     for recipe in selected:
         product = products / recipe.product
         if any(not path.exists() for path in required(recipe, product)):
             if not args.build_missing:
                 raise FileNotFoundError("Build native engine first: " + recipe.id)
-            if recipe.id.startswith("emo-rs") and products != ROOT / "build/engines":
-                raise ValueError("emo-rs builder uses its standard output; prebuild custom products explicitly")
             print("Building missing native engine: " + recipe.id, flush=True)
             subprocess.run(recipe.build, cwd=ROOT, check=True)
     destination.mkdir(parents=True, exist_ok=True)
@@ -189,14 +270,19 @@ def main():
     # resource directory. No user ghost or original build output is modified.
     with tempfile.TemporaryDirectory(prefix=".ourin-native-stage-", dir=destination.parent) as temporary:
         staging = Path(temporary)
-        entries = [stage(recipe, products / recipe.product, staging / recipe.id, args.arch)
+        entries = [stage(recipe, products / recipe.product, staging / recipe.id, args.arch,
+                         args.merge_arm64_packages, args.adhoc_sign)
                    for recipe in selected]
+        manifest = destination / "native-manifest.json"
+        if args.only and manifest.exists():
+            # Rebuilding a subset must leave other staged entries discoverable.
+            unchanged = [item for item in json.loads(manifest.read_text()) if item["id"] not in args.only]
+            entries = unchanged + entries
         for recipe in selected:
             target = destination / recipe.id
             if target.exists():
                 shutil.rmtree(target)
             shutil.move(str(staging / recipe.id), target)
-        manifest = destination / "native-manifest.json"
         manifest.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n")
     print("Staged native SHIORI resources: " + str(manifest))
 

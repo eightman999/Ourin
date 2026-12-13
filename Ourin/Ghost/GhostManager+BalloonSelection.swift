@@ -77,6 +77,13 @@ extension GhostManager {
         // A renamed shared directory may still be the user's chosen balloon.
         // Only a unique descriptor-name match in the same location is accepted.
         guard !record.name.isEmpty else { return nil }
+        let matches = balloonDirectories(in: root).filter {
+            BalloonConfig.load(from: $0.appendingPathComponent("descript.txt").path)?.name.caseInsensitiveCompare(record.name) == .orderedSame
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private func balloonDirectories(in root: URL) -> [URL] {
         var candidates: [URL] = [root]
         if let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
             for case let child as URL in enumerator {
@@ -88,10 +95,7 @@ extension GhostManager {
                 }
             }
         }
-        let matches = candidates.filter {
-            BalloonConfig.load(from: $0.appendingPathComponent("descript.txt").path)?.name.caseInsensitiveCompare(record.name) == .orderedSame
-        }
-        return matches.count == 1 ? matches.first : nil
+        return candidates.sorted { $0.path < $1.path }
     }
 
     /// Balloon paths in descript.txt are relative to the baseware's balloon directory.
@@ -99,7 +103,8 @@ extension GhostManager {
     func resolveBalloonDirectory(named identifier: String, sharedDirectory: URL? = nil) -> URL? {
         let value = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\\", with: "/")
-        guard !value.isEmpty, !value.hasPrefix("/"), !value.contains("\0"),
+        let uuid = UkagakaPackageIdentity.isUUID(value)
+        guard !value.isEmpty, uuid || !value.hasPrefix("/"), !value.contains("\0"),
               !value.split(separator: "/").contains(".."),
               !value.contains(":") else { return nil }
         var parts = value.split(separator: "/").filter { $0 != "." }.map(String.init)
@@ -109,11 +114,15 @@ extension GhostManager {
         let shared = sharedDirectory ?? (try? OurinPaths.subdirectory("balloon"))
         let roots = [local] + (shared.map { [$0] } ?? [])
         let fm = FileManager.default
-        func valid(_ directory: URL) -> Bool {
+        func descriptor(in directory: URL) -> BalloonConfig? {
+            // Shared "balloon" is normally just a container. Probing it by
+            // display name should not report a missing descriptor as a failure.
+            let path = directory.appendingPathComponent("descript.txt").path
             var isDirectory: ObjCBool = false
-            return fm.fileExists(atPath: directory.path, isDirectory: &isDirectory) && isDirectory.boolValue
-                && BalloonConfig.load(from: directory.appendingPathComponent("descript.txt").path) != nil
+            guard fm.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue else { return nil }
+            return BalloonConfig.load(from: path)
         }
+        func valid(_ directory: URL) -> Bool { descriptor(in: directory) != nil }
         func relative(_ components: [String], from root: URL) -> URL? {
             var current = root
             for part in components {
@@ -124,20 +133,43 @@ extension GhostManager {
             }
             return valid(current) ? current : nil
         }
-        for root in roots {
-            if let found = relative(parts, from: root) { return found }
+        switch value.lowercased() {
+        case "lastinstalled":
+            guard let latest = NarRegistry.shared.lastInstalled("balloon"),
+                  roots.contains(where: { balloonRelativePath(latest, inside: $0) != nil }),
+                  valid(latest) else { return nil }
+            return latest
+        case "random":
+            return roots.flatMap { balloonDirectories(in: $0) }.filter {
+                $0.standardizedFileURL != activeBalloonDirectoryURL?.standardizedFileURL && valid($0)
+            }.randomElement()
+        default: break
+        }
+        // Base64 may start with "/" or contain "//". Never use those characters
+        // as path separators when resolving a package UUID.
+        if !uuid || !value.contains("/") {
+            for root in roots {
+                if let found = relative(parts, from: root) { return found }
+            }
         }
         // Display-name lookup is distinct from directory-name lookup. Never silently
         // select the local default when the requested name does not exist.
-        if parts.count == 1 {
+        if parts.count == 1 || uuid {
             for root in roots {
                 let children = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
                 let candidates = [root] + children.sorted { $0.lastPathComponent < $1.lastPathComponent }
                 for candidate in candidates {
-                    guard valid(candidate), let config = BalloonConfig.load(from: candidate.appendingPathComponent("descript.txt").path),
+                    guard let config = descriptor(in: candidate),
                           config.name.caseInsensitiveCompare(value) == .orderedSame else { continue }
                     return candidate
                 }
+            }
+        }
+        if uuid {
+            for root in roots {
+                if let directory = balloonDirectories(in: root).first(where: {
+                    UkagakaPackageIdentity.matches(value, directory: $0) && valid($0)
+                }) { return directory }
             }
         }
         return nil
@@ -170,13 +202,17 @@ extension GhostManager {
     func activateBalloonDirectory(_ directory: URL) -> Bool {
         guard let config = BalloonConfig.load(from: directory.appendingPathComponent("descript.txt").path) else { return false }
         let previousFontSize = CGFloat(balloonConfig?.fontHeight ?? 12)
+        let previousFontName = balloonConfig?.fontName ?? ""
         let previousFontColor = balloonConfig?.fontColor ?? .textColor
         balloonConfig = config
         balloonImageLoader = BalloonImageLoader(balloonPath: directory.path)
         activeBalloonDirectoryURL = directory
-        let refresh = {
+        let refresh = { [self] in
             for (scope, vm) in self.balloonViewModels {
                 let previousStyle = vm.textStyle
+                if vm.fontName == previousFontName {
+                    self.setBalloonFont(vm, name: config.fontName, directory: directory)
+                }
                 if vm.fontSize == previousFontSize { vm.fontSize = CGFloat(config.fontHeight) }
                 if vm.fontColor == previousFontColor { vm.fontColor = config.fontColor }
                 vm.recordTextStyleChange(from: previousStyle)

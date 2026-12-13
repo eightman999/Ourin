@@ -118,10 +118,14 @@ public enum SSTPDispatcher {
                 responseHeaders: collectPassThruHeaders(from: request.headers)
             )
         }
-        let isOwned = transportAllowsOwned && routingRegistry.matches(
-            id: request.headerValue("ID"),
-            receiverGhostName: request.receiverGhostName
-        )
+        var request = request
+        guard request.prepareRouting(using: routingRegistry) else {
+            return buildResponse(version: version, status: 404, charset: charset, script: nil,
+                                 data: nil, responseHeaders: collectPassThruHeaders(from: request.headers))
+        }
+        let id = request.headerValue("ID")
+        let isOwned = transportAllowsOwned && (request.route.receiver?.owns(id)
+            ?? routingRegistry.matches(id: id, receiverGhostName: request.receiverGhostName))
         let effectiveSecurityContext: ShioriSecurityContext = isOwned
             ? .local
             : (shioriSecurityContext ?? securityContextFromRequest(request))
@@ -131,10 +135,10 @@ public enum SSTPDispatcher {
         // 外部受信口がSHIORIへ安全側のexternal文脈を付けること自体は拒否しない。
         // 正当に照合できたOwned要求だけは仕様どおりlocalへ昇格して通す。
         if localOnly, !isOwned, resolveSecurityLevel(from: request.headers) == "external" {
-            EventBridge.shared.notify(.OnSSTPBlacklisting, refs: [
+            host.notify(.OnSSTPBlacklisting, refs: [
                 "ipAddress": request.headerValue("Sender") ?? "ExternalSSTP",
                 "securityOrigin": request.headerValue("SecurityOrigin") ?? "security_local_only"
-            ])
+            ], sessionID: request.route.receiver?.sessionID)
             return buildResponse(
                 version: version,
                 status: 420,
@@ -168,7 +172,7 @@ public enum SSTPDispatcher {
             return handleInstall(request, securityContext: effectiveSecurityContext, isOwned: isOwned, host: host, bridge: bridge, routingRegistry: routingRegistry)
         case "FINE":
             // SSP 拡張メソッド。ProcNotifyFINE @0x68adf0 相当。
-            return handleFine(request: request, securityContext: effectiveSecurityContext, isOwned: isOwned)
+            return handleFine(request: request, host: host, securityContext: effectiveSecurityContext, isOwned: isOwned)
         default:
             return buildResponse(
                 version: version,
@@ -205,9 +209,9 @@ public enum SSTPDispatcher {
         let options = request.options
         // SSP PlaySSTP: X-Force-Activate-Me = true|enable|非0 → ウィンドウ前面化。
         if isForceActivateHeader(request.headerValue("X-Force-Activate-Me")) {
-            host.apply(SstpUIEffect(.forceActivate, requestHeaders: request.headers))
+            host.apply(SstpUIEffect(.forceActivate, requestHeaders: request.routedHeaders))
         }
-        if request.receiverGhostName != nil,
+        if request.route.receiver == nil, request.receiverGhostName != nil,
            !routingRegistry.hasGhosts() {
             return buildResponse(
                 version: version,
@@ -218,7 +222,7 @@ public enum SSTPDispatcher {
                 responseHeaders: collectPassThruHeaders(from: request.headers)
             )
         }
-        if let receiver = request.receiverGhostName,
+        if request.route.receiver == nil, let receiver = request.receiverGhostName,
            routingRegistry.hasGhosts(),
            !routingRegistry.contains(ghostName: normalizeGhostNameForCompatibility(receiver)) {
             return buildResponse(
@@ -235,12 +239,12 @@ public enum SSTPDispatcher {
             // UKADOC SSTP/1.x: nobreak = 「現在実行中のスクリプトを中断せず、終わるまで待つ」。
             // 実行中スクリプトを打ち切らず、busy が解消するまでこの要求を待機させる。
             let breakReferences = sstpBreakReferences(for: request)
-            EventBridge.shared.notify(.OnSSTPBreak, refs: breakReferences)
+            host.notify(.OnSSTPBreak, refs: breakReferences, sessionID: request.route.receiver?.sessionID)
             let didClear = breakPolicy.waitWhileBusy()
             if !didClear {
                 // タイムアウト時だけ409を返す。210 Breakは実行中スクリプトを
                 // 実際に中断した場合の応答なので、ここでは使用しない。
-                EventBridge.shared.notify(.OnSSTPBreak, refs: breakReferences)
+                host.notify(.OnSSTPBreak, refs: breakReferences, sessionID: request.route.receiver?.sessionID)
                 return buildResponse(
                     version: version,
                     status: 409,
@@ -257,8 +261,8 @@ public enum SSTPDispatcher {
         if method == .send, (request.headerValue("Event") ?? "").isEmpty {
             let identity = currentGhostIdentity(routingRegistry: routingRegistry)
             let script = resolveScript(
-                forGhost: request.receiverGhostName ?? identity.sakura,
-                keroName: identity.kero,
+                forGhost: request.route.receiver?.sakura ?? request.receiverGhostName ?? identity.sakura,
+                keroName: request.route.receiver == nil ? identity.kero : request.route.receiver?.kero,
                 request: request,
                 shioriScript: nil
             )
@@ -355,8 +359,8 @@ public enum SSTPDispatcher {
         let suppressBalloon = options.contains(.nodescript) || scriptOptionTokens.contains("nodescript")
         let identity = currentGhostIdentity(routingRegistry: routingRegistry)
         let finalScript = resolveScript(
-            forGhost: request.receiverGhostName ?? identity.sakura,
-            keroName: identity.kero,
+            forGhost: request.route.receiver?.sakura ?? request.receiverGhostName ?? identity.sakura,
+            keroName: request.route.receiver == nil ? identity.kero : request.route.receiver?.kero,
             request: request,
             shioriScript: scriptForSstp
         )
@@ -399,7 +403,7 @@ public enum SSTPDispatcher {
         // 宛先は ReceiverGhostName で解決する（マルチゴースト対応、未指定はプライマリ）。
         // 具体的な UI 操作は SstpDispatcherHost へ型付き効果として委譲し、ここでは解析・検証と
         // 効果生成のみを行う（NSApp/AppDelegate/GhostManager の直接参照を排除）。
-        let requestHeaders = request.headers
+        let requestHeaders = request.routedHeaders
         if let surfaceStr = mapped.responseHeaders["Surface"], let surface = Int(surfaceStr) {
             host.apply(SstpUIEffect(.updateSurface(id: surface), requestHeaders: requestHeaders))
         }
@@ -478,13 +482,19 @@ public enum SSTPDispatcher {
             ? Array(refs.dropFirst())
             : parsedCommand.bracketArgs
 
+        // UKADOC: EXECUTE MoveAsync is local only, including an event ID
+        // supplied by the caller. Use the transport-derived security level.
+        if commandKey == "moveasync", securityContext.level != "local" {
+            return buildResponse(version: version, status: 420, charset: charset,
+                                 script: nil, data: nil, responseHeaders: collectPassThruHeaders(from: request.headers))
+        }
         if let commandResponse = handleExtendedExecuteCommand(
             commandKey: commandKey,
             commandArgs: commandArgs,
             sender: sender,
             version: version,
             charset: charset,
-            requestHeaders: request.headers,
+            requestHeaders: request.routedHeaders,
             host: host,
             routingRegistry: routingRegistry
         ) {
@@ -578,11 +588,29 @@ public enum SSTPDispatcher {
         }
 
         switch commandKey {
-        case "getname", "getghostname":
-            let value = property.get("currentghost.name")
-                ?? routingRegistry.allGhostNames().first
-                ?? "Ourin"
-            return success(value)
+        case "getname", "getghostname", "getshellname", "getballoonname":
+            let sessionID = requestHeaders[SstpGhostTarget.sessionHeader]
+            let names = routingRegistry.packageNames(sessionID: sessionID)
+            if sessionID != nil && names == nil {
+                return buildResponse(version: version, status: 404, charset: charset,
+                                     script: nil, data: nil, responseHeaders: responseHeaders)
+            }
+            let value: String
+            switch commandKey {
+            case "getname":
+                let sakura = names?.sakura ?? property.get("currentghost.sakuraname") ?? ""
+                let kero = names?.kero ?? property.get("currentghost.keroname") ?? ""
+                value = sakura + "," + kero
+            case "getshellname":
+                value = names?.shell ?? property.get("currentghost.shelllist.current.name")
+                    ?? property.get("currentghost.shell.name") ?? ""
+            case "getballoonname":
+                value = names?.balloon ?? property.get("currentghost.balloon.name") ?? ""
+            default:
+                value = names?.ghost ?? property.get("currentghost.name") ?? routingRegistry.allGhostNames().first ?? "Ourin"
+            }
+            let line = value.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            return success(line) + (line.isEmpty ? "" : line + "\r\n")
         case "getnames", "getnamelist":
             return success(routingRegistry.allGhostNames().joined(separator: ","))
         case "getfmo":
@@ -599,20 +627,18 @@ public enum SSTPDispatcher {
             }
             let payload = buildGetFmoPayload(host: host)
             return success(payload)
-        case "getshellname":
-            return success(
-                property.get("currentghost.shelllist.current.name")
-                ?? property.get("currentghost.shell.name")
-                ?? ""
-            )
-        case "getballoonname":
-            return success(property.get("balloonlist.index(0).name") ?? "")
-        case "getghostnamelist":
-            return success(routingRegistry.allGhostNames().joined(separator: ","))
-        case "getshellnamelist":
-            return success(listPropertyValues(prefix: "currentghost.shelllist.index", key: "name", countKey: "currentghost.shelllist.count"))
-        case "getballoonnamelist":
-            return success(listPropertyValues(prefix: "balloonlist.index", key: "name", countKey: "balloonlist.count"))
+        case "getghostnamelist", "getghostuuidlist", "getshellnamelist", "getshelluuidlist",
+             "getballoonnamelist", "getballoonuuidlist":
+            let prefix = commandKey.hasPrefix("getghost") ? "ghostlist"
+                : commandKey.hasPrefix("getshell") ? "currentghost.shelllist" : "balloonlist"
+            let uuid = commandKey.hasSuffix("uuidlist")
+            var entries = routingRegistry.packageList(prefix: prefix, field: uuid ? "uuid" : "name",
+                                                       sessionID: requestHeaders[SstpGhostTarget.sessionHeader])
+            if !uuid && prefix == "ghostlist" && entries.isEmpty { entries = routingRegistry.allGhostNames() }
+            // Preserve Ourin's one-line fields and provide UKADOC's CRLF list
+            // after the header terminator. Keep empty positions in UUID lists.
+            let lines = entries.map { $0.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "") }
+            return success(lines.joined(separator: ",")) + (lines.isEmpty ? "" : lines.joined(separator: "\r\n") + "\r\n")
         case "getheadlinenamelist":
             return success(listPropertyValues(prefix: "headlinelist.index", key: "name", countKey: "headlinelist.count"))
         case "getpluginnamelist":
@@ -653,11 +679,42 @@ public enum SSTPDispatcher {
             host.apply(SstpUIEffect(.dumpSurface(params: commandArgs), requestHeaders: requestHeaders))
             return success(nil)
         case "moveasync":
+            func axis(_ token: String) -> Bool {
+                token.lowercased() == "fix" || WindowMoveLimits.parse(token, in: WindowMoveLimits.coordinates) != nil
+            }
+            if commandArgs.first?.hasPrefix("--") == true || commandArgs.first?.lowercased() == "cancel"
+                || (2...4).contains(commandArgs.count) {
+                guard commandArgs.allSatisfy({ !$0.contains(where: { $0.isNewline }) }) else { return badRequest() }
+                if commandArgs.first?.hasPrefix("--") == true {
+                    for arg in commandArgs {
+                        let pair = arg.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                        guard pair.count == 2 else { return badRequest() }
+                        switch pair[0].lowercased() {
+                        case "--scope", "--scopeid":
+                            guard WindowMoveLimits.parse(String(pair[1]), in: WindowMoveLimits.scopes) != nil else { return badRequest() }
+                        case "--time":
+                            guard WindowMoveLimits.parse(String(pair[1]), in: WindowMoveLimits.milliseconds) != nil else { return badRequest() }
+                        case "--x", "--y":
+                            guard axis(String(pair[1])) else { return badRequest() }
+                        case "--base", "--base-offset", "--move-offset", "--option", "--event", "--async", "--ease", "--method":
+                            break
+                        default: return badRequest()
+                        }
+                    }
+                } else if commandArgs.first?.lowercased() == "cancel" {
+                    guard commandArgs.count == 1 || (commandArgs.count == 2 && WindowMoveLimits.parse(commandArgs[1], in: WindowMoveLimits.scopes) != nil) else { return badRequest() }
+                } else {
+                    guard commandArgs.prefix(2).allSatisfy(axis),
+                          commandArgs.count < 3 || WindowMoveLimits.parse(commandArgs[2], in: WindowMoveLimits.milliseconds) != nil else { return badRequest() }
+                }
+                host.apply(SstpUIEffect(.moveAsyncCommand(args: commandArgs), requestHeaders: requestHeaders))
+                return success(nil)
+            }
             guard commandArgs.count >= 5,
-                  let scope = Int(commandArgs[0]),
-                  let x = Int(commandArgs[1]),
-                  let y = Int(commandArgs[2]),
-                  let time = Int(commandArgs[3]) else {
+                  let scope = WindowMoveLimits.parse(commandArgs[0], in: WindowMoveLimits.scopes),
+                  let x = WindowMoveLimits.parse(commandArgs[1], in: WindowMoveLimits.coordinates),
+                  let y = WindowMoveLimits.parse(commandArgs[2], in: WindowMoveLimits.coordinates),
+                  let time = WindowMoveLimits.parse(commandArgs[3], in: WindowMoveLimits.milliseconds) else {
                 return badRequest()
             }
             let method = commandArgs[4]
@@ -700,7 +757,7 @@ public enum SSTPDispatcher {
                     responseHeaders: responseHeaders
                 )
             }
-            return success(host.collectCollisionList(params: commandArgs))
+            return success(host.collectCollisionList(params: commandArgs, requestHeaders: requestHeaders))
         case "compressarchive":
             let securityLevel = resolveSecurityLevel(from: requestHeaders)
             guard securityLevel == "local" else {
@@ -767,6 +824,7 @@ public enum SSTPDispatcher {
     ///   （SSP は ShowInputBox(id=0x1000001 / 0x3000001, initialText=Reference0)）。
     private static func handleFine(
         request: SSTPRequest,
+        host: SstpDispatcherHost,
         securityContext: ShioriSecurityContext,
         isOwned: Bool
     ) -> String {
@@ -794,8 +852,13 @@ public enum SSTPDispatcher {
             let isPartial = subcommand.uppercased() == "SETSCRIPTPARTIAL"
             let eventID = isPartial ? "OnFineSetScriptPartial" : "OnFineSetScript"
             let initialText = request.headerValue("Reference0") ?? ""
-            DispatchQueue.main.async {
-                EventBridge.shared.showFineScriptInput(eventID: eventID, initialText: initialText)
+            if request.route.receiver != nil {
+                host.apply(SstpUIEffect(.fineInput(eventID: eventID, initialText: initialText),
+                                        requestHeaders: request.routedHeaders))
+            } else {
+                DispatchQueue.main.async {
+                    EventBridge.shared.showFineScriptInput(eventID: eventID, initialText: initialText)
+                }
             }
             return buildResponse(
                 version: version,
@@ -863,7 +926,9 @@ public enum SSTPDispatcher {
         let didPlay = EventBridge.shared.playScriptOnGhostsResolving(
             ghostName: targetName,
             translationContext: context
-        ) { _ in script }
+        ) { manager in
+            request.route.allows(sessionID: manager.sstpUniqueID) ? script : nil
+        }
         if !didPlay {
             // SSP は対象ゴースト不在で 0x1a4 = 420 Refuse。
             return buildResponse(
@@ -1068,6 +1133,8 @@ public enum SSTPDispatcher {
         copyIfPresent("MarkerSend", from: request, to: &headers)
         copyIfPresent("ReceiverGhostName", from: request, to: &headers)
         copyIfPresent("ReceiverGhostHWnd", from: request, to: &headers)
+        copyIfPresent("ReceiverGhostUUID", from: request, to: &headers)
+        headers[SstpGhostTarget.sessionHeader] = request.route.receiver?.sessionID
         copyIfPresent("X-UKATEC-Spec", from: request, to: &headers)
         if let hWnd = request.headerValue("HWnd"), !hWnd.isEmpty {
             headers["HWnd"] = hWnd
@@ -1259,6 +1326,7 @@ public enum SSTPDispatcher {
     private static func resolveScript(
         forGhost ghostName: String?,
         keroName: String? = nil,
+        sessionID: String? = nil,
         request: SSTPRequest,
         shioriScript: String?
     ) -> String? {
@@ -1272,10 +1340,14 @@ public enum SSTPDispatcher {
             // IfGhost 無し: SHIORI 応答を優先し、無ければ Script ヘッダを保険として使う
             return shiori ?? defaultScript
         }
-        if let target = ghostName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !target.isEmpty,
-           let matched = bindings.first(where: { binding in
+        let activeSession = sessionID ?? request.route.receiver?.sessionID ?? request.route.primary?.sessionID
+        let target = ghostName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let matched = bindings.first(where: { binding in
                guard let ifGhost = binding.ifGhost else { return false }
+               if UkagakaPackageIdentity.isUUID(ifGhost) {
+                   return request.route.matches(uuid: ifGhost, sessionID: activeSession)
+               }
+               guard let target, !target.isEmpty else { return false }
                return ifGhostMatches(ifGhost, sakuraName: target, keroName: keroName)
            }),
            !matched.script.isEmpty {
@@ -1354,14 +1426,16 @@ public enum SSTPDispatcher {
             securityOrigin: securityContext.origin
         )
         return EventBridge.shared.playTranslatedScriptOnGhostsResolving(
-            ghostName: request.receiverGhostName,
+            ghostName: request.route.receiver == nil ? request.receiverGhostName : nil,
             notify: notify,
             translationContext: context
         ) { manager in
+            guard request.route.allows(sessionID: manager.sstpUniqueID) else { return nil }
             let sakuraName = manager.ghostConfig?.sakuraName ?? manager.ghostConfig?.name
             return resolveScript(
                 forGhost: sakuraName ?? request.receiverGhostName,
                 keroName: manager.ghostConfig?.keroName,
+                sessionID: manager.sstpUniqueID,
                 request: request,
                 shioriScript: shioriScript
             )

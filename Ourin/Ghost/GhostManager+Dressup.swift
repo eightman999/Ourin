@@ -208,10 +208,10 @@ extension GhostManager {
             "source": source
         ])
         if requestResponse {
-            EventBridge.shared.requestCustom("OnDressupChanged", params: params)
+            EventBridge.shared.requestCustom("OnDressupChanged", params: params, to: self)
         } else {
             // OnDressupChanged の中間差分は NOTIFY。応答スクリプトは無視する。
-            EventBridge.shared.notifyCustom("OnDressupChanged", params: params, ignoreResponseScript: true)
+            EventBridge.shared.notifyCustom("OnDressupChanged", params: params, to: self, ignoreResponseScript: true)
         }
     }
 
@@ -223,67 +223,72 @@ extension GhostManager {
     /// includes all scopes so SHIORI can reconstruct the complete configuration.
     @objc func notifyDressupInfo(scope: Int, requestResponse: Bool = false) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-
-            let separator = "\u{1}"
-            var params: [String: String] = [:]
-            var index = 0
-            let scopes = Set(self.characterViewModels.keys)
-                .union(self.dressupBindGroupsByScope.keys)
-                .sorted()
-
-            for characterID in scopes {
-                let vm = self.characterViewModels[characterID]
-                var definitions: [(category: String, part: String, thumbnail: String?)] = []
-                var seen: Set<String> = []
-
-                for config in self.dressupConfigurations {
-                    for binding in config.parts {
-                        let key = "\(config.category)\u{1}\(binding.partName)"
-                        guard seen.insert(key).inserted else { continue }
-                        let thumbnail = self.dressupBindGroupsByScope[characterID]?.values
-                            .first(where: { $0.category == config.category && $0.part == binding.partName })?.thumbnail
-                        definitions.append((config.category, binding.partName, thumbnail))
-                    }
-                }
-
-                // A bind group may exist even when the shell's dressup line is
-                // absent. Include it so the notification still describes the
-                // definition exposed by the shell menu.
-                if let metas = self.dressupBindGroupsByScope[characterID]?.values {
-                    for meta in metas {
-                        let key = "\(meta.category)\u{1}\(meta.part)"
-                        guard seen.insert(key).inserted else { continue }
-                        definitions.append((meta.category, meta.part, meta.thumbnail))
-                    }
-                }
-
-                for definition in definitions.sorted(by: {
-                    $0.category == $1.category ? $0.part < $1.part : $0.category < $1.category
-                }) {
-                    let enabledValue = vm?.dressupBindings[definition.category]?[definition.part]
-                    let enabled = enabledValue != nil && enabledValue?.lowercased() != "0"
-                    let options = self.dressupBindOptionsByScope[characterID]?[definition.category]?.serialized ?? ""
-                    let record = [
-                        String(characterID),
-                        definition.category,
-                        definition.part,
-                        options,
-                        enabled ? "1" : "0",
-                        definition.thumbnail ?? ""
-                    ].joined(separator: separator)
-                    params["Reference\(index)"] = record
-                    index += 1
-                }
-            }
-
-            if requestResponse {
-                EventBridge.shared.requestCustom("OnNotifyDressupInfo", params: params)
-            } else {
-                EventBridge.shared.notifyCustom("OnNotifyDressupInfo", params: params, ignoreResponseScript: true)
-            }
-            Log.debug("[GhostManager] Notified dressup info for scope \(scope): \(params)")
+            guard let self, !self.didShutdown else { return }
+            self.sendDressupInfo(scope: scope, requestResponse: requestResponse, security: .local)
         }
+    }
+
+    // Shell initialization is synchronous so the new bind groups reach the
+    // owning SHIORI before OnBoot or OnShellChanged can build a menu.
+    func sendDressupInfo(scope: Int, requestResponse: Bool, security: ShioriSecurityContext) {
+        let separator = "\u{1}"
+        var params: [String: String] = [:]
+        var index = 0
+        let scopes = Set(self.characterViewModels.keys)
+            .union(self.dressupBindGroupsByScope.keys)
+            .sorted()
+
+        for characterID in scopes {
+            let vm = self.characterViewModels[characterID]
+            var definitions: [(category: String, part: String, thumbnail: String?)] = []
+            var seen: Set<String> = []
+
+            for config in self.dressupConfigurations {
+                for binding in config.parts {
+                    let key = "\(config.category)\u{1}\(binding.partName)"
+                    guard seen.insert(key).inserted else { continue }
+                    let thumbnail = self.dressupBindGroupsByScope[characterID]?.values
+                        .first(where: { $0.category == config.category && $0.part == binding.partName })?.thumbnail
+                    definitions.append((config.category, binding.partName, thumbnail))
+                }
+            }
+
+            // A bind group may exist even when the shell's dressup line is
+            // absent. Include it so the notification still describes the
+            // definition exposed by the shell menu.
+            if let metas = self.dressupBindGroupsByScope[characterID]?.values {
+                for meta in metas {
+                    let key = "\(meta.category)\u{1}\(meta.part)"
+                    guard seen.insert(key).inserted else { continue }
+                    definitions.append((meta.category, meta.part, meta.thumbnail))
+                }
+            }
+
+            for definition in definitions.sorted(by: {
+                $0.category == $1.category ? $0.part < $1.part : $0.category < $1.category
+            }) {
+                let enabledValue = vm?.dressupBindings[definition.category]?[definition.part]
+                let enabled = enabledValue != nil && enabledValue?.lowercased() != "0"
+                let options = self.dressupBindOptionsByScope[characterID]?[definition.category]?.serialized ?? ""
+                let record = [
+                    String(characterID),
+                    definition.category,
+                    definition.part,
+                    options,
+                    enabled ? "1" : "0",
+                    definition.thumbnail ?? ""
+                ].joined(separator: separator)
+                params["Reference\(index)"] = record
+                index += 1
+            }
+        }
+
+        if requestResponse {
+            EventBridge.shared.requestCustom("OnNotifyDressupInfo", params: params, to: self, security: security)
+        } else {
+            EventBridge.shared.notifyCustom("OnNotifyDressupInfo", params: params, to: self, ignoreResponseScript: true, security: security)
+        }
+        Log.debug("[GhostManager] Notified \(params.count) dressup records for scope \(scope)")
     }
 
     /// Compatibility convenience for callers that do not have an explicit scope.
@@ -367,37 +372,89 @@ extension GhostManager {
     /// This per-scope static composition also survives scope switches and SERIKO loop shutdown.
     func refreshSerikoDressupBindings(for scope: Int, enabled: Set<Int>) {
         guard let vm = characterViewModels[scope] else { return }
-        var overlays = vm.overlays.filter { !$0.id.hasPrefix("dressup_seriko_") }
+        let surfaces = parsedSurfaceDefs
+        let root = vm.currentSurfaceID
+        let selection = enabled.sorted()
         var displayedAnimations: Set<Int> = []
         var images: [Int: NSImage] = [:]
-        let definitions = parsedSurfaceDefs[vm.currentSurfaceID]?.animations ?? [:]
-        for id in enabled.sorted() {
-            guard let definition = definitions[id], definition.interval.components == [.bind] else { continue }
-            displayedAnimations.insert(id)
-            for (index, pattern) in definition.patterns.enumerated() {
-                guard pattern.surfaceID >= 0,
-                      let image = images[pattern.surfaceID] ?? loadImage(surfaceId: pattern.surfaceID, scope: scope) else { continue }
-                images[pattern.surfaceID] = image
-                let mode: SurfaceBlendMode
-                switch pattern.method {
-                case .overlayFast: mode = .overlayFast
-                case .reduce: mode = .reduce
-                case .replace: mode = .replace
-                case .interpolate: mode = .interpolate
-                case .asis: mode = .asis
-                case .blend(let operation, let fast): mode = .blend(operation, destinationAlphaAware: fast)
-                default: mode = .normal
-                }
-                overlays.append(SurfaceOverlay(
-                    id: "dressup_seriko_\(id)_\(index)", image: image,
-                    offset: CGPoint(x: CGFloat(pattern.x), y: CGFloat(pattern.y)), alpha: 1,
-                    zOrder: definition.options.contains("background") ? -100 : 0,
-                    insertionOrder: id * 10000 + index, blendMode: mode
-                ))
+        var caches: [Int: SurfaceCompositionCache] = [:]
+        var visiting: Set<Int> = [root]
+        // Shared surface ranges can reference themselves or form dense graphs.
+        // Limit only the additional work done for nested binds.
+        var nestedPatterns = 4096
+        var nestedPixels: CGFloat = 32_000_000
+
+        func image(for id: Int) -> NSImage? {
+            guard id >= 0, !visiting.contains(id) else { return nil }
+            if let cached = images[id] { return cached }
+            guard let base = loadImage(surfaceId: id, scope: scope) else { return nil }
+            images[id] = base
+            guard visiting.count < 16, surfaces[id]?.animations.isEmpty == false else { return base }
+            visiting.insert(id)
+            defer { visiting.remove(id) }
+            let children = layers(for: id)
+            guard !children.isEmpty else { return base }
+
+            // Compose in the child's coordinate system. Parent blend, offset and
+            // animation order must apply once to the complete child image.
+            var size = base.size
+            var sourcePixels = ceil(size.width) * ceil(size.height)
+            for child in children {
+                sourcePixels += ceil(child.image.size.width) * ceil(child.image.size.height)
+                size.width = max(size.width, child.offset.x + child.image.size.width)
+                size.height = max(size.height, child.offset.y + child.image.size.height)
             }
+            let pixels = sourcePixels + ceil(size.width) * ceil(size.height)
+            guard size.width <= 16_384, size.height <= 16_384, pixels <= nestedPixels else { return base }
+            nestedPixels -= pixels
+            let cache = vm.nestedBindCaches[id] ?? SurfaceCompositionCache()
+            caches[id] = cache
+            let result = cache.composite(base: base, overlays: children) ?? base
+            images[id] = result
+            return result
         }
+
+        func layers(for surface: Int) -> [SurfaceOverlay] {
+            guard let definitionSet = surfaces[surface] else { return [] }
+            var layers: [SurfaceOverlay] = []
+            for id in selection {
+                guard let definition = definitionSet.animations[id], definition.interval.components == [.bind],
+                      id >= 0 else { continue }
+                if surface == root { displayedAnimations.insert(id) }
+                for (index, pattern) in definition.patterns.enumerated() {
+                    if surface != root {
+                        guard nestedPatterns > 0 else { return layers }
+                        nestedPatterns -= 1
+                    }
+                    let mode: SurfaceBlendMode
+                    switch pattern.method {
+                    case .overlayFast: mode = .overlayFast
+                    case .reduce: mode = .reduce
+                    case .replace: mode = .replace
+                    case .interpolate: mode = .interpolate
+                    case .asis: mode = .asis
+                    case .blend(let operation, let fast): mode = .blend(operation, destinationAlphaAware: fast)
+                    case .overlay, .add, .bind, .auto, .base: mode = .normal
+                    default: continue
+                    }
+                    guard index <= Int.max - id * 10_000,
+                          (-16_384...16_384).contains(pattern.x), (-16_384...16_384).contains(pattern.y),
+                          let part = image(for: pattern.surfaceID) else { continue }
+                    layers.append(SurfaceOverlay(
+                        id: "dressup_seriko_\(id)_\(index)", image: part,
+                        offset: CGPoint(x: CGFloat(pattern.x), y: CGFloat(pattern.y)), alpha: 1,
+                        zOrder: definition.options.contains("background") ? -100 : 0,
+                        insertionOrder: definitionSet.layerOrder(for: id), blendMode: mode
+                    ))
+                }
+            }
+            return layers
+        }
+
+        let bindings = layers(for: root)
+        vm.nestedBindCaches = caches
         vm.displayedStaticBindAnimations = displayedAnimations
-        vm.overlays = overlays
+        vm.overlays = vm.overlays.filter { !$0.id.hasPrefix("dressup_seriko_") } + bindings
     }
 
     func applyDefaultDressupBindings(for scope: Int) {

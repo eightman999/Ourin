@@ -61,6 +61,18 @@ struct OurinPluginEventBridgeTests {
     }
 
     @Test
+    func valueIsNotAPlaybackOrEventFallback() throws {
+        let packet = "PLUGIN/2.0 200 OK\r\nValue: \\0data\\e\r\n"
+        let value = try PluginProtocolParser.parseResponse(packet + "\r\n")
+        #expect(value.value == "\\0data\\e")
+        #expect(OurinPluginEventBridge.transportAction(from: value, notifyOnly: false) == nil)
+        let event = try PluginProtocolParser.parseResponse(packet + "Event: OnData\r\n\r\n")
+        let action = try #require(OurinPluginEventBridge.transportAction(from: event, notifyOnly: false))
+        #expect(action.eventName == "OnData")
+        #expect(action.script == nil)
+    }
+
+    @Test
     func ignoresNotifyResponses() async throws {
         let response = PluginResponse(
             statusCode: 204,

@@ -56,7 +56,7 @@ final class RSSFeedParser: NSObject, XMLParserDelegate {
         var title = ""
         var url = ""
         var publishedAt: Date?
-        var publishedText = ""
+        var updatedAt: Date?
         var author = ""
         var summary = ""
     }
@@ -74,6 +74,48 @@ final class RSSFeedParser: NSObject, XMLParserDelegate {
             throw RSSFeedParserError.invalidXML("RSS/Atom のルート要素がありません")
         }
         return items
+    }
+
+    /// UKADOC RSS 2.8.92. Unlike iCal, a limit never implies a date range.
+    /// Keep parse(_:) available in document order for non-EXECUTE callers.
+    func parse(_ data: Data, arguments: [String]) throws -> [RSSFeedItem] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        func day(_ value: Substring) -> DateInterval? {
+            guard value.utf8.count == 8, value.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let y = Int(value.prefix(4)), y > 0, let m = Int(value.dropFirst(4).prefix(2)),
+                  let d = Int(value.suffix(2)),
+                  let date = calendar.date(from: DateComponents(year: y, month: m, day: d)) else { return nil }
+            // Calendar normalizes e.g. 20260229 to March. An impossible date
+            // must behave exactly like an omitted option, including undated items.
+            let actual = calendar.dateComponents([.year, .month, .day], from: date)
+            guard actual.year == y, actual.month == m, actual.day == d else { return nil }
+            return calendar.dateInterval(of: .day, for: date)
+        }
+        var from: Date?
+        var until: Date?
+        var limit = 0
+        for argument in arguments {
+            let pair = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2 else { continue }
+            switch pair[0].lowercased() {
+            case "--from": from = day(pair[1])?.start
+            case "--to": until = day(pair[1])?.end
+            case "--limit": limit = max(0, Int(pair[1]) ?? 0)
+            default: continue
+            }
+        }
+        var result = try parse(data)
+        if from != nil || until != nil {
+            result.removeAll { item in
+                guard let date = item.publishedAt else { return true }
+                return (from.map { date < $0 } ?? false) || (until.map { date >= $0 } ?? false)
+            }
+        }
+        // Swift's stable sort preserves the feed order for ties and undated rows.
+        result.sort { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
+        if limit > 0 && limit < result.count { result.removeSubrange(limit...) }
+        return result
     }
 
     private func reset() {
@@ -140,8 +182,9 @@ final class RSSFeedParser: NSObject, XMLParserDelegate {
         case "pubdate", "published", "updated", "date":
             guard currentField == .published else { break }
             assignCurrentText { item, text in
-                item.publishedText = normalizedText(text)
-                item.publishedAt = Self.parseDate(item.publishedText)
+                let date = parseDate(normalizedText(text))
+                if name == "updated" { item.updatedAt = date }
+                else { item.publishedAt = date }
             }
         case "author", "creator", "name":
             guard currentField == .author else { break }
@@ -183,7 +226,7 @@ final class RSSFeedParser: NSObject, XMLParserDelegate {
         items.append(RSSFeedItem(
             title: title,
             url: normalizedText(item.url),
-            publishedAt: item.publishedAt ?? Self.parseDate(item.publishedText),
+            publishedAt: item.updatedAt ?? item.publishedAt,
             author: normalizedText(item.author),
             summary: summary
         ))
@@ -215,25 +258,29 @@ final class RSSFeedParser: NSObject, XMLParserDelegate {
             .joined(separator: " ")
     }
 
-    private static func parseDate(_ value: String) -> Date? {
-        guard !value.isEmpty else { return nil }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = iso.date(from: value) { return date }
-        iso.formatOptions = [.withInternetDateTime]
-        if let date = iso.date(from: value) { return date }
-
-        let formats = [
+    // ISO8601DateFormatter silently rolls invalid days forward and accepts
+    // trailing junk. Use strict per-parser formatters for all supported dates.
+    private lazy var dateFormats: [DateFormatter] = {
+        [
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXXXX",
             "EEE, dd MMM yyyy HH:mm:ss Z",
-            "EEE, d MMM yyyy HH:mm:ss Z",
+            "d MMM yyyy HH:mm:ss Z",
             "yyyy-MM-dd HH:mm:ss Z",
             "yyyy-MM-dd HH:mm:ss",
             "yyyy/MM/dd HH:mm:ss"
-        ]
-        for format in formats {
+        ].map { format in
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.isLenient = false
             formatter.dateFormat = format
+            return formatter
+        }
+    }()
+
+    private func parseDate(_ value: String) -> Date? {
+        guard !value.isEmpty else { return nil }
+        for formatter in dateFormats {
             if let date = formatter.date(from: value) { return date }
         }
         return nil

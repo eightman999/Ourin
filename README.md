@@ -4,6 +4,60 @@
 
 Macネイティブの伺かベースウェア
 
+[使い方](docs/USER_GUIDE_ja-jp.md) · [User guide](docs/USER_GUIDE_en-us.md) · [公式サイト](https://furinlab.com/ourin/) · [Wiki](https://github.com/eightman999/Ourin/wiki) · [公開版](https://github.com/eightman999/Ourin/releases/tag/v0.2.0-beta.1)
+
+## ゴーストを動かす / Getting started
+
+まず単体の NAR を Ourin に導入してください。内蔵の YAYA・里々・華和梨（華和梨は macOS 13 以降）を使う作品の多くはそのまま起動できます。開発版では里々から `saori/yaya.dll` を呼ぶ作品にも対応しています。Ourin が同じフォルダの `yaya.txt` と辞書を読み、内蔵の YAYA で SAORI の処理を行います。
+
+**2026年12月13日 開発版**　アプリの「桜鈴の使い方」からオフラインで説明書を開けます。以下は開発版の機能です。公開版 0.2.0 Public Beta 1 の収録範囲はリリースページをご覧ください。
+
+| 必要な機能 | 設定方法と制限 |
+| --- | --- |
+| 追加の栞 | [macOS 用のエンジン](docs/SHIORI_ENGINE_PLUGINS_ja-jp.md)を作品ごとに指定できます。開発版の追加パッケージ 21 種は Apple Silicon と Intel の両方に対応します。必要な macOS は栞ごとに異なります。 |
+| YAYA 製の PLUGIN | 内蔵 YAYA で読み込める場合、DLL の許可は不要です。配布版 DLL を使う場合、`yaya.txt` が指定する `.uka` などの辞書も個別に選べます。 |
+| macOS 移植版の PLUGIN | `descript.txt` が `filename,main.dll` でも、同梱の `main.dylib` を優先します。Windows DLL の許可を取り消しても移植版は動作します。 |
+| Windows 用の栞・PLUGIN・SAORI | [実験用のヘルパー](engines/windows-dll/README.md)同梱時に、設定の「Windows DLL」から用途とファイルを選んで許可し、再起動します。実行は既定で無効です。 |
+| Windows 版 MailBox | 専用データベースの保存をオンにして仮想 DB 名に `mailBox.db` と入力します。伝言と既読状態を元の DB と分けて保存します。 |
+| 確認画面・外部 DLL | `MessageBox`、`TaskDialog`、`TaskDialogIndirect` の標準ボタンを Mac の確認画面で選べます。DLL に収録された日本語、補足文、脚注も表示できます。同じフォルダかその下の同じ CPU 向けの依存 DLL を個別に選べます。未バインドの RVA 形式の遅延インポートは、許可した DLL と対応する API に限り、起動前に解決します。 |
+| .NET | 限定的な CIL インタープリターで単純な静的 `Request` を扱います。Windows Forms・WPF の `MessageBox.Show` と Visual Basic の `Interaction.MsgBox` の一部は、表示を別途許可できます。同じ CPU 向けの署名なしの補助 DLL を個別に許可すると、公開静的メソッドの一部を呼び出せます。独自のフォーム、XAML 画面、P/Invoke は対象外です。 |
+
+発話通知を受け取る PLUGIN にはゴーストの台本や「話しかける」の入力文が渡ります。パスワード欄への応答は通知から除外します。外部サービスを使う場合は、送信先と料金を確認してください。
+
+別プロセスでの実行でも DLL の応答が Ourin 上の操作につながります。信頼できる配布物だけを選び、更新したファイルは再確認してください。Windows の全 API やすべての作品の動作は保証していません。
+
+Install the standalone NAR first. Ourin includes YAYA, SATORI and, on macOS 13 or later, KAWARI. The development build also routes SATORI calls to a bundled YAYA dictionary through SAORI. No Windows setup is needed for this path.
+
+With the optional helper, approved x86 and x64 modules can run without Wine. It supports selected message boxes, individually approved native dependencies in the same folder or a subfolder and a limited set of .NET methods. Standard buttons in `TaskDialog` and `TaskDialogIndirect` are supported, including prompts stored in the DLL’s string table, extra text and footers. The helper resolves supported native delay imports before startup. For IL-only .NET modules, you can separately approve unsigned libraries with matching identities for calls to selected public static methods. Selected Windows Forms and WPF `MessageBox.Show` calls and Visual Basic `Interaction.MsgBox` calls require separate permission. Custom windows and XAML views are unsupported. Read the [English guide](docs/USER_GUIDE_en-us.md) for the limits, permissions and save locations. These development features may differ from the public beta.
+
+Ourin prefers a bundled `main.dylib` even when the plugin lists `main.dll`. Revoking Windows DLL access leaves the macOS port active. Plugins subscribed to speech events can receive ghost scripts and text you type to a ghost. Password field responses are excluded. Check where a plugin sends data and what the service may charge.
+
+### SSP 2.9.47 の対応範囲 / SSP 2.9.47 compatibility
+
+[SSP の更新履歴](https://changelog.de10.moe/entry/2026/12/13/083606)に合わせ、開発版で起動時にゴーストを選べるようにしました。吸着距離、位置の保存、予定の通知時間は「詳細設定」で変更できます。読み上げ先は既定で macOS 標準です。ローカルの音声合成サーバーを選ぶと読み上げ文がそのサーバーに渡ります。[操作方法](docs/USER_GUIDE_ja-jp.md)と[通信イベントなどの検証範囲](docs/COMPATIBILITY_CURRENT_ja-jp.md)をご覧ください。
+
+The development build adds a startup picker, snap and calendar settings, and transfer details with `--info`. macOS handles speech by default. If you opt in to a local speech server, it receives the text to read aloud. See the [English guide](docs/USER_GUIDE_en-us.md) for setup and limitations.
+
+### ロスト・ユー・サムウェア / Lost You Somewhere
+
+[作者ブログ](https://earlduant.blog.fc2.com/)の配布案内から単体の `Lost_You_Somewhere.nar` を入手し、Ourin で開きます。開発版では内蔵の里々と YAYA、専用バルーンの通常版と Large 版を使えます。Windows DLL の許可は不要です。
+
+初回の会話後に M キーを押すか、ルストリカの手をダブルクリックするとメニューが開きます。手の上での長押し、なでる操作、ホイールのクリック、下に 2 目盛り回す操作でも反応を確認しました。追加シェル `white` と `unlax` も確認しました。[使い方](docs/USER_GUIDE_ja-jp.md)と[確認した範囲](docs/COMPATIBILITY_CURRENT_ja-jp.md)をご覧ください。
+
+Get the standalone NAR through [the author's blog](https://earlduant.blog.fc2.com/). The development build uses the built-in SATORI and YAYA engines and installs both balloons. No Windows DLL approval is needed. After the introduction, press M or double-click the character’s hand to open the menu. To interact with her hand, hold the left button for at least half a second and release it, move the pointer back and forth, click the middle button, or scroll down two notches. We also tested the `white` and `unlax` shells. See the [first-run instructions](docs/USER_GUIDE_en-us.md).
+
+### Crave The Grave（ハイネ / Haine）v1.5.3
+
+開発版では、[専用の栞をローカルでビルド](engines/haine/README.md)して `haine.plugin` を導入し、[作者配布の Haine.nar](https://github.com/apxxxxxxe/Haine/releases/tag/v1.5.3) を開きます。Windows DLL の許可は不要です。初回の会話は吹き出しをクリックして進め、ハイネの頭をダブルクリックすると「話の続き」を選べます。[導入手順](docs/USER_GUIDE_ja-jp.md#crave-the-grave-haine) · [確認した範囲](docs/COMPATIBILITY_CURRENT_ja-jp.md)
+
+In the development build, install the locally built `haine.plugin` before opening [Haine.nar v1.5.3](https://github.com/apxxxxxxe/Haine/releases/tag/v1.5.3). Leave Windows DLL support off. Click the balloon to advance the introduction, then double-click Haine’s head and choose **話の続き** to continue. See the [build and installation steps](docs/USER_GUIDE_en-us.md#crave-the-grave-haine).
+
+## 同名のゴーストを区別する / Selecting a ghost by UUID
+
+開発版では `--ghost` に名前や [UKADOC の UUID](https://ukatech.shillest.net/ukadoc-spec/list_propertysystem.html#uuid) を指定できます。SSTP での宛先指定と一覧取得は [SSTP ガイド](docs/SSTP_DISPATCHER_GUIDE_ja-jp.md)をご覧ください。
+
+The development build accepts a name or UUID with `--ghost`. The [SSTP guide](docs/SSTP_DISPATCHER_GUIDE_en-us.md) covers addressing a running ghost and listing installed packages.
+
 ## 全体構造
 
 Ourinは、伺かのベースウェアとして次の層を分離して実装しています。
@@ -23,6 +77,7 @@ GhostManager ── GhostShioriRuntime ──┬─ YayaAdapter ── yaya_core
 SHIORIの要求・応答は`GhostShioriRuntime`に集約し、ベースウェアのイベント配送とSSTPブリッジは実装言語に依存しません。YAYAは既存の`yaya_core`を継続利用し、里々は`SatoriAdapter`経由で独立した`satori_core`へ接続します。SAORIはukatech/csaoriの境界（入力の文字コード、戻り値、モジュールのロード・アンロード）に合わせて`SaoriHost`へ整理します。
 
 仕様上の基準は [UKADOC SHIORI/3.0](https://ukatech.shillest.net/ukadoc-spec/spec_shiori3.html)、[SSTP](https://ukatech.shillest.net/ukadoc-spec/spec_sstp.html)、[AYAYA](https://emily.shillest.net/ayaya/) です。対応する栞と確認済みの範囲は [互換性照合](docs/COMPATIBILITY_CURRENT_ja-jp.md) を参照してください。
+
 
 ## ローカル MCP
 
@@ -100,6 +155,28 @@ open Ourin.xcodeproj
 # またはコマンドラインでビルド / Or build from command line
 xcodebuild -project Ourin.xcodeproj -scheme Ourin build
 ```
+
+#### Windows DLL ヘルパー付きのローカルビルド / Local build with the optional helper
+
+```sh
+cargo fetch --locked --manifest-path engines/windows-dll/portable/Cargo.toml
+xcodebuild -project Ourin.xcodeproj -scheme Ourin -configuration Debug OURIN_BUILD_DLL_EMULATOR=YES build
+```
+
+Rust、CMake、libclang などの要件と、Unicorn を含む場合のライセンスについては[ビルドと検証](engines/windows-dll/README.md#開発者向けのビルドと検証)を確認してください。The helper is an optional build component. Check its licensing and source requirements before redistribution.
+
+#### 栞を起動せずにシェルを確認する / Inspect a shell offline
+
+[SSP の起動オプション](https://ukatech.shillest.net/ukadoc-ssp/option.html)の一部に対応しています。次の例では、ゴーストのフォルダと新しい出力先を指定し、各サーフェスの大きさで PNG を作成します。既存ファイルは上書きしません。
+
+Run the development build from a terminal and supply a ghost directory and a fresh output directory. Each PNG uses the bounds of the selected surface. This command leaves existing files intact and loads no SHIORI.
+
+```sh
+./Ourin.app/Contents/MacOS/Ourin --offline-dump ./ghost/example \
+  --dump-surface-list '0,surface1,10-15,!12' --dump-output-dir ./preview
+```
+
+[オプションと制限 / Options and limits](https://github.com/eightman999/Ourin/wiki/DevTools) · [互換性の確認結果](docs/COMPATIBILITY_CURRENT_ja-jp.md)
 
 #### YAYA Coreのビルド / Building YAYA Core
 

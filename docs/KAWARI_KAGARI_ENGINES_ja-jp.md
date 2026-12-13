@@ -1,10 +1,10 @@
 # KAWARI / KAGARI 実エンジンの導入
 
-更新: 2026-10-30。開発版のビルド・解決規則。
+2026-12-12 更新。開発版のビルド・解決規則。
 
 ## 現在の導入方式
 
-華和梨は実行環境を含む`kawari.plugin`を生成し、「プラグインを探す・管理…」のSHIORIタブから導入する。KAGARIは既存の内蔵経路を維持し、現在の`engines/package.sh`はKAGARIだけをアプリへ同梱する。新規SHIORIをすべて内蔵する方式にはしていない。
+`engines/package.sh` は華和梨とKAGARIを同梱する。macOS 13以降では、華和梨の `kawari.dll`、`kosui.dll`、起動用 `kawarirc.kis` がある `shiori.dll` を内蔵エンジンで処理できる。Windows DLL の実行許可は不要。「プラグインを探す・管理…」のSHIORIタブから導入した `kawari.plugin` が一致すれば、引き続きそちらを優先する。
 
 `python3 engines/package-plugins.py`で追加パッケージを生成する。KAWARIの固定版・依存は`engines/kawari/README.md`を参照。導入・選択規則・利用条件は[SHIORIエンジンプラグイン](SHIORI_ENGINE_PLUGINS_ja-jp.md)、最新の結果は[対応表](SHIORI_RUNTIME_COMPATIBILITY_MATRIX_ja-jp.md)と[プラグイン検証記録](SHIORI_PLUGIN_VERIFICATION_2026-10-29.md)へ。
 

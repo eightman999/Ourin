@@ -5,6 +5,10 @@ public struct PropertyPlugin {
     public let name: String
     public let path: String
     public let id: String
+    public let uuid: String?
+    public let uuidBase: String?
+    public let metainfo: String?
+    public let githubrepo: String?
     public let charset: String
     public let craftmanw: String
     public let craftmanurl: String
@@ -32,10 +36,18 @@ public struct PropertyPlugin {
                 executablePath: String? = nil,
                 packagePath: String? = nil,
                 executionState: String? = nil,
-                canDispatchRequests: Bool? = nil) {
+                canDispatchRequests: Bool? = nil,
+                uuid: String? = nil,
+                uuidBase: String? = nil,
+                metainfo: String? = nil,
+                githubrepo: String? = nil) {
         self.name = name
         self.path = path
         self.id = id
+        self.uuid = uuid
+        self.uuidBase = uuidBase
+        self.metainfo = metainfo
+        self.githubrepo = githubrepo
         self.charset = charset
         self.craftmanw = craftmanw
         self.craftmanurl = craftmanurl
@@ -147,6 +159,12 @@ final class PluginPropertyProvider: PropertyProvider {
             return plugin.filename
         case "id":
             return plugin.id
+        case "uuid":
+            return plugin.uuid
+        case "uuid_base":
+            return plugin.uuidBase
+        case "metainfo": return plugin.metainfo
+        case "githubrepo": return plugin.githubrepo
         case "charset":
             return plugin.charset
         case "craftmanw":
@@ -182,12 +200,14 @@ final class PluginPropertyProvider: PropertyProvider {
     }
 
     private func findPlugin(by identifier: String) -> PropertyPlugin? {
-        return plugins.first { p in
+        if let direct = plugins.first(where: { p in
             p.name == identifier
-                || p.path == identifier
+                || UkagakaPackageIdentity.samePath(p.path, identifier)
                 || p.id == identifier
-                || p.executablePath == identifier
-                || p.packagePath == identifier
-        }
+                || UkagakaPackageIdentity.samePath(p.executablePath, identifier)
+                || UkagakaPackageIdentity.samePath(p.packagePath, identifier)
+        }) { return direct }
+        guard UkagakaPackageIdentity.isUUID(identifier) else { return nil }
+        return plugins.first { $0.uuid == identifier }
     }
 }

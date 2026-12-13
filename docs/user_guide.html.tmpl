@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="$lang">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>$title · Ourin</title>
+<style>
+:root{--paper:#fcfaf7;--ink:#32292b;--muted:#6f6061;--accent:#9c344a;--wash:#f7edea;--rule:#dfd4cd}
+@media(prefers-color-scheme:dark){:root{--paper:#201c1d;--ink:#f3eeeb;--muted:#cdc0bc;--accent:#ffaabd;--wash:#35272b;--rule:#554849}}
+*{box-sizing:border-box}
+html{scroll-padding-top:1em}
+body{color:var(--ink);background:var(--paper);font:16px/1.85 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;margin:auto;max-width:1140px;padding:0 4vw 3rem;overflow-wrap:anywhere}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:1.2rem 0;font-size:.85rem;color:var(--muted)}
+header{border-bottom:1px solid var(--rule)}
+.brand{display:flex;align-items:center;gap:.6rem;color:var(--ink);font-size:1.3rem;font-weight:600;letter-spacing:.04em}
+.brand svg{width:31px;height:31px;color:var(--accent)}
+.brand small{color:var(--muted);font-size:.76rem;font-weight:500;letter-spacing:.12em}
+a{color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.active{color:var(--ink);font-weight:600;text-decoration:none}
+.switch a{padding:.4rem}
+.layout{display:grid;grid-template-columns:minmax(180px,24%) minmax(0,1fr);gap:6%;align-items:start;margin-top:2.75rem}
+nav{position:sticky;top:2rem;font-size:.9rem}
+nav strong{display:block;font-size:.8rem;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;margin-bottom:.6rem}
+nav a{display:block;padding:.55rem 0;border-bottom:1px solid var(--rule);color:var(--ink);text-decoration:none;line-height:1.6}
+nav a:hover{color:var(--accent)}
+h1,h2{font-family:"Hiragino Mincho ProN","Yu Mincho",Georgia,serif;line-height:1.45;font-weight:600;text-wrap:balance}
+h1{margin:0;font-size:clamp(1.97rem,4vw,2.85rem);letter-spacing:.025em}
+h1+p{font-size:1.09rem}
+h2{font-size:1.55rem;border-top:1px solid var(--rule);padding-top:1.8rem;margin:2.6rem 0 1rem}
+h2:target{color:var(--accent)}
+h3{font-size:1.08rem;line-height:1.65;margin:2rem 0 .5rem}
+p{margin:.8rem 0}
+ol,ul{padding-left:1.6em}
+li{margin:.55em 0;padding-left:.25em}
+li::marker{color:var(--accent);font-weight:600}
+blockquote{background:var(--wash);margin:1.4rem 0;padding:.95rem 1.18rem;border-left:3px solid var(--accent);font-size:.96rem}
+blockquote p{margin:0}
+code{font: .93em/1.5 ui-monospace,monospace;padding:.12rem .27rem;background:var(--wash);border-radius:.2rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:1em 0;padding:.8rem 1rem;border-radius:.3rem;background:var(--wash)}
+pre code{padding:0;background:transparent}
+table{width:100%;border-collapse:collapse;font-size:.94rem;line-height:1.75}
+th,td{text-align:left;padding:.8rem;border-bottom:1px solid var(--rule);vertical-align:top}
+th{background:var(--wash)}
+th:first-child{width:31%}
+footer{margin-top:2.6rem;border-top:1px solid var(--rule)}
+@media(max-width:760px){.layout{display:block;margin-top:1rem}nav{position:static;columns:2;column-gap:1.45rem;margin-bottom:2rem}nav strong{column-span:all;margin-bottom:0}nav a{break-inside:avoid}header{gap:.55rem}body{padding:0 5vw 2rem;font-size:.96rem}th,td{padding:.62rem .3rem}h2{font-size:1.38rem}.brand small{display:none}}
+@media(max-width:385px){nav{columns:1}.brand{font-size:1.08rem}}
+@media print{html{color-scheme:light}body{--paper:white;--ink:black;--muted:#444;--accent:#632535;--wash:#eee;--rule:#aaa;font-size:10pt;max-width:none;padding:0}.layout{display:block;margin-top:1rem}nav,.switch,footer a{display:none}h2,h3{break-after:avoid}tr,blockquote{break-inside:avoid}h2{margin-top:1.3rem;padding-top:1rem}}
+</style>
+</head>
+<body id="top">
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="16" cy="18" r="11.8"/><path d="M12.8 6.5C11-1 21-1 19.2 6.5M4.2 17h23.6M16 24v5.8"/><circle cx="16" cy="22" r="2" fill="currentColor"/><path d="M10 13c.6-1 1.4-1.8 2.6-2.2"/></svg>Ourin <small>$guide</small></div>
+<div class="switch">$languages</div>
+</header>
+<div class="layout">
+<nav aria-label="$contents"><strong>$contents</strong>$chapters</nav>
+<main>$body</main>
+</div>
+<footer><span>Ourin · Furin Lab · CC BY-SA 4.0</span><a href="#top">$back ↑</a></footer>
+</body>
+</html>

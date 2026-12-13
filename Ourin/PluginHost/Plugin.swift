@@ -22,6 +22,19 @@ public struct Plugin: Hashable {
     let unloadEntry: PluginUnloadFn?
     /// DLL 変換で作った `.plugin`（`OurinPluginEngine` 指定）を内蔵エンジンで処理するホスト。
     let engine: PluginEngineHost?
+    private(set) var windowsDLL: WindowsDLL?
+
+    init(windowsDLL: WindowsDLL) {
+        self.url = windowsDLL.url
+        self.bundle = nil
+        self.convention = .ukagaka
+        self.request = nil
+        self.ukagakaRequest = nil
+        self.loadEntry = nil
+        self.unloadEntry = nil
+        self.engine = nil
+        self.windowsDLL = windowsDLL
+    }
 
     public init(url: URL) throws {
         if let kind = DLLPluginConverter.engineKind(ofBundleAt: url) {
@@ -82,6 +95,7 @@ public struct Plugin: Hashable {
 
     /// `unload` を呼ぶ（内蔵エンジンならエンジンを停止する）。
     public func unload() {
+        if let windowsDLL { windowsDLL.unload(); return }
         if let engine {
             engine.unload()
             return
@@ -93,6 +107,7 @@ public struct Plugin: Hashable {
     /// 旧来の `int load(const char*)` にも同じポインタで互換。エントリが無い場合は成功扱い。
     @discardableResult
     public func load(directoryURL: URL) -> Bool {
+        if let windowsDLL { return windowsDLL.load() }
         if let engine { return engine.load() }
         guard let loadEntry else { return true }
         return UkagakaModuleABI.callLoad(loadEntry, directoryURL: directoryURL)
@@ -107,6 +122,7 @@ public struct Plugin: Hashable {
 
     /// Send raw wire bytes to plugin and return raw response bytes.
     public func send(_ data: Data) -> Data? {
+        if let windowsDLL { return windowsDLL.request(data) }
         if let engine {
             return engine.request(data)
         }
@@ -134,7 +150,7 @@ public struct Plugin: Hashable {
     }
 
     /// Convenient method to send GET request with ID
-    public func get(id: String, charset: String = "UTF-8", sender: String? = "Host", references: [String: String] = [:]) throws -> PluginResponse {
+    public func get(id: String, charset: String = "UTF-8", sender: String? = nil, references: [String: String] = [:]) throws -> PluginResponse {
         let request = PluginRequest(
             method: .get,
             id: id,
@@ -146,7 +162,7 @@ public struct Plugin: Hashable {
     }
 
     /// Convenient method to send NOTIFY request with ID
-    public func notify(id: String, charset: String = "UTF-8", sender: String? = "Host", references: [String: String] = [:]) throws -> PluginResponse {
+    public func notify(id: String, charset: String = "UTF-8", sender: String? = nil, references: [String: String] = [:]) throws -> PluginResponse {
         let request = PluginRequest(
             method: .notify,
             id: id,

@@ -101,6 +101,38 @@ struct PluginEngineConversionTests {
         #expect(path.value == dir.path + "/")
     }
 
+    @Test
+    @MainActor
+    func failedDictionaryLoadDoesNotRegisterAConvertedEngine() throws {
+        let dir = try makeYayaPluginDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        guard case .converted = try #require(DLLPluginConverter.convert(pluginDirectory: dir)).outcome else {
+            Issue.record("conversion failed")
+            return
+        }
+        let dic = dir.appendingPathComponent("plugin.dic")
+        let backup = dir.appendingPathComponent("parked.txt")
+        try FileManager.default.moveItem(at: dic, to: backup)
+        let registry = PluginRegistry()
+        defer { registry.unloadAll() }
+        registry.discoverAndLoad(in: [dir])
+        #expect(registry.plugins.isEmpty)
+        let failed = try #require(registry.compatibilityEntries.first)
+        #expect(failed.id == "engine-fixture" && !failed.canDispatchRequests)
+        #expect(failed.executionState == .metadataOnly)
+        registry.unloadAll()
+
+        try FileManager.default.moveItem(at: backup, to: dic)
+        registry.discoverAndLoad(in: [dir])
+        let plugin = try #require(registry.plugins.first)
+        #expect(registry.plugins.count == 1)
+        #expect(registry.legacyMetas.isEmpty)
+        #expect(plugin.engine?.kind == .yaya)
+        let loaded = try #require(plugin.get(id: "loadpath").value)
+        #expect(loaded.hasSuffix("/"))
+        #expect(URL(fileURLWithPath: loaded).resolvingSymlinksInPath().path == dir.resolvingSymlinksInPath().path)
+    }
+
     // MARK: - fixtures
 
     private func makeYayaPluginDirectory() throws -> URL {

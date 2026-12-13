@@ -1,10 +1,10 @@
 # Installing KAWARI / KAGARI engines
 
-Updated: 2026-10-30. Development documentation.
+Updated December 12, 2026. Development documentation.
 
 ## Current installation
 
-KAWARI is packaged as `kawari.plugin`, including its dependencies, and imported through the SHIORI engine tab in Ourin's plugin manager. KAGARI retains its existing built-in path. The current `engines/package.sh` embeds KAGARI only.
+`engines/package.sh` embeds both KAWARI and KAGARI. On macOS 13 or later, the bundled KAWARI runtime handles `kawari.dll`, `kosui.dll`, and `shiori.dll` with a recognized `kawarirc.kis` startup script. It runs without enabling Windows DLLs. A matching `kawari.plugin` installed through the SHIORI tab in the plugin manager retains priority.
 
 Use `python3 engines/package-plugins.py` to generate additional packages. See `engines/kawari/README.md` for the pinned KAWARI build, [engine plugins (Japanese)](SHIORI_ENGINE_PLUGINS_ja-jp.md) for installation and conditions, and the [current verification record (Japanese)](SHIORI_PLUGIN_VERIFICATION_2026-10-29.md).
 

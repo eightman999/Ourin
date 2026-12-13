@@ -1,10 +1,10 @@
 
 # PLUGIN Event — **2.0M（macOS）** 仕様書（UKADOC互換）
-**Status:** Draft / Ourin (macOS 10.15+ / Universal 2: arm64+x86_64)  
-**Updated:** 2025-07-27 (JST)  
+**Status:** Draft / Ourin (macOS, arm64 / x86_64)
+**Updated:** 2026-12-13 (JST)
 **互換方針:** UKADOC「PLUGIN Eventリスト」のイベント **ID・意味・Reference順**を踏襲し、**OS 依存値のみ macOS ネイティブ**へ置換。  
-**文字コード:** 既定 **UTF‑8**（SJIS/CP932 受理→内部 UTF‑8 正規化）。`version` 応答の `Charset:` 指定があれば切り替え可。  
-**改行:** `LF` 推奨（`CRLF` 受理）。
+**文字コード**　最初は `descript.txt` の `charset`、以後は `version` 応答の `Charset` に従う。指定がない場合は Shift_JIS。
+**改行**　ヘッダー行を CRLF で区切り、最後に空行を置く。
 
 ---
 
@@ -38,12 +38,12 @@
 ---
 
 ## 1. 本仕様の目的
-- Windows 前提の要素（`HWND`/パス等）を **macOS ネイティブ値**へ置換しつつ、**イベント語彙と意味を完全互換**で提供する。
+- Windows 前提の要素（`HWND`/パス等）を **macOS ネイティブ値**へ置換しつつ、UKADOC に沿ってイベントを通知する。
 
 ## 2. 通信・符号化・改行
 - リクエスト/レスポンスの書式は PLUGIN/2.0 に準拠。  
-- **既定文字コードは UTF‑8**。互換のため **SJIS/CP932 入力も受理**し内部で UTF‑8 に正規化。  
-- 改行は `LF` 推奨（`CRLF` 受理）。
+- プラグインが UTF-8 で応答する場合は `Charset: UTF-8` を明記する。
+- ヘッダーの末尾は `\r\n\r\n`。ホストからの要求は `Sender` を空欄にするか省略する。ゴーストから呼んだ場合はゴースト名を入れる。
 
 ## 3. macOS置換（M‑Diff）
 - **ウィンドウ識別**：`HWND` は **`CGWindowID`（32bit, Window Server のウィンドウ番号）**に置換。アプリ内の `NSWindow.windowNumber`（window server 番号）から変換可。  
@@ -58,7 +58,7 @@
 ### 4.1 `version`
 - **タイミング**：プラグインのロード直後。  
 - **応答**：`Value` にバージョン文字列、任意で `Charset: <encoding>` を付加（以降の通信に適用）。  
-- **M‑Diff**：既定は UTF‑8（互換で SJIS も受理）。
+- **M‑Diff**　応答で文字コードを省略すると、その後の要求は Shift_JIS になる。
 
 ### 4.2 `installedplugin` **[NOTIFY]**
 - **意味**：インストール済プラグインの列挙。  
@@ -92,6 +92,12 @@
 - **M‑Diff**：タイマーは `DispatchSourceTimer` 等で実装。
 
 ### 4.10 `OnOtherGhostTalk`
+
+`descript.txt` の `otherghosttalk,before` で発話直前、`after` / `true` / `1` で発話直後の通知を受け取る。省略、`false`、`0` では通知しない。
+開発版は空の項目も含めて Ref0〜5 を送る。発話を中断した場合は、直後の通知の Ref2 に `break` が入る。通常の発話には `owned` を付けない。パスワード入力への応答は転送しない。
+
+入力欄で「こんにちは」と送った例では、Ref3 が `OnCommunicate`、Ref5 が `user`、バイト値 1、`こんにちは` を順に連結した値になる。プラグインが会話や入力内容を外部へ送信する場合は、利用者に送信先と目的を明示する。
+
 - **Ref0**：ゴースト名。  
 - **Ref1**：本体側名。  
 - **Ref2**：原因列挙（`break/communicate/sstp-send/owned/remote/notranslate/plugin-script/plugin-event` のカンマ区切り）。  
@@ -143,16 +149,17 @@
 
 ## 7. 例: フレーム
 
+以下はウィンドウ 1 枚の例。複数枚の ID はバイト値 1 で区切る。
+
 ```
-# OnGhostBoot の例（2.0M）
 GET PLUGIN/2.0
 ID: OnGhostBoot
-Sender: Ourin
-Reference0: 12345,67890         # CGWindowID 列（未構築は 0）
+Charset: UTF-8
+Reference0: 12345
 Reference1: 里々さん
 Reference2: default.shell
 Reference3: ourin-ghost-uuid
-Reference4: /Users/you/Library/Application Support/Ourin/Ghosts/Satori
+Reference4: /Example/Ourin/ghost/sample/
 
 ###
 
@@ -192,7 +199,7 @@ Value: OK
    - LF/CRLF 改行の受理
 
 3. **文字コード処理**
-   - UTF-8 既定処理
+   - プラグインごとの文字コードの決定
    - Shift_JIS/CP932 の自動検出と変換
    - `Charset` ヘッダの処理
 
@@ -256,7 +263,7 @@ Value: OK
 
 - [x] **HWND → CGWindowID**: `WindowIDMapper` にて実装済み
 - [x] **Windows パス → POSIX パス**: `PathNormalizer` にて実装済み
-- [x] **文字コード正規化**: UTF-8 既定、CP932 受理を実装済み
+- [x] **文字コード正規化**　UTF-8 と Shift_JIS / CP932 に対応。
 - [ ] **完全なウィンドウ列挙**: CGWindowList の活用は部分実装
 
 ---

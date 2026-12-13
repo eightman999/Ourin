@@ -6,7 +6,7 @@ import Foundation
 /// 日付と時刻を整数フィールドで保存する。時刻が不要な終日予定では
 /// `startHour`/`startMinute` が nil になる。
 struct CalendarSchedule: Codable, Equatable, Identifiable {
-    let id: UUID
+    private(set) var id: UUID
     var type: String
     var year: Int
     var month: Int
@@ -18,6 +18,12 @@ struct CalendarSchedule: Codable, Equatable, Identifiable {
     var caption: String
     var subtitle: String
     var script: String
+    var notifyMinutes: Int?
+    var ghostUID: String?
+    var startSecond: Int?
+    var endSecond: Int?
+    var endDay: String?
+    var details: [String: String]?
 
     init(
         id: UUID = UUID(),
@@ -31,7 +37,8 @@ struct CalendarSchedule: Codable, Equatable, Identifiable {
         endMinute: Int? = nil,
         caption: String,
         subtitle: String = "",
-        script: String = ""
+        script: String = "",
+        notifyMinutes: Int? = nil
     ) {
         self.id = id
         self.type = type.isEmpty ? "event" : type
@@ -45,6 +52,7 @@ struct CalendarSchedule: Codable, Equatable, Identifiable {
         self.caption = caption
         self.subtitle = subtitle
         self.script = script
+        self.notifyMinutes = notifyMinutes
     }
 
     /// 開始時刻が存在し、カレンダー上で有効な日時なら返す。
@@ -57,21 +65,37 @@ struct CalendarSchedule: Codable, Equatable, Identifiable {
             month: month,
             day: day,
             hour: startHour,
-            minute: startMinute
+            minute: startMinute,
+            second: startSecond ?? 0
         ))
+    }
+
+    func replacingID(_ newID: UUID) -> Self {
+        var copy = self
+        copy.id = newID
+        return copy
+    }
+
+    func reminderStart(calendar: Calendar) -> Date? {
+        if startHour == nil && startMinute == nil {
+            return calendar.date(from: DateComponents(year: year, month: month, day: day))
+        }
+        return startDate(calendar: calendar)
     }
 
     /// 終了時刻がそろっていて有効なら返す。
     func endDate(calendar: Calendar = .current) -> Date? {
         guard let endHour, let endMinute else { return nil }
         guard (0...23).contains(endHour), (0...59).contains(endMinute) else { return nil }
+        let end = endDay.flatMap { ScheduleAddCommand.components($0, calendar: calendar) }
         return calendar.date(from: DateComponents(
             calendar: calendar,
-            year: year,
-            month: month,
-            day: day,
+            year: end?.year ?? year,
+            month: end?.month ?? month,
+            day: end?.day ?? day,
             hour: endHour,
-            minute: endMinute
+            minute: endMinute,
+            second: endSecond ?? 0
         ))
     }
 
@@ -226,6 +250,14 @@ final class CalendarScheduleStore {
             .appendingPathComponent(Self.defaultFilename, isDirectory: false)
     }
 
+    /// The script never controls a path. Keep guest entries out of both
+    /// user data and SCHEDULE/1.0 replacements, including on UID collisions.
+    func ghostStore() throws -> CalendarScheduleStore {
+        let url = try fileURL()
+        let peer = url.deletingLastPathComponent().appendingPathComponent("ghost-" + url.lastPathComponent)
+        return CalendarScheduleStore(fileManager: fileManager, fileURL: peer)
+    }
+
     func load() throws -> [CalendarSchedule] {
         lock.lock()
         defer { lock.unlock() }
@@ -282,12 +314,65 @@ final class CalendarScheduleEmitter {
     private let store: CalendarScheduleStore
     private let stateLock = NSLock()
     private var schedules: [CalendarSchedule] = []
-    private var firedFiveMinuteKeys: Set<String> = []
+    private var firedReminderKeys: Set<String> = []
     private var timer: DispatchSourceTimer?
     private var handler: ((ShioriEvent) -> Void)?
 
-    init(store: CalendarScheduleStore = CalendarScheduleStore()) {
+    private let defaults: UserDefaults
+    private let updateLock = NSLock()
+
+    init(store: CalendarScheduleStore = CalendarScheduleStore(), defaults: UserDefaults = .standard) {
         self.store = store
+        self.defaults = defaults
+    }
+
+    func addGhostSchedule(_ params: [String], security: ShioriSecurityContext) -> ScheduleAddCommand.Result {
+        let command = ScheduleAddCommand(params)
+        guard security == .local else { return command.failure("notauthorized") }
+        guard var schedule = command.schedule(), let uid = schedule.ghostUID else { return command.failure("invalid") }
+        updateLock.lock()
+        defer { updateLock.unlock() }
+        do {
+            let guest = try store.ghostStore()
+            var entries = try guest.load()
+            if let i = entries.firstIndex(where: { $0.ghostUID == uid }) {
+                schedule = schedule.replacingID(entries[i].id)
+                entries[i] = schedule
+            } else {
+                entries.append(schedule)
+            }
+            try guest.replace(entries)
+            stateLock.lock()
+            schedules.removeAll { $0.ghostUID == uid }
+            schedules.append(schedule)
+            stateLock.unlock()
+            return command.success(uid)
+        } catch {
+            return command.failure("save")
+        }
+    }
+
+    private func install(_ loaded: [CalendarSchedule]) {
+        stateLock.lock()
+        schedules = loaded
+        let validKeys = Set(loaded.map { scheduleKey($0) })
+        firedReminderKeys.formIntersection(validKeys)
+        stateLock.unlock()
+    }
+
+    private func loadGuestSchedules() -> [CalendarSchedule] {
+        // A damaged guest calendar must not disable the user's own reminders.
+        (try? store.ghostStore().load()) ?? []
+    }
+
+    private func reloadSchedules(replacing sensor: [CalendarSchedule]? = nil) throws -> [CalendarSchedule] {
+        updateLock.lock()
+        defer { updateLock.unlock() }
+        if let sensor { try store.replace(sensor) }
+        let primary = try sensor ?? store.load()
+        let loaded = primary + loadGuestSchedules()
+        install(loaded)
+        return loaded
     }
 
     func setHandler(_ handler: ((ShioriEvent) -> Void)?) {
@@ -315,7 +400,7 @@ final class CalendarScheduleEmitter {
         let timer = self.timer
         self.timer = nil
         self.schedules.removeAll()
-        self.firedFiveMinuteKeys.removeAll()
+        self.firedReminderKeys.removeAll()
         stateLock.unlock()
         timer?.cancel()
     }
@@ -331,12 +416,7 @@ final class CalendarScheduleEmitter {
         }
 
         do {
-            let loaded = try store.load()
-            stateLock.lock()
-            schedules = loaded
-            let validKeys = Set(loaded.map { scheduleKey($0) })
-            firedFiveMinuteKeys = firedFiveMinuteKeys.intersection(validKeys)
-            stateLock.unlock()
+            let loaded = try reloadSchedules()
             if emitEvents {
                 emit(ShioriEvent(id: .OnSchedulesenseComplete, refs: [
                     "sensorName": sensorName,
@@ -366,11 +446,7 @@ final class CalendarScheduleEmitter {
         }
         do {
             let parsed = try CalendarScheduleParser.parse(data: data)
-            try store.replace(parsed.schedules)
-            stateLock.lock()
-            schedules = parsed.schedules
-            firedFiveMinuteKeys.removeAll()
-            stateLock.unlock()
+            _ = try reloadSchedules(replacing: parsed.schedules)
             if emitEvents {
                 emit(ShioriEvent(id: .OnSchedulesenseComplete, refs: [
                     "sensorName": sensorName,
@@ -491,15 +567,24 @@ final class CalendarScheduleEmitter {
 
     /// テストとカレンダー画面から同じ時刻判定を実行できる入口。
     func emitDueEvents(now: Date, calendar: Calendar = .current) {
+        let minutes = AdvancedSettings.load(from: defaults).minutes
+        let today = calendar.startOfDay(for: now)
+        guard let afterTomorrow = calendar.date(byAdding: .day, value: 2, to: today) else { return }
         stateLock.lock()
         let due = schedules.filter { schedule in
-            guard let start = schedule.startDate(calendar: calendar) else { return false }
-            let reminder = start.addingTimeInterval(-5 * 60)
-            guard now >= reminder, now < start else { return false }
-            return !firedFiveMinuteKeys.contains(scheduleKey(schedule, calendar: calendar))
+            guard schedule.details?["status"] != "CANCELLED",
+                  let start = schedule.reminderStart(calendar: calendar),
+                  start >= today, start < afterTomorrow else { return false }
+            let lead = schedule.notifyMinutes.flatMap { AdvancedSettings.minuteRange.contains($0) ? $0 : nil } ?? minutes
+            let reminder = start.addingTimeInterval(-TimeInterval(lead * 60))
+            // Preserve catch-up until start for positive lead times. With 0
+            // minutes the timer may first tick just after the start itself.
+            let cutoff = lead == 0 ? start.addingTimeInterval(60) : start
+            guard now >= reminder, now < cutoff else { return false }
+            return !firedReminderKeys.contains(scheduleKey(schedule, calendar: calendar))
         }
         for schedule in due {
-            firedFiveMinuteKeys.insert(scheduleKey(schedule, calendar: calendar))
+            firedReminderKeys.insert(scheduleKey(schedule, calendar: calendar))
         }
         stateLock.unlock()
 
@@ -516,7 +601,7 @@ final class CalendarScheduleEmitter {
     }
 
     private func scheduleKey(_ schedule: CalendarSchedule, calendar: Calendar = .current) -> String {
-        let date = schedule.startDate(calendar: calendar)?.timeIntervalSince1970 ?? 0
+        let date = schedule.reminderStart(calendar: calendar)?.timeIntervalSince1970 ?? 0
         return "\(schedule.id.uuidString)|\(date)"
     }
 

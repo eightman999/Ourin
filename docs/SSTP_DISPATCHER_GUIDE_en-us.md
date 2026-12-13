@@ -15,6 +15,25 @@ Supported methods:
 
 Unsupported methods return `400`.
 
+## Selecting a ghost by UUID in the development build
+
+Set the `EXECUTE` header `Command` to `GetGhostUUIDList`, `GetShellUUIDList` or `GetBalloonUUIDList`. The results follow the order of the corresponding name list. The shell list belongs to the selected ghost. A ghost must be running to receive a request, even if it appears in the installed list.
+
+This example asks the version of Lost You Somewhere we tested for its current shell name. End each line with CRLF and include a final blank line.
+
+```text
+EXECUTE SSTP/1.4
+Sender: OurinExample
+Charset: UTF-8
+ReceiverGhostUUID: m4n64KPs99B4GodmLythlw==
+Command: GetShellName
+
+```
+
+Ourin checks `ReceiverGhostHWnd`, `ReceiverGhostUUID` and `ReceiverGhostName` in that order and stops at the first match. A UUID alone returns `404` if no running ghost matches. Both `ReceiverGhostName` and `IfGhost` also accept UUIDs. When several ghosts share a UUID, Ourin prefers visible ghosts and selects the one started first.
+
+Ghosts, shells, balloons and plugins share the [UKADOC UUID algorithm](https://ukatech.shillest.net/ukadoc-spec/list_propertysystem.html#uuid). Preserve the exact case and the trailing `==`. A UUID identifies the target. It cannot authorize a DLL or authenticate a sender.
+
 ## Dispatch flow
 
 Primary entry:

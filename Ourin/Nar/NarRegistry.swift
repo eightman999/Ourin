@@ -14,6 +14,53 @@ class NarRegistry {
     static let shared = NarRegistry()
 
     private let fileManager = FileManager.default
+    private let installLock = NSLock()
+    private var recentInstallations: [String: URL] = [:]
+
+    /// SSP's lastinstalled is process-local. Store the actual destinations so
+    /// that a shell for another ghost cannot select a namesake in this one.
+    func recordInstallation(_ objects: [NarInstalledObject]) {
+        installLock.withLock {
+            for object in objects where ["ghost", "balloon", "shell", "plugin"].contains(object.identifier) {
+                recentInstallations[object.identifier] = URL(fileURLWithPath: object.path, isDirectory: true)
+            }
+        }
+    }
+
+    func lastInstalled(_ type: String) -> URL? {
+        installLock.withLock { recentInstallations[type] }
+    }
+
+    /// Look up directory names first, then display names and finally UUID.
+    /// Resolve everything against the inventory, never as a user-supplied path.
+    func ghost(matching name: String) -> NarPackageItem? {
+        let identifier = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identifier.isEmpty else { return nil }
+        let items = installedItems(ofType: "ghost").sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        if identifier.caseInsensitiveCompare("lastinstalled") == .orderedSame {
+            guard let latest = lastInstalled("ghost") else { return nil }
+            return items.first { UkagakaPackageIdentity.samePath($0.path.path, latest.path) }
+        }
+        if let exact = items.first(where: { $0.name == identifier }) { return exact }
+        if let folder = items.first(where: { $0.name.caseInsensitiveCompare(identifier) == .orderedSame }) {
+            return folder
+        }
+        let checkUUID = UkagakaPackageIdentity.isUUID(identifier)
+        var uuidMatch: NarPackageItem?
+        for item in items {
+            let url = item.path.appendingPathComponent("ghost/master/descript.txt")
+            guard let descriptor = LegacyDescriptor.readDictionary(from: url) else { continue }
+            if ["name", "sakura.name"].contains(where: {
+                descriptor[$0]?.caseInsensitiveCompare(identifier) == .orderedSame
+            }) { return item }
+            if checkUUID, uuidMatch == nil, UkagakaPackageIdentity(descriptor: descriptor).uuid == identifier {
+                uuidMatch = item
+            }
+        }
+        return uuidMatch
+    }
 
     /// Returns the base directory where NAR packages are installed.
     /// - Throws: An error if the base directory cannot be determined.

@@ -47,6 +47,7 @@ struct PluginBrowserView: View {
         .padding()
         .frame(minWidth: 620, minHeight: 440)
         .onAppear { refreshInstalled(); Task { await loadCatalog() } }
+        .onReceive(NotificationCenter.default.publisher(for: .ourinPluginsDidReload)) { _ in refreshInstalled() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshInstalled()
         }

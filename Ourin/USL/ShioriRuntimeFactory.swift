@@ -44,6 +44,9 @@ struct ShioriRuntimeFactory {
             return RishuProxyAdapter()
         case .native:
             return NativeShioriRuntime()
+        case .windowsDLL:
+            // A filename alone never grants permission to launch a PE.
+            return nil
         }
     }
 
@@ -85,6 +88,17 @@ struct ShioriRuntimeFactory {
         case .unavailableSelection, .ambiguous:
             return nil
         case .noMatch:
+            if let configuration = WindowsDLLConfiguration.current {
+                // A known engine (including a renamed YAYA) keeps its normal route
+                // unless the launcher explicitly prefers this exact Windows DLL.
+                let known = kind(for: context.moduleName) != .native || context.dictionaryBase != nil
+                    || BundledShioriEngine.resolveModuleURL(moduleName: context.moduleName,
+                        ghostURL: context.ghostURL, ghostRoot: context.ghostRoot) != nil
+                if let module = configuration.resolve(context.moduleName, in: context.ghostRoot,
+                                                       role: .shiori, onlyIfPreferred: known) {
+                    return WindowsShioriRuntime(module: module)
+                }
+            }
             return makeDefaultRuntime(context: context)
         }
     }

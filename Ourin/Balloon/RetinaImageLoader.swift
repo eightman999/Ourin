@@ -11,6 +11,40 @@ import AppKit
 /// 返す `NSImage.size` は常に**論理ポイント**（= 1x ピクセル相当）に揃えるため、
 /// ウィンドウサイズ（`NSImage.size` を使用）は Retina でもズレない。
 enum RetinaImageLoader {
+    /// An RGB-only Ukagaka image uses its own top-left pixel as the transparent
+    /// key. Keep explicit alpha (including PNG tRNS) and Retina sizes intact.
+    static func applyingLegacyTransparency(to image: NSImage) -> NSImage {
+        let result = NSImage(size: image.size)
+        var changed = false
+        for rep in image.representations {
+            guard let bitmap = rep as? NSBitmapImageRep, !bitmap.hasAlpha,
+                  let source = bitmap.cgImage, let keyed = keyTopLeft(source) else {
+                result.addRepresentation(rep)
+                continue
+            }
+            let output = NSBitmapImageRep(cgImage: keyed)
+            output.size = rep.size
+            result.addRepresentation(output)
+            changed = true
+        }
+        return changed ? result : image
+    }
+
+    private static func keyTopLeft(_ source: CGImage) -> CGImage? {
+        let width = source.width, height = source.height
+        guard width > 0, height > 0, width <= 32_000_000 / height,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                                          | CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = data.assumingMemoryBound(to: UInt32.self)
+        let key = pixels[0]
+        for i in 0..<(width * height) where pixels[i] == key { pixels[i] = 0 }
+        return context.makeImage()
+    }
+
     /// ファイル URL から画像を読み込み、`@2x`/`@3x` バリアントがあれば高解像度 rep として付与する。
     static func image(contentsOf url: URL) -> NSImage? {
         let fm = FileManager.default

@@ -30,6 +30,7 @@ ukadoc（`/manual/list_sakura_script.html`）と `GhostManager` の現行ラン�
    - `\![close,inputbox|communicatebox|dialog|teachbox,...]`  
    - ステータス: **本アップデートで実装済み**（ランタイムルーティングを追加し、既存のダイアログイベントパスを再利用）
    - 拡張: `\![open,ghostexplorer|shellexplorer|balloonexplorer|headlinesensorexplorer|pluginexplorer|rateofusegraph|calendar|messenger|surfacetest|aigraph]`
+   - `\![open,ghostexplorer]` はゴースト一覧を開きます。ハートボタンでお気に入りを登録し、「♥ のみ」で絞り込みます。名前付きの指定は対象フォルダを Finder で開きます。
 
 9. **プラグインイベント系（高）**  
    - `\![raiseplugin|notifyplugin,plugin,event,...]`  
@@ -349,7 +350,7 @@ H\f[sub,1]2\f[sub,0]O + O\f[sub,1]2\f[sub,0] → H\f[sub,1]2\f[sub,0]O\f[sub,1]2
 | `\5` | 他のキャラクターに近づく | `Moving...\5Done` |
 | `\![move,args...]` | 指定位置へ移動（下記参照） | 移動セクション参照 |
 | `\![moveasync,args...]` | 非同期で移動 | 移動セクション参照 |
-| `\![moveasync,cancel]` | 非同期移動をキャンセル | `\![moveasync,cancel]` |
+| `\![moveasync,cancel]` | 移動を中断。スコープ番号を指定可能 | `\![moveasync,cancel,0]` |
 
 ### move コマンドのパラメータ
 
@@ -362,14 +363,30 @@ H\f[sub,1]2\f[sub,0]O + O\f[sub,1]2\f[sub,0] → H\f[sub,1]2\f[sub,0]O\f[sub,1]2
 - `--base=ref`: 基準点（screen, primaryscreen, ID, ghost/ID, me, global）
 - `--base-offset=pos`: 基準点のアンカー（left.top, right.bottom, center.center など）
 - `--move-offset=pos`: 揃えるキャラクターのアンカー
-- `--option=opt`: オプション（ignore-sticky-window）
+- `--ease=in|out|inout` で加速・減速・両方を指定します。
+- `--event=ID` または `--async=ID` で、完了・中断時に `OnMoveComplete` を送ります。ID が `On` で始まる場合はそれがイベント名になります。
+- `--option=ignore-sticky-window` は連動する窓を動かしません。`--option=force-overlap-events` は移動元に限って移動中の見切れ・重なり通知を有効にします。両方のオプションを併記できます。
 
-旧式の位置指定（`x,y,time,method,scope`）も受け付け、`x` または `y` に `fix` を指定した軸は現在位置を維持します。`moveasync` はキュー投入前と移動中のどちらも `\![moveasync,cancel]` で停止できます。`--wait` は時間付き移動の完了待ちを再生キューへ追加します。
+`move` は完了を待ち、イベントを指定した場合は NOTIFY で送ります。`moveasync` は並行して進み、指定したイベントを GET で送ります。Reference0〜7 は順に ID、スコープ、`complete` または `canceled`、左端、上端、残りの X、残りの Y、経過ミリ秒です。同じスコープの新しい移動は前の移動を中断します。
+
+旧式の位置指定（`x,y,time,method,scope`）も受け付け、`x` または `y` に `fix` を指定した軸は現在位置を維持します。Ourin の入力範囲は各軸 ±8,388,608、時間 0〜3,600,000 ミリ秒、スコープ 0〜2,147,483,647 です。
 
 **例:**
 ```
 \![move,--X=80,--Y=-400,--time=2500,--base=screen,--base-offset=left.bottom,--move-offset=left.top]
+\![moveasync,--X=100,--base=me,--time=500,--ease=inout,--event=walk,--option=force-overlap-events]
 ```
+
+## キーボードからのゲームパッド入力
+
+| コマンド | 動作 |
+|---|---|
+| `\![gamepad,keyassign,w,A]` | W キーを仮想パッド 4 の A ボタンに割り当てます。 |
+| `\![gamepad,keyassign,left,LeftStickX-]` | 左矢印を左スティックの X 軸負方向に割り当てます。 |
+| `\![gamepad,keyunassign,w]` | W キーの割り当てを外します。 |
+| `\![gamepad,keyclear]` | そのゴーストの割り当てをすべて外します。 |
+
+割り当てはゴーストごとに保持します。ローカルの `OnInitialize` の `ValueNotify` でも指定できます。ゴーストの窓に届いたキーを使い、割り当てたゴーストには同じキーの `OnKeyPress` や早送りを重ねません。入力イベントの末尾にキーボードでは `keyboard`、実パッドでは `xinput` が入ります。
 
 ## 着せ替え／バインドコマンド
 

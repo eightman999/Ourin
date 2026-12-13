@@ -86,7 +86,11 @@ def main():
         project.write_text(project.read_text().replace('<ItemGroup>','<ItemGroup><Compile Remove="source/**/*.cs"/>',1))
         shutil.copyfile(HERE/'locks'/('packages.'+args.runtime+'.lock.json' if args.self_contained else 'packages.lock.json'),work/'packages.lock.json')
         config=work/'NuGet.Config';config.write_text('<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>')
-        runtime_args=['--runtime',args.runtime,'-p:SelfContained=true','-p:RuntimeFrameworkVersion=10.0.12'] if args.self_contained else []
+        if args.self_contained:
+            # Restore must use just the target RID. Inferring the SDK host's
+            # RID as well breaks a locked cross-architecture restore (NU1004).
+            env['RuntimeIdentifier'] = args.runtime
+        runtime_args=['--runtime',args.runtime,'-p:SelfContained=true','-p:RuntimeFrameworkVersion=10.0.16'] if args.self_contained else []
         subprocess.run([args.dotnet,'restore',str(project),'--locked-mode','--configfile',str(config)]+runtime_args,cwd=work,env=env,check=True,timeout=300)
         subprocess.run([args.dotnet,'publish',str(project),'-c','Release','--no-restore','--self-contained',str(args.self_contained).lower(),'-o',str(output)]+runtime_args,cwd=work,env=env,check=True,timeout=300)
         shutil.copytree(args.nuget_cache.resolve()/'ironpython.stdlib/3.4.2/content/lib',output/'Lib',dirs_exist_ok=True)
@@ -106,7 +110,7 @@ def main():
             if hashlib.sha256(license_file.read_bytes()).hexdigest()!=item['sha256']: raise ValueError('license hash mismatch')
             shutil.copyfile(license_file,notices/license_file.name)
         (output/'LOCAL_BUILD_ONLY.txt').write_text('Pinned Kanahebi upstream has no project LICENSE. Locally generated engine plug-in only; no public redistribution permission is established. Dependency notices are separate.\n')
-        (output/'BUILD.json').write_text(json.dumps({'sdk':version,'framework':pin['target_framework'],'module_main_sha256':hashlib.sha256((work/'ModuleMain.cs').read_bytes()).hexdigest(),'self_contained':args.self_contained,'runtime':args.runtime if args.self_contained else None,'runtime_version':'10.0.12' if args.self_contained else None},indent=2)+'\n')
+        (output/'BUILD.json').write_text(json.dumps({'sdk':version,'framework':pin['target_framework'],'module_main_sha256':hashlib.sha256((work/'ModuleMain.cs').read_bytes()).hexdigest(),'self_contained':args.self_contained,'runtime':args.runtime if args.self_contained else None,'runtime_version':'10.0.16' if args.self_contained else None},indent=2)+'\n')
     print('Built optional local real IronPython Kanahebi host: '+str(output/'KanahebiHost.dll'))
 
 if __name__=='__main__': main()

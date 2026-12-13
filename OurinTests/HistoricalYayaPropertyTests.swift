@@ -23,6 +23,44 @@ struct HistoricalYayaPropertyTests {
         }
     }
 
+    @Test func arraySearchExpandsTheItemsAfterTheKey() throws {
+        try check([
+            Example(body: "ASEARCH('b', ('a', 'b', 'b'))", expected: "1"),
+            Example(body: "ASEARCH('b', 'a', ('c', 'b'))", expected: "2"),
+            Example(body: "ASEARCH(('b', 'a', 'b', 'c'))", expected: "1"),
+            Example(body: "ASEARCH('b', IARRAY())", expected: "-1"),
+            Example(body: "_hits = ASEARCHEX('b', ('a', 'b'), 'c', 'b')\nARRAYSIZE(_hits) + ':' + _hits[0] + ':' + _hits[1]", expected: "2:1:3"),
+            Example(body: "_hits = ASEARCHEX('x', ('a', 'b'))\nARRAYSIZE(_hits)", expected: "0"),
+            // Explicit array-first calls used by older Ourin dictionaries.
+            Example(body: "ASEARCH(('a', 'b', 'b'), 'b')", expected: "1"),
+            Example(body: "ASEARCHEX(('a', 'b', 'b'), 'b', 2)", expected: "2")
+        ])
+    }
+
+    @Test func byteCountsUseYayaCharsetIdsAndDefaultToShiftJIS() throws {
+        let longText = String(repeating: "桜", count: 300)
+        try check([
+            Example(body: "GETSTRBYTES('A桜ｶﾅ')", expected: "5"),
+            Example(body: "GETSTRBYTES('A桜ｶﾅ', 'UTF-8')", expected: "10"),
+            Example(body: "GETSTRBYTES('😀A桜', 0)", expected: "4"),
+            Example(body: "GETSTRBYTES('桜', CHARSETTEXTTOID('utf_8'))", expected: "3"),
+            Example(body: "GETSTRBYTES(('桜', 1))", expected: "3"),
+            Example(body: "GETSTRBYTES('桜', 'EUC-JP')", expected: "2"),
+            Example(body: "GETSTRBYTES('桜', 6)", expected: "8"),
+            Example(body: "GETSTRBYTES('ｶﾅ', 6)", expected: "4"),
+            Example(body: "GETSTRBYTES('日ｶﾅ本', 'ISO-2022-JP')", expected: "14"),
+            Example(body: "GETSTRBYTES('\(longText)')", expected: "600"),
+            Example(body: "GETSTRBYTES('桜', 125)", expected: "0"),
+            Example(body: "GETSTRBYTES('桜', 'unsupported')", expected: "0"),
+            Example(body: "CHARSETTEXTTOID('windows-31j')", expected: "0"),
+            Example(body: "CHARSETTEXTTOID('UTF-8')", expected: "1"),
+            Example(body: "CHARSETTEXTTOID('unsupported')", expected: "-1"),
+            Example(body: "CHARSETIDTOTEXT(0)", expected: "Shift_JIS"),
+            Example(body: "CHARSETIDTOTEXT(1)", expected: "UTF-8"),
+            Example(body: "CHARSETIDTOTEXT(65001)", expected: "UTF-8")
+        ])
+    }
+
     // Fixes: 0e56812, 555c2cc, 2cf920b (line continuation).
     @Test func literalAndContinuedStringsRoundTrip() throws {
         let atoms = ["a", "'", "\"", "\\", "鈴", "🙂"]

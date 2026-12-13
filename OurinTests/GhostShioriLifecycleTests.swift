@@ -6,6 +6,34 @@ import Testing
 struct GhostShioriLifecycleTests {
     @MainActor
     @Test
+    func startupReportsSharedBalloonBeforeBootWithoutAChangeScript() async throws {
+        let base = try TestGhostFixture.makeRoot("ourin-startup-balloon")
+        let previous = OurinPaths.testBaseOverride
+        OurinPaths.testBaseOverride = base
+        defer {
+            OurinPaths.testBaseOverride = previous
+            try? FileManager.default.removeItem(at: base)
+        }
+        let root = base.appendingPathComponent("ghost/startup-balloon")
+        let master = try writeFixture(in: root)
+        let descriptor = master.appendingPathComponent("descript.txt")
+        let text = try String(contentsOf: descriptor, encoding: .utf8)
+        try (text + "default.balloon.path,StartupRadio\n").write(to: descriptor, atomically: true, encoding: .utf8)
+        let shared = base.appendingPathComponent("balloon/StartupRadio")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try "charset,UTF-8\nname,Startup Radio\n".write(
+            to: shared.appendingPathComponent("descript.txt"), atomically: true, encoding: .utf8)
+        let manager = GhostManager(ghostURL: root)
+        defer { manager.shutdown() }
+        let boot = try await start(manager)
+        #expect(manager.balloonConfig?.name == "Startup Radio")
+        #expect(try trace(in: master) == [
+            "load", "NOTIFY|OnInitialize|", "NOTIFY|OnNotifyBalloonInfo|Startup Radio", bootLine(boot)
+        ])
+    }
+
+    @MainActor
+    @Test
     func initializationTargetsOneRuntimeBeforeBootAndDistinguishesCacheFromReload() async throws {
         let root = try TestGhostFixture.makeRoot("ourin-shiori-lifecycle")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -128,6 +156,10 @@ struct GhostShioriLifecycleTests {
                 esac
               done
               case "$id" in
+                OnNotifyBalloonInfo)
+                  if [ "$reference" = 'Startup Radio' ]; then
+                    printf '%s|%s|%s\n' "$method" "$id" "$reference" >> lifecycle.trace
+                  fi ;;
                 OnInitialize|OnDestroy|OnBoot|OnFirstBoot|OnCacheSuspend|OnCacheRestore)
                   printf '%s|%s|%s\n' "$method" "$id" "$reference" >> lifecycle.trace ;;
               esac

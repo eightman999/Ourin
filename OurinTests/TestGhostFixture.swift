@@ -19,6 +19,57 @@ enum TestGhostFixture {
         return shell
     }
 
+    /// AppKit's mouseEvent initializer defaults to button 0 even for otherMouseDown.
+    /// Round-trip via the attached CGEvent to retain the test window and supply
+    /// the real button/wheel fields. Never post events to the system.
+    @MainActor
+    static func pointerEvent(in window: NSWindow, at point: NSPoint, timestamp: TimeInterval,
+                             type: NSEvent.EventType, button: Int = 2, wheel: Int = 0) -> NSEvent? {
+        guard let height = window.contentView?.bounds.height,
+              let base = NSEvent.mouseEvent(with: type == .scrollWheel ? .mouseMoved : type,
+                                            location: point, modifierFlags: [], timestamp: timestamp,
+                                            windowNumber: window.windowNumber, context: nil,
+                                            eventNumber: 1, clickCount: 1, pressure: 0.7),
+              let cg = base.cgEvent?.copy() else { return nil }
+        // Ordered windows receive screen coordinates in Quartz's top-left
+        // coordinate space. Offscreen fixture windows keep a local origin.
+        if window.isVisible, let primary = NSScreen.screens.first {
+            let screen = window.convertPoint(toScreen: point)
+            cg.location = NSPoint(x: screen.x, y: primary.frame.maxY - screen.y)
+        } else {
+            cg.location = NSPoint(x: point.x, y: height - point.y)
+        }
+        if type == .scrollWheel {
+            cg.type = .scrollWheel
+            cg.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: Int64(wheel))
+            cg.setIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Int64(wheel) << 16)
+        } else {
+            cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+        }
+        guard let event = NSEvent(cgEvent: cg), event.window === window else { return nil }
+        let actual = event.locationInWindow
+        if actual == point { return event }
+
+        // WindowServer can scale as well as translate an ordered window.
+        // Measure both axes without posting events, then invert its current
+        // transform. All copies keep the original target and button fields.
+        func shifted(_ dx: CGFloat, _ dy: CGFloat) -> NSEvent? {
+            guard let copy = cg.copy() else { return nil }
+            copy.location = CGPoint(x: cg.location.x + dx, y: cg.location.y + dy)
+            guard let result = NSEvent(cgEvent: copy), result.window === window else { return nil }
+            return result
+        }
+        let step: CGFloat = 32
+        guard let x = shifted(step, 0)?.locationInWindow, let y = shifted(0, step)?.locationInWindow else { return nil }
+        let toLocal = CGAffineTransform(a: (x.x - actual.x) / step, b: (x.y - actual.y) / step,
+                                        c: (y.x - actual.x) / step, d: (y.y - actual.y) / step,
+                                        tx: actual.x, ty: actual.y)
+        guard abs(toLocal.a * toLocal.d - toLocal.b * toLocal.c) > 1e-9 else { return nil }
+        let delta = point.applying(toLocal.inverted())
+        guard delta.x.isFinite, delta.y.isFinite else { return nil }
+        return shifted(delta.x, delta.y)
+    }
+
     /// `pixel(x, y)` で塗った PNG を書く（y は上から数える）。alpha 無しなら RGB で書く。
     static func writePNG(
         to url: URL, width: Int, height: Int, hasAlpha: Bool = false,

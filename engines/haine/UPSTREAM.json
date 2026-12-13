@@ -1,0 +1,14 @@
+{
+  "haine": {
+    "version": "1.5.3",
+    "source": "https://codeload.github.com/apxxxxxxe/Haine/tar.gz/20c204d7f4cf3ea988a9fbe34663f2ab320bc94d",
+    "sha256": "f31e4b75d0eb4656cdb5d5c0bb65d5a74328f36b0c59517596c7700134e460de",
+    "dll_sha256": "649aa59980327c35e671a9dd19e28b04cda41b1e8525dccd7f0963c2f4d53c1a",
+    "nar_sha256": "1d3dfc305411539b226196376466db1114db27609c0658d17d293bfab7e74b2f"
+  },
+  "shiorust": {
+    "source": "https://codeload.github.com/Narazaka/shiorust/tar.gz/5ad85b07c0b55012c182efdac2a8724c13c6d0fe",
+    "sha256": "0d736ef75056f12c827461d599e8d5bdf3a336c28624298997f10cfaf6837608"
+  },
+  "macos_lock_sha256": "dfd64158de2cb3b65952267e9e1309856e95200bccf2c658bdbac207c9212606"
+}

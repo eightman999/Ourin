@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Represents a ghost entry used for property values.
 public struct Ghost {
@@ -41,6 +41,8 @@ public struct Ghost {
         self.shioriVars = shioriVars
     }
 
+    var packageIdentity: UkagakaPackageIdentity? { PropertyAccess.identity(at: path, ghost: true) }
+
     /// Initialize from a GhostConfiguration.
     public init(from config: GhostConfiguration, path: String, username: String? = nil) {
         self.name = config.name
@@ -64,12 +66,14 @@ public struct Ghost {
 public struct Shell {
     public let name: String
     public let path: String
+    public let homeurl: String
     public var menu: String // "hidden" or ""
 
-    public init(name: String, path: String, menu: String = "") {
+    public init(name: String, path: String, menu: String = "", homeurl: String = "") {
         self.name = name
         self.path = path
         self.menu = menu
+        self.homeurl = homeurl
     }
 }
 
@@ -83,7 +87,8 @@ final class GhostPropertyProvider: PropertyProvider {
     }
 
     private let mode: Mode
-    private let ghosts: [Ghost]
+    private let inventoryLock = NSLock()
+    private var ghosts: [Ghost]
     private var activeIndices: [Int]
     private var shells: [Shell]
     private var currentShellIndex: Int
@@ -124,11 +129,27 @@ final class GhostPropertyProvider: PropertyProvider {
     /// - Returns: 一覧に見つかって更新したか
     @discardableResult
     func setActiveGhost(path: String) -> Bool {
+        inventoryLock.lock()
+        defer { inventoryLock.unlock() }
         let normalize = { (p: String) in URL(fileURLWithPath: p).standardizedFileURL.resolvingSymlinksInPath().path }
         let target = normalize(path)
         guard let index = ghosts.firstIndex(where: { normalize($0.path) == target }) else { return false }
         activeIndices = [index]
         return true
+    }
+
+    func updateRunningGhosts(paths: [String], installed: [Ghost]?) {
+        inventoryLock.withLock {
+            if let installed { ghosts = installed }
+            var seen = Set<Int>()
+            activeIndices = paths.compactMap { path in
+                let target = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+                guard let index = ghosts.firstIndex(where: {
+                    UkagakaPackageIdentity.samePath(URL(fileURLWithPath: $0.path, isDirectory: true).standardizedFileURL.path, target)
+                }), seen.insert(index).inserted else { return nil }
+                return index
+            }
+        }
     }
 
     init(mode: Mode, ghosts: [Ghost], activeIndices: [Int],
@@ -172,9 +193,9 @@ final class GhostPropertyProvider: PropertyProvider {
     func get(key: String) -> String? {
         switch mode {
         case .ghostlist:
-            return ghostlist(key: key)
+            return inventoryLock.withLock { ghostlist(key: key) }
         case .activeghostlist:
-            return activeghostlist(key: key)
+            return inventoryLock.withLock { activeghostlist(key: key) }
         case .currentghost:
             return currentghost(key: key)
         }
@@ -254,6 +275,10 @@ final class GhostPropertyProvider: PropertyProvider {
             return String(ghosts.count)
         }
 
+        if key.hasPrefix("current."), let index = activeIndices.first, ghosts.indices.contains(index) {
+            return getGhostProperty(ghosts[index], prop: String(key.dropFirst("current.".count)), index: index)
+        }
+
         // ghostlist(name/sakuraname/path).property
         if let (identifier, prop) = PropertyAccess.named(key) {
             if let g = findGhost(by: identifier) {
@@ -277,9 +302,13 @@ final class GhostPropertyProvider: PropertyProvider {
             return String(activeIndices.count)
         }
 
+        if key.hasPrefix("current."), let index = activeIndices.first, ghosts.indices.contains(index) {
+            return getGhostProperty(ghosts[index], prop: String(key.dropFirst("current.".count)), index: 0)
+        }
+
         // activeghostlist(name/sakuraname/path).property
         if let (identifier, prop) = PropertyAccess.named(key) {
-            if let g = findActiveGhost(by: identifier) {
+            if let g = findGhost(by: identifier, activeOnly: true) {
                 let idx = activeIndices.firstIndex { ghosts.indices.contains($0) && ghosts[$0].name == g.name && ghosts[$0].path == g.path }
                 return getGhostProperty(g, prop: prop, index: idx)
             }
@@ -287,7 +316,7 @@ final class GhostPropertyProvider: PropertyProvider {
 
         // activeghostlist.index(n).property
         if let (index, prop) = PropertyAccess.indexed(key) {
-            guard activeIndices.indices.contains(index) else { return nil }
+            guard activeIndices.indices.contains(index), ghosts.indices.contains(activeIndices[index]) else { return nil }
             return getGhostProperty(ghosts[activeIndices[index]], prop: prop, index: index)
         }
 
@@ -300,10 +329,13 @@ final class GhostPropertyProvider: PropertyProvider {
             return ShioriStatusStore.shared.currentStatus
         }
 
-        guard let idx = activeIndices.first, ghosts.indices.contains(idx) else {
-            return nil
+        // Live scope providers can call back to AppKit. Release the catalogue
+        // lock before accessing them.
+        let current: (Int, Ghost)? = inventoryLock.withLock {
+            guard let idx = activeIndices.first, ghosts.indices.contains(idx) else { return nil }
+            return (idx, ghosts[idx])
         }
-        let g = ghosts[idx]
+        guard let (idx, g) = current else { return nil }
 
         // Simple properties（汎用名・index・shiori.<var>・*.bind.menu を含む）
         if let value = getGhostProperty(g, prop: key, index: idx) {
@@ -312,7 +344,7 @@ final class GhostPropertyProvider: PropertyProvider {
 
         // shelllist properties
         if key.hasPrefix("shelllist") {
-            return handleShelllist(key: key)
+            return handleShelllist(key: key, shells: shells, currentShellIndex: currentShellIndex)
         }
 
         // scope properties
@@ -350,29 +382,47 @@ final class GhostPropertyProvider: PropertyProvider {
     }
 
     // MARK: - Shell handling
-    private func handleShelllist(key: String) -> String? {
+    /// Use one directory snapshot for a complete SSTP list. Looking up each
+    /// index separately rescans every descriptor for every shell on the main thread.
+    static func installedShells(for manager: GhostManager) -> [(directory: URL, shell: Shell, identity: UkagakaPackageIdentity)] {
+        let root = manager.ghostURL.appendingPathComponent("shell", isDirectory: true)
+        let directories = (try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+        )) ?? []
+        let available = directories.filter {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        return available.map { directory in
+            let descriptor = LegacyDescriptor.readDictionary(from: directory.appendingPathComponent("descript.txt")) ?? [:]
+            let shell = Shell(name: descriptor["name"] ?? directory.lastPathComponent,
+                              path: directory.path + "/", menu: descriptor["menu"] ?? "",
+                              homeurl: descriptor["homeurl"] ?? "")
+            return (directory, shell, UkagakaPackageIdentity(descriptor: descriptor))
+        }
+    }
+
+    func shellValue(_ key: String, for manager: GhostManager) -> String? {
+        let installed = Self.installedShells(for: manager)
+        let current = installed.firstIndex { $0.directory.lastPathComponent == manager.activeShellName } ?? -1
+        return handleShelllist(key: key, shells: installed.map(\.shell), currentShellIndex: current)
+    }
+
+    private func handleShelllist(key: String, shells: [Shell], currentShellIndex: Int) -> String? {
         if key == "shelllist.count" {
             return String(shells.count)
         }
 
-        if key == "shelllist.current.name" {
+        if key.hasPrefix("shelllist.current.") {
             guard shells.indices.contains(currentShellIndex) else { return nil }
-            return shells[currentShellIndex].name
-        }
-
-        if key == "shelllist.current.path" {
-            guard shells.indices.contains(currentShellIndex) else { return nil }
-            return shells[currentShellIndex].path
-        }
-
-        if key == "shelllist.current.menu" {
-            guard shells.indices.contains(currentShellIndex) else { return nil }
-            return shells[currentShellIndex].menu
+            let prop = String(key.dropFirst("shelllist.current.".count))
+            if prop == "menu" { return shells[currentShellIndex].menu }
+            return getShellProperty(shells[currentShellIndex], prop: prop)
         }
 
         // shelllist(name/path).property
         if let (identifier, prop) = PropertyAccess.named(key, prefix: "shelllist"),
-           let shell = findShell(by: identifier) {
+           let shell = shells.first(where: { $0.name == identifier || $0.path == identifier ||
+               $0.path.split(separator: "/").last.map(String.init) == identifier }) {
             return getShellProperty(shell, prop: prop)
         }
 
@@ -386,6 +436,18 @@ final class GhostPropertyProvider: PropertyProvider {
     }
 
     // MARK: - Scope handling
+    func scopeValue(_ scope: Int, property: String, for manager: GhostManager) -> String? {
+        if property == "x" || property == "y" {
+            guard let frame = manager.characterWindows[scope]?.frame else { return nil }
+            // SSP positions the surface by its bottom centre in screen space.
+            let height = NSScreen.screens.first?.frame.height ?? frame.maxY
+            let value = property == "x" ? frame.midX : height - frame.minY
+            return Int(exactly: value.rounded()).map(String.init)
+        }
+        if let value = manager.propertyScopeValue(for: scope, property: property) { return value }
+        return scopeData[scope].flatMap { getScopeProperty($0, prop: property) }
+    }
+
     private func handleScope(key: String) -> String? {
         if key == "scope.count" {
             return String(scopeData.count)
@@ -405,6 +467,9 @@ final class GhostPropertyProvider: PropertyProvider {
     /// 汎用プロパティ名を解決する（PROPERTY/1.0M §4.12）。
     /// - Parameter index: `index` プロパティ用のリスト内順位（不明なら nil）。
     private func getGhostProperty(_ ghost: Ghost, prop: String, index: Int? = nil) -> String? {
+        if let field = UkagakaPackageIdentity.Field(rawValue: prop) {
+            return ghost.packageIdentity?.value(for: field)
+        }
         switch prop {
         case "name":
             return ghost.name
@@ -448,11 +513,16 @@ final class GhostPropertyProvider: PropertyProvider {
     }
 
     private func getShellProperty(_ shell: Shell, prop: String) -> String? {
+        if let field = UkagakaPackageIdentity.Field(rawValue: prop) {
+            return PropertyAccess.identity(at: shell.path)?.value(for: field)
+        }
         switch prop {
         case "name":
             return shell.name
         case "path":
             return shell.path
+        case "homeurl":
+            return shell.homeurl
         case "menu":
             return shell.menu.isEmpty ? nil : shell.menu
         default:
@@ -487,24 +557,15 @@ final class GhostPropertyProvider: PropertyProvider {
         }
     }
 
-    private func findGhost(by identifier: String) -> Ghost? {
-        return ghosts.first { g in
-            g.name == identifier || g.sakuraname == identifier || g.path == identifier
-        }
-    }
-
-    private func findActiveGhost(by identifier: String) -> Ghost? {
-        return activeIndices.compactMap { idx in
-            ghosts.indices.contains(idx) ? ghosts[idx] : nil
-        }.first { g in
-            g.name == identifier || g.sakuraname == identifier || g.path == identifier
-        }
-    }
-
-    private func findShell(by identifier: String) -> Shell? {
-        return shells.first { s in
-            s.name == identifier || s.path == identifier
-        }
+    private func findGhost(by identifier: String, activeOnly: Bool = false) -> Ghost? {
+        let candidates = activeOnly ? activeIndices.compactMap {
+            ghosts.indices.contains($0) ? ghosts[$0] : nil
+        } : ghosts
+        if let named = candidates.first(where: {
+            $0.name == identifier || $0.sakuraname == identifier || $0.path == identifier
+        }) { return named }
+        guard UkagakaPackageIdentity.isUUID(identifier) else { return nil }
+        return candidates.first { $0.packageIdentity?.uuid == identifier }
     }
 
     // The legacy tooltip accessor consumes the width of "textlist" for named entries.

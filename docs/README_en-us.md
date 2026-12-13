@@ -9,6 +9,8 @@ This directory contains all specifications and documentation for Ourin.
 
 ## 🎯 Getting Started
 
+- [Using Ourin on a Mac](USER_GUIDE_en-us.md) · [Offline HTML](html/USER_GUIDE_en-us.html) — install a ghost, choose an engine, configure Windows DLLs without Wine, manage dialogs, dependencies, .NET, saves and approvals
+- [Crave The Grave (Haine) v1.5.3](USER_GUIDE_en-us.md#crave-the-grave-haine) — build and install the dedicated engine, advance the introduction and open the menu
 - [ONBOARDING.md](ONBOARDING_en-us.md) - Ourin overview and getting started guide
 - [Audit Items Completed](AUDITS_COMPLETED.md) / [Audit Items TODO](AUDITS_TODO.md) - UKADOC/SSP-oriented audit results (completed & pending)
 

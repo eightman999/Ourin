@@ -17,17 +17,37 @@ struct LiveSstpDispatcherHost: SstpDispatcherHost {
         }
     }
 
+    func notify(_ event: EventID, refs: [String: String], sessionID: String?) {
+        guard let sessionID else {
+            EventBridge.shared.notify(event, refs: refs)
+            return
+        }
+        let send = {
+            guard let manager = AppDelegate.resolve()?.ghostManagerForShioriRequest(
+                headers: [SstpGhostTarget.sessionHeader: sessionID]
+            ) else { return }
+            _ = EventBridge.shared.notify(event, refs: refs, to: manager)
+        }
+        if Thread.isMainThread { send() } else { DispatchQueue.main.sync(execute: send) }
+    }
+
     func collectFmoRecords() -> [FmoGhostRecord] {
-        // SwiftUI の delegate プロキシ越しでも AppDelegate 実体を解決する。
-        guard let appDelegate = AppDelegate.resolve() else { return [] }
-        return appDelegate.collectFmoRecords()
+        // The caller may be an SSTP worker. Resolve both the SwiftUI delegate
+        // and the live window state on the main thread.
+        let snapshot = { AppDelegate.resolve()?.collectFmoRecords() ?? [] }
+        return Thread.isMainThread ? snapshot() : DispatchQueue.main.sync(execute: snapshot)
     }
 
     func collectCollisionList(params: [String]) -> String {
-        guard let appDelegate = AppDelegate.resolve() else { return "" }
-        // headers 無しでプライマリゴーストを対象にする。
-        guard let gm = appDelegate.ghostManagerForShioriRequest(headers: [:]) else { return "" }
-        return gm.collectCollisionNames(params: params)
+        collectCollisionList(params: params, requestHeaders: [:])
+    }
+
+    func collectCollisionList(params: [String], requestHeaders: [String: String]) -> String {
+        let snapshot = {
+            AppDelegate.resolve()?.ghostManagerForShioriRequest(headers: requestHeaders)?
+                .collectCollisionNames(params: params) ?? ""
+        }
+        return Thread.isMainThread ? snapshot() : DispatchQueue.main.sync(execute: snapshot)
     }
 
     /// メインスレッド上で実行される効果適用の本体。
@@ -48,6 +68,8 @@ struct LiveSstpDispatcherHost: SstpDispatcherHost {
             gm.executeDumpSurface(params: params)
         case .moveWindowAsync(let scope, let x, let y, let time, let method, let ignoreSticky):
             gm.moveWindowAsync(scope: scope, x: x, y: y, time: time, method: method, ignoreStickyWindow: ignoreSticky)
+        case .moveAsyncCommand(let args):
+            gm.executeMoveCommand(args: args, async: true)
         case .setTrayBalloon(let options):
             gm.setTrayBalloon(options: options)
         case .callGhost(let name, let options):
@@ -62,6 +84,8 @@ struct LiveSstpDispatcherHost: SstpDispatcherHost {
             gm.executeCompressArchive(params: params)
         case .extractArchive(let params):
             gm.executeExtractArchive(params: params)
+        case .fineInput(let eventID, let initialText):
+            gm.showInputBoxDialog(id: eventID, timeoutMs: nil, initialText: initialText)
         case .forceActivate:
             gm.forceActivateWindows()
         }

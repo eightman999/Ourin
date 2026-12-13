@@ -2,8 +2,6 @@ import Foundation
 
 public final class SaoriManager {
     private let registry: SaoriRegistry
-    /// GET Version を済ませたモジュール（同一ローダーには一度だけ送る）。
-    private var handshaken: Set<ObjectIdentifier> = []
 
     public init(registry: SaoriRegistry = SaoriRegistry()) {
         self.registry = registry
@@ -24,23 +22,19 @@ public final class SaoriManager {
     @discardableResult
     public func loadModule(named name: String) throws -> SaoriLoader {
         let loader = try registry.loadModule(named: name)
-        let key = ObjectIdentifier(loader)
-        if !handshaken.contains(key) {
+        // A restarted helper is a new session even if the allocator reused
+        // the previous loader's address.
+        if !loader.versionHandshaken {
             try ensureVersionHandshake(loader: loader)
-            handshaken.insert(key)
         }
         return loader
     }
 
     public func unloadModule(named name: String) {
-        if let loader = registry.loadedModule(named: name) {
-            handshaken.remove(ObjectIdentifier(loader))
-        }
         registry.unloadModule(named: name)
     }
 
     public func unloadAll() {
-        handshaken.removeAll()
         registry.unloadAll()
     }
 
@@ -52,13 +46,27 @@ public final class SaoriManager {
         return try loader.send(requestText, charset: charset)
     }
 
+    /// FUNCTIONEX generates this header in the VM. Limit the change to that
+    /// exact prefix so argument lines and arbitrary REQUESTLIB data stay intact.
+    func requestFromFunctionEx(moduleName: String, requestText: String) throws -> String {
+        let loader = try loadModule(named: moduleName)
+        let prefix = "EXECUTE SAORI/1.0\r\nCharset: UTF-8\r\n"
+        guard let charset = loader.negotiatedCharset, requestText.hasPrefix(prefix) else {
+            return try loader.send(requestText)
+        }
+        let wire = "EXECUTE SAORI/1.0\r\nCharset: \(charset)\r\n" + requestText.dropFirst(prefix.count)
+        return try loader.send(wire, charset: charset)
+    }
+
     public func execute(
         moduleName: String,
         arguments: [String],
-        charset: String = "UTF-8",
+        charset: String? = nil,
         securityLevel: String? = nil,
         securityOrigin: String? = nil
     ) throws -> SaoriResponse {
+        let loader = try loadModule(named: moduleName)
+        let charset = charset ?? loader.negotiatedCharset ?? "UTF-8"
         var headers: [String: String] = ["Charset": charset, "Sender": "Ourin"]
         for (idx, value) in arguments.enumerated() {
             headers["Argument\(idx)"] = value
@@ -71,7 +79,7 @@ public final class SaoriManager {
         }
         let request = SaoriRequest(method: "EXECUTE", target: nil, version: "SAORI/1.0", headers: headers, body: nil)
         let wire = SaoriProtocol.buildRequest(request)
-        let responseText = try self.request(moduleName: moduleName, requestText: wire, charset: charset)
+        let responseText = try loader.send(wire, charset: charset)
         return try SaoriProtocol.parseResponse(responseText)
     }
 
@@ -103,7 +111,9 @@ public final class SaoriManager {
             let charset = (params["charset"] as? String) ?? "UTF-8"
             let text = (params["request"] as? String) ?? ""
             do {
-                let response = try request(moduleName: module, requestText: text, charset: charset)
+                let response = try params["negotiateCharset"] as? Bool == true
+                    ? requestFromFunctionEx(moduleName: module, requestText: text)
+                    : request(moduleName: module, requestText: text, charset: charset)
                 return ["ok": true, "response": response]
             } catch {
                 return ["ok": false, "error": "\(error)"]
@@ -113,7 +123,7 @@ public final class SaoriManager {
             guard let module = params["module"] as? String else {
                 return ["ok": false, "error": "module parameter required"]
             }
-            let charset = (params["charset"] as? String) ?? "UTF-8"
+            let charset = params["charset"] as? String
             let securityLevel = params["securityLevel"] as? String
             let securityOrigin = params["securityOrigin"] as? String
             let arguments = (params["arguments"] as? [String]) ?? []
@@ -153,5 +163,6 @@ public final class SaoriManager {
                 userInfo: [NSLocalizedDescriptionKey: "SAORI GET Version failed: \(response.statusCode) \(response.statusMessage)"]
             )
         }
+        loader.didReceiveVersion(response)
     }
 }

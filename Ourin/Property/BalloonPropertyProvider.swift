@@ -13,6 +13,15 @@ public struct Balloon {
         self.craftmanw = craftmanw
         self.craftmanurl = craftmanurl
     }
+
+    var packageIdentity: UkagakaPackageIdentity? { PropertyAccess.identity(at: path) }
+
+    init(directory: URL) {
+        let info = LegacyDescriptor.readDictionary(from: directory.appendingPathComponent("descript.txt"))
+        self.init(name: info?["name"] ?? directory.lastPathComponent, path: directory.path + "/",
+                  craftmanw: info?["craftmanw"] ?? info?["craftman"] ?? "",
+                  craftmanurl: info?["craftmanurl"] ?? "")
+    }
 }
 
 /// Balloon scope data for current balloon display.
@@ -88,6 +97,16 @@ final class BalloonPropertyProvider: PropertyProvider {
     }
 
     // MARK: - balloonlist
+    func listValue(_ key: String, for manager: GhostManager) -> String? {
+        if let value = balloonlist(key: key) { return value }
+        // The startup snapshot can predate a NAR install. Resolve display
+        // names exactly as change,balloon does, including ghost-local skins.
+        guard let (name, prop) = PropertyAccess.named(key, requiresDot: true),
+              UkagakaPackageIdentity.isUUID(name) || (!name.contains("/") && !name.contains("\\")),
+              let directory = manager.resolveBalloonDirectory(named: name) else { return nil }
+        return getBalloonProperty(Balloon(directory: directory), prop: prop)
+    }
+
     private func balloonlist(key: String) -> String? {
         if key == "count" {
             return String(balloons.count)
@@ -111,7 +130,36 @@ final class BalloonPropertyProvider: PropertyProvider {
     }
 
     // MARK: - currentghost.balloon
+    func currentValue(_ key: String, for manager: GhostManager) -> String? {
+        if let field = UkagakaPackageIdentity.Field(rawValue: key) {
+            guard let directory = manager.activeBalloonDirectoryURL else { return nil }
+            let identity = UkagakaPackageIdentity(directory: directory)
+            return identity.value(for: field)
+        }
+        switch key {
+        case "name": return manager.balloonConfig?.name
+        case "path": return manager.activeBalloonDirectoryURL.map { $0.path + "/" }
+        default: break
+        }
+        guard let (scope, prop) = PropertyAccess.indexed(key, prefix: "scope") else { return nil }
+        switch prop {
+        case "scaling": return manager.propertyBalloonScopeScaling(for: scope)
+        case "char_width":
+            guard scope == 0 || scope == 1 || manager.characterViewModels[scope] != nil ||
+                    manager.balloonViewModels[scope] != nil else { return nil }
+            // The balloon may not have painted its first line yet. Use the
+            // same default font size as getBalloonVM without creating a window.
+            let height = manager.balloonViewModels[scope]?.fontSize ?? CGFloat(manager.balloonConfig?.fontHeight ?? 12)
+            guard let width = Int(exactly: (height / 2).rounded()), width > 0 else { return nil }
+            return String(width)
+        default: return currentBalloon(key: key)
+        }
+    }
+
     private func currentBalloon(key: String) -> String? {
+        if balloons.indices.contains(currentBalloonIndex), !key.hasPrefix("scope(") {
+            return getBalloonProperty(balloons[currentBalloonIndex], prop: key, index: currentBalloonIndex)
+        }
         // balloon.scope(n).property
         guard let (scopeId, prop) = PropertyAccess.indexed(key, prefix: "scope") else { return nil }
         if prop == "scaling", let liveScopeScalingProvider {
@@ -124,6 +172,9 @@ final class BalloonPropertyProvider: PropertyProvider {
     // MARK: - Helpers
 
     private func getBalloonProperty(_ balloon: Balloon, prop: String, index: Int? = nil) -> String? {
+        if let field = UkagakaPackageIdentity.Field(rawValue: prop) {
+            return balloon.packageIdentity?.value(for: field)
+        }
         switch prop {
         case "name":
             return balloon.name
@@ -172,8 +223,11 @@ final class BalloonPropertyProvider: PropertyProvider {
     }
 
     private func findBalloon(by identifier: String) -> Balloon? {
-        return balloons.first { b in
-            b.name == identifier || b.path == identifier
-        }
+        if let named = balloons.first(where: { b in
+            b.name == identifier || b.path == identifier ||
+                b.path.split(separator: "/").last.map(String.init) == identifier
+        }) { return named }
+        guard UkagakaPackageIdentity.isUUID(identifier) else { return nil }
+        return balloons.first { $0.packageIdentity?.uuid == identifier }
     }
 }

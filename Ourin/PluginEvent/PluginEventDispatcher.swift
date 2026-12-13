@@ -10,6 +10,31 @@ final class PluginEventDispatcher {
     private var timers: [Plugin: DispatchSourceTimer] = [:]
     /// プラグインごとの直列キュー
     private var queues: [Plugin: DispatchQueue] = [:]
+    private let lifecycleLock = NSLock()
+    private let activeRequests = DispatchGroup()
+    private enum Phase { case active, finishing, stopped }
+    private var phase = Phase.active
+
+    private var isActive: Bool {
+        lifecycleLock.lock(); defer { lifecycleLock.unlock() }
+        return phase == .active
+    }
+
+    /// Count accepted work before submitting it. Otherwise an idle queue and an
+    /// OnGhostExit waiting behind a request are indistinguishable to stop().
+    private func enqueue(on queue: DispatchQueue, _ operation: @escaping () -> Void) {
+        lifecycleLock.lock()
+        guard phase == .active else { lifecycleLock.unlock(); return }
+        activeRequests.enter()
+        lifecycleLock.unlock()
+        queue.async { [self] in
+            defer { activeRequests.leave() }
+            lifecycleLock.lock()
+            let run = phase != .stopped
+            lifecycleLock.unlock()
+            if run { operation() }
+        }
+    }
     /// ロガー
     private let logger = CompatLogger(subsystem: "Ourin", category: "PluginEvent")
     /// version 応答で交渉したプラグインごとの文字コード（複数キュー間で共有するため要ロック）
@@ -18,11 +43,12 @@ final class PluginEventDispatcher {
     /// XPC プロセス分離が有効な場合のクライアント（nil ならインプロセス実行）
     private let xpcClient: PluginXpcClient?
 
-    /// プラグインが Script を返したときにホスト側で実行させるためのコールバック。
-    /// 構築側（AppDelegate 等）が `sakuraEngine.run(script:)` 等へ配線する（OurinApp.swift:232）。
+    /// Explicit host menu selections only. A script may also request an event named OnMenuExec.
+    var onMenuUse: (PluginCompatibilityEntry) -> Void = { PropertyManager.shared.recordPluginUse($0) }
+
+    /// Optional unscoped host hooks when no ghost session is available.
+    /// They do not carry a Target or caller and cannot retry a routed request.
     var onScript: ((String, Set<String>) -> Void)?
-    /// プラグインが Event を返したときにホスト側へ再ディスパッチさせるためのコールバック。
-    /// 構築側が `EventBridge.notify(_:params:)` 等へ配線する（OurinApp.swift:237）。
     var onEmitEvent: ((String, [String: String], Set<String>) -> Bool)?
     /// `raiseplugin` / `notifyplugin` の配送失敗を呼び出し元へ返すコールバック。
     /// 失敗イベント自身は呼び出し元ゴーストの SHIORI へ GET で送る。
@@ -32,7 +58,7 @@ final class PluginEventDispatcher {
     /// それ以外は従来通りインプロセス（CFBundle ロード）で実行する。
     private func transportSend(_ req: String, to plugin: Plugin, charset: String) -> String {
         // 内蔵エンジン型は既に別プロセス（yaya_core）か Ourin 同梱モジュールなので XPC を経由しない。
-        if let xpc = xpcClient, plugin.engine == nil {
+        if let xpc = xpcClient, plugin.engine == nil, plugin.windowsDLL == nil {
             if let resp = xpc.send(req, charset: charset, bundlePath: plugin.url.path) {
                 return resp
             }
@@ -96,7 +122,7 @@ final class PluginEventDispatcher {
             // ukadoc descript/plugin: secondchangeinterval の既定は 1 秒、0 で通知しない。
             let interval = registry.metas[plugin]?.secondChangeInterval ?? 1
             guard interval > 0 else { continue }
-            let timer = DispatchSource.makeTimerSource()
+            let timer = DispatchSource.makeTimerSource(queue: .main)
             timer.schedule(deadline: .now() + .seconds(interval), repeating: .seconds(interval))
             timer.setEventHandler { [weak self, plugin] in
                 self?.sendFrame(id: "OnSecondChange", refs: [], to: plugin)
@@ -106,12 +132,27 @@ final class PluginEventDispatcher {
         }
     }
 
-    /// ディスパッチャを停止
-    func stop() {
+    /// No new request can start after stop. Requests already inside a module
+    /// may need the main run loop (e.g. a dialog), so drain them asynchronously.
+    func stop(finishPending: Bool = false, whenIdle: (() -> Void)? = nil) {
+        lifecycleLock.lock()
+        if phase == .active {
+            // Reload drops queued work for the old generation. On quit, queued
+            // notifications still belong in the state saved by unload.
+            phase = finishPending ? .finishing : .stopped
+        }
+        lifecycleLock.unlock()
         for timer in timers.values {
             timer.cancel()
         }
         timers.removeAll()
+        if let whenIdle {
+            if activeRequests.wait(timeout: .now()) == .success {
+                whenIdle()
+            } else {
+                activeRequests.notify(queue: .main, execute: whenIdle)
+            }
+        }
     }
 
     // MARK: - Event helpers
@@ -130,8 +171,10 @@ final class PluginEventDispatcher {
         to plugin: Plugin,
         callerGhost: GhostManager? = nil,
         sender: String? = nil,
-        reportsFailure: Bool = false
+        reportsFailure: Bool = false,
+        menuSelection: Bool = false
     ) {
+        guard isActive else { return }
         let pluginName = displayName(for: plugin)
         guard let q = queues[plugin] else {
             if reportsFailure {
@@ -147,8 +190,8 @@ final class PluginEventDispatcher {
             return
         }
         let sender = sender ?? PluginFrame.hostSender
-        q.async { [weak self, logger, id, plugin, notify, pluginName, refs, reportsFailure, weak callerGhost] in
-            guard let self else { return }
+        let hasCaller = callerGhost != nil
+        enqueue(on: q) { [self, logger, id, plugin, notify, pluginName, refs, reportsFailure, weak callerGhost] in
             // version 応答で決まる文字コードを反映するため、送信直前（同じ直列キュー上）で組み立てる。
             let charset = self.charset(for: plugin)
             let req = PluginFrame(
@@ -161,6 +204,7 @@ final class PluginEventDispatcher {
             ).build()
             let start = Date()
             let resp = self.transportSend(req, to: plugin, charset: charset)
+            guard self.isActive else { return }
             let elapsed = Date().timeIntervalSince(start)
             logger.debug("ID \(id) to \(plugin.url.lastPathComponent) (\(elapsed)s)")
             if elapsed > 3 {
@@ -201,8 +245,13 @@ final class PluginEventDispatcher {
                     return
                 }
             }
-            if !notify {
-                self.handleResponse(resp, from: plugin, callerGhost: callerGhost)
+            if !notify, !resp.isEmpty {
+                // Target resolution consults AppKit and the main-thread ghost sessions.
+                // Keep DLL I/O serialized off the main queue, then route its result there.
+                DispatchQueue.main.async { [weak self, weak callerGhost] in
+                    guard let self, self.isActive, !hasCaller || callerGhost?.didShutdown == false else { return }
+                    self.handleResponse(resp, from: plugin, callerGhost: callerGhost, menuSelection: menuSelection)
+                }
             }
         }
     }
@@ -228,40 +277,50 @@ final class PluginEventDispatcher {
     /// プラグインからの応答を解釈し、Script/Event をホスト側へ引き渡す。
     /// `OurinPluginEventBridge.transportAction` / `shouldHandleTarget` と同じ判定を再利用するため、
     /// GhostManager+System.swift:173-187 と同一のルーティング規則が適用される。
-    private func handleResponse(_ resp: String, from plugin: Plugin, callerGhost: GhostManager? = nil) {
-        guard !resp.isEmpty,
-              let parsed = try? PluginProtocolParser.parseResponse(resp),
-              parsed.statusCode == 200 else { return }
+    private func handleResponse(_ resp: String, from plugin: Plugin, callerGhost: GhostManager?, menuSelection: Bool) {
+        guard let parsed = try? PluginProtocolParser.parseResponse(resp) else { return }
+        if menuSelection, parsed.statusCode == 200 || parsed.statusCode == 204,
+           let meta = registry.metas[plugin], meta.canDispatchRequests {
+            onMenuUse(meta.compatibilityEntry)
+        }
+        guard parsed.statusCode == 200 else { return }
         guard var action = OurinPluginEventBridge.transportAction(from: parsed, notifyOnly: false) else { return }
         action.originPluginID = displayName(for: plugin)
-        guard EventBridge.shared.canResolvePluginTarget(action.target, caller: callerGhost) else {
-            logger.debug("ignored target: \(action.target ?? "nil") from \(plugin.url.lastPathComponent)")
+        deliverResponse(action, callerGhost: callerGhost)
+    }
+
+    func deliverResponse(_ action: PluginTransportAction, callerGhost: GhostManager?) {
+        let bridge = EventBridge.shared
+        let routed = bridge.canResolvePluginTarget(action.target, caller: callerGhost)
+        guard routed || (callerGhost == nil && action.target == nil) else {
+            logger.debug("ignored target: \(action.target ?? "nil") from \(action.originPluginID ?? "")")
             return
         }
         OurinPluginEventBridge.deliver(
             action,
             runScript: { action in
-                if !EventBridge.shared.runPluginResponseScript(action, caller: callerGhost),
-                   let script = action.script {
+                if routed {
+                    _ = bridge.runPluginResponseScript(action, caller: callerGhost)
+                } else if let script = action.script {
                     onScript?(script, action.scriptOptions)
                 }
             },
             emitEvent: { action in
                 guard let eventName = action.eventName else { return false }
-                let notifyOnly = action.sendsEventAsNotify
-                let handled = EventBridge.shared.dispatchPluginResponseEvent(
+                guard routed else {
+                    return onEmitEvent?(eventName, action.references, action.eventOptions) ?? false
+                }
+                // false also means the addressed SHIORI returned 204 or empty text.
+                // Let deliver use Script on that same target, without dispatching again.
+                return bridge.dispatchPluginResponseEvent(
                     eventName,
                     params: action.references,
-                    notifyOnly: notifyOnly,
+                    notifyOnly: action.sendsEventAsNotify,
                     target: action.target,
                     caller: callerGhost,
                     scriptOptions: action.scriptOptions,
                     originPluginID: action.originPluginID
                 )
-                if handled {
-                    return true
-                }
-                return onEmitEvent?(eventName, action.references, action.eventOptions) ?? false
             }
         )
     }
@@ -271,12 +330,13 @@ final class PluginEventDispatcher {
         for plugin in registry.plugins {
             let initialCharset = Self.declaredCharset(registry.metas[plugin])
             let req = PluginFrame(id: "version", charset: initialCharset).build()
-            queues[plugin]?.async { [weak self, logger, req, plugin] in
-                let resp = self?.transportSend(req, to: plugin, charset: initialCharset) ?? ""
+            guard let queue = queues[plugin] else { continue }
+            enqueue(on: queue) { [self, logger, req, plugin] in
+                let resp = self.transportSend(req, to: plugin, charset: initialCharset)
                 let name = plugin.url.lastPathComponent
                 // 応答の Charset ヘッダを以降の通信へ適用する（無ければ Shift_JIS。PLUGIN_EVENT/2.0M §4.1）
                 if let negotiated = Self.negotiatedCharset(fromVersionResponse: resp) {
-                    self?.setCharset(negotiated, for: plugin)
+                    self.setCharset(negotiated, for: plugin)
                     logger.debug("version <- \(name): charset=\(negotiated)")
                 } else {
                     logger.debug("version request -> \(name)")
@@ -380,7 +440,7 @@ final class PluginEventDispatcher {
         )
         // メニューを開いたゴーストから呼ばれる扱いなので Sender はゴースト名（daumaker 等が ghostlist(Sender) を引く）。
         sendFrame(id: "OnMenuExec", refs: refs, to: plugin, callerGhost: callerGhost,
-                  sender: Self.senderName(for: callerGhost) ?? ghostName)
+                  sender: Self.senderName(for: callerGhost) ?? ghostName, menuSelection: true)
     }
 
     /// インストール完了イベント（単一値）
@@ -434,29 +494,25 @@ final class PluginEventDispatcher {
         eventID: String,
         script: String,
         refs: [String],
+        securityLevel: PluginSecurityLevel = .local,
         phase: PluginOtherGhostTalkTiming = .after
     ) {
         // 仕様(PLUGIN_EVENT/2.0M): Reference5 は 0x01 区切りで束ねた単一の Reference
-        let arr = [ghostName, baseName, reasons, eventID, script, ListDelimiter.join(refs)]
+        let arr = PluginFrame.otherGhostTalkReferences(ghostName: ghostName, baseName: baseName, reasons: reasons,
+                                                       eventID: eventID, script: script, refs: refs)
         // 仕様 §4.10: Ref2 原因列挙は固定語彙(break/communicate/sstp-send/owned/remote/
         // notranslate/plugin-script/plugin-event)のカンマ区切り。DEBUG ビルドでは未知トークンを警告。
         #if DEBUG
-        let allowedReasonTokens: Set<String> = [
-            "break", "communicate", "sstp-send", "owned",
-            "remote", "notranslate", "plugin-script", "plugin-event"
-        ]
         let reasonTokens = reasons.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        let unknownTokens = reasonTokens.filter { !$0.isEmpty && !allowedReasonTokens.contains($0) }
+        let unknownTokens = reasonTokens.filter { !$0.isEmpty && !PluginFrame.talkReasons.contains($0) }
         if !unknownTokens.isEmpty {
             let joined = unknownTokens.joined(separator: ",")
             logger.warning("OnOtherGhostTalk reasons contain non-spec tokens: \(joined)")
         }
         #endif
         for plugin in registry.plugins {
-            guard let meta = registry.metas[plugin],
-                  meta.otherGhostTalk == true,
-                  (meta.otherGhostTalkTiming ?? .after) == phase else { continue }
-            sendFrame(id: "OnOtherGhostTalk", refs: arr, to: plugin)
+            guard registry.metas[plugin]?.receivesOtherGhostTalk(at: phase) == true else { continue }
+            sendFrame(id: "OnOtherGhostTalk", refs: arr, securityLevel: securityLevel, to: plugin)
         }
     }
 
@@ -476,14 +532,17 @@ final class PluginEventDispatcher {
 
     /// 選択肢・アンカー選択を、そのスクリプトを送ったプラグインだけへ横流しする。該当が無ければ false。
     @discardableResult
-    func forwardSelection(id: String, refs: [String], notify: Bool, toPluginID pluginID: String, sender: String? = nil) -> Bool {
+    func forwardSelection(id: String, refs: [String], notify: Bool, toPluginID pluginID: String,
+                          sender: String? = nil, callerGhost: GhostManager? = nil) -> Bool {
         guard let plugin = resolveLoadedPlugin(id: pluginID, name: pluginID, path: "") else { return false }
-        sendFrame(id: id, refs: refs, notify: notify, to: plugin, sender: sender)
+        // Keep menu follow-ups scoped to the same ghost, including the reply.
+        sendFrame(id: id, refs: refs, notify: notify, to: plugin, callerGhost: callerGhost,
+                  sender: sender ?? Self.senderName(for: callerGhost))
         return true
     }
 
     func dispatch(pluginSpec: String, event: String, references: [String], notifyOnly: Bool, callerGhost: GhostManager? = nil) {
-        let targets = resolvePluginTargets(spec: pluginSpec)
+        let targets = registry.resolveTargets(spec: pluginSpec)
         guard !targets.isEmpty else {
             logger.info("no plugin target matched: \(pluginSpec)")
             reportFailure(
@@ -513,7 +572,7 @@ final class PluginEventDispatcher {
     /// 仕様 PLUGIN_EVENT/2.0M §4.17: notifyplugin は [NOTIFY] 固定。
     /// 呼び出し元のフラグに依らず NOTIFY として送信する専用エントリポイント。
     func dispatchNotifyPlugin(pluginSpec: String, event: String, references: [String], callerGhost: GhostManager? = nil) {
-        let targets = resolvePluginTargets(spec: pluginSpec)
+        let targets = registry.resolveTargets(spec: pluginSpec)
         guard !targets.isEmpty else {
             logger.info("no plugin target matched (notifyplugin): \(pluginSpec)")
             reportFailure(
@@ -569,31 +628,13 @@ final class PluginEventDispatcher {
     private func resolveLoadedPlugin(id: String, name: String, path: String) -> Plugin? {
         registry.plugins.first { plugin in
             guard let meta = registry.metas[plugin] else { return false }
-            return (!id.isEmpty && meta.id.caseInsensitiveCompare(id) == .orderedSame)
-                || (!name.isEmpty && meta.name.caseInsensitiveCompare(name) == .orderedSame)
-                || (!path.isEmpty && (meta.compatibilityPath == path || meta.executablePath == path || meta.packagePath == path))
-        }
-    }
-
-    private func resolvePluginTargets(spec: String) -> [Plugin] {
-        let token = spec.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { return [] }
-        if token.caseInsensitiveCompare("random") == .orderedSame {
-            return registry.plugins.randomElement().map { [$0] } ?? []
-        }
-        if token.caseInsensitiveCompare("lastinstalled") == .orderedSame {
-            return registry.plugins.last.map { [$0] } ?? []
-        }
-        return registry.plugins.filter { plugin in
-            if let meta = registry.metas[plugin] {
-                return meta.id.caseInsensitiveCompare(token) == .orderedSame
-                    || meta.name.caseInsensitiveCompare(token) == .orderedSame
-                    || meta.filename.caseInsensitiveCompare(token) == .orderedSame
-                    || meta.compatibilityPath == token
-                    || meta.executablePath == token
-                    || meta.packagePath == token
+            // pluginlist has already selected a concrete package. A namesake
+            // must not receive its ext.* calls when its ID is unavailable.
+            let samePath = meta.matchesPath(path)
+            if !id.isEmpty {
+                return meta.id.caseInsensitiveCompare(id) == .orderedSame && (path.isEmpty || samePath)
             }
-            return plugin.url.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(token) == .orderedSame
+            return path.isEmpty ? !name.isEmpty && meta.name.caseInsensitiveCompare(name) == .orderedSame : samePath
         }
     }
 }

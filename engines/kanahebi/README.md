@@ -46,6 +46,6 @@ Four optional `KanahebiEngineTests` cover those paths. Build products enable the
 
 ## ローカル生成エンジンプラグイン
 
-`python3 engines/package-dotnet-engines.py --destination /absolute/staging` は、Kanahebiを **.NET runtime 10.0.12** とIronPython/StdLib込みで別プラグイン用にstageします。外部のdotnet/SDKを実行時に要求しません。stage自体はOurinへのインストール・外部公開を行いません。従来の任意外部host経路も使用できます。
+`python3 engines/package-dotnet-engines.py --destination /absolute/staging` は、Kanahebiを **.NET runtime 10.0.16** とIronPython/StdLib込みで別プラグイン用にstageします。外部のdotnet/SDKを実行時に要求しません。stage自体はOurinへのインストール・外部公開を行いません。従来の任意外部host経路も使用できます。
 
 単体は `python3 engines/kanahebi/build.py --self-contained --runtime osx-arm64 --output /absolute/products`。Intelは `--runtime osx-x64`。RID別の固定NuGet lockと明示runtime版を使用します。stageの既定はビルド機architectureで、両方を作るには `--runtime` を繰り返します。`.NET`・NuGetのライセンス本文/noticeをstageへ同梱します。**Kanahebi本体の再配布許諾未確認という境界は変わりません**。生成物はローカル利用の範囲で扱い、公開可能なプラグインと混同しないでください。

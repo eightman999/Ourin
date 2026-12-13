@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import CoreImage
+import ImageIO
 import Combine
 import UserNotifications
 
@@ -49,7 +50,7 @@ extension GhostManager {
             "keroSurface": String(keroSurface),
             "changedScope": "\(scope),\(newSurfaceID)"
         ]
-        EventBridge.shared.notify(.OnSurfaceChange, refs: params)
+        EventBridge.shared.notify(.OnSurfaceChange, refs: params, to: self, ignoreResponseScript: true)
         EventBridge.shared.notifyOtherSurfaceChange(
             from: self,
             scope: scope,
@@ -112,20 +113,6 @@ extension GhostManager {
         let oldSurfaceID = characterViewModels[scope]?.currentSurfaceID ?? 0
         let requestGeneration = nextSurfaceRequestGeneration(for: scope)
 
-        // サーフェスに紐づく SERIKO 定義と一時オーバーレイを切り替える。
-        // shared-index の対象だけは、次の定義を読み込むまで executor 内に保持する。
-        prepareSerikoForSurfaceTransition(scope: scope)
-        
-        // Clear overlays when surface changes (per UKADOC spec)
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            if let vm = self.characterViewModels[scope] {
-                vm.overlays.removeAll()
-                vm.serikoMoveOffset = .zero
-                Log.debug("[GhostManager] Cleared overlays for scope \(scope) due to surface change")
-            }
-        }
-
         if id < 0 {
             // \s[-1] は「このスコープを非表示」にする指定。画像が見つからない
             // 通常のロード失敗とは異なり、直前の画像を残してはいけない。
@@ -134,11 +121,10 @@ extension GhostManager {
                 guard let self,
                       self.isCurrentSurfaceRequest(requestGeneration, for: scope) else { return }
 
+                self.beginSurfaceReplacement(scope: scope)
                 if let vm = self.characterViewModels[scope] {
                     vm.image = nil
                     vm.currentSurfaceID = -1
-                    vm.overlays.removeAll()
-                    vm.serikoMoveOffset = .zero
                 }
                 self.characterWindows[scope]?.orderOut(nil)
                 self.positionBalloonWindow()
@@ -151,7 +137,6 @@ extension GhostManager {
                 self.startSerikoLoopIfNeeded()
                 Log.debug("[GhostManager] Hid scope \(scope) for explicit surface -1")
             }
-            scheduleSurfaceRestore(for: requestGeneration, scope: scope)
             return
         }
         
@@ -167,10 +152,10 @@ extension GhostManager {
                 // If requested surface doesn't exist, keep current surface
                 guard let image = image else {
                     Log.info("[GhostManager] Surface \(id) not found for scope \(scope), keeping current surface")
-                    self.startSerikoLoopIfNeeded()
                     return
                 }
 
+                self.beginSurfaceReplacement(scope: scope)
                 // 遅延生成: 未作成スコープのウィンドウ/VM をここで生成する（大量キャラ対応）
                 self.ensureCharacterWindow(for: scope)
 
@@ -195,25 +180,17 @@ extension GhostManager {
                 )
             }
         }
-        
-        // Schedule OnSurfaceRestore after a delay
-        // UKADOC: Reference0 = 本体側(scope0)の現在サーフェス, Reference1 = 相方側(scope1)の現在サーフェス
-        scheduleSurfaceRestore(for: requestGeneration, scope: scope)
     }
 
-    private func scheduleSurfaceRestore(for generation: UInt64, scope: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0) { [weak self] in
-            guard let self,
-                  self.isCurrentSurfaceRequest(generation, for: scope) else { return }
-            let sakuraSurface = self.characterViewModels[0]?.currentSurfaceID ?? 0
-            let keroSurface = self.characterViewModels[1]?.currentSurfaceID ?? 0
-            let params: [String: String] = [
-                "sakuraSurface": String(sakuraSurface),
-                "keroSurface": String(keroSurface)
-            ]
-            EventBridge.shared.notify(.OnSurfaceRestore, refs: params)
-            Log.debug("[GhostManager] OnSurfaceRestore dispatched")
-        }
+    // Commit only the winning request. A missing PNG must leave the previous
+    // frame, its animation state and its visible dress-up hit regions together.
+    private func beginSurfaceReplacement(scope: Int) {
+        prepareSerikoForSurfaceTransition(scope: scope)
+        guard let vm = characterViewModels[scope] else { return }
+        vm.resetBaseFrames()
+        vm.overlays.removeAll()
+        vm.displayedStaticBindAnimations.removeAll()
+        vm.serikoMoveOffset = .zero
     }
 
     func loadImage(
@@ -230,19 +207,12 @@ extension GhostManager {
         // An element-only surface has no surfaceN.png fallback. Its definition
         // must be available before the first image, not after that image loads.
         // Keep this first-load snapshot local: image loading also runs off-main.
-        var (definitions, table) = surfaceDefinitionSnapshot(for: shellURL)
+        var definitions = surfaceDefinitionSnapshot(for: shellURL).definitions
         if definitions.isEmpty, let bundle = SurfaceDefinitionLoader.load(from: shellURL) {
             definitions = SerikoParser.parseSurfaces(bundle.content)
         }
-        table = table ?? SurfaceDefinitionLoader.loadSurfaceTable(from: shellURL)
-        // surfacetable.txt の option,DisableNoDefineSurfaces:
-        // surfaces.txt にも surfacetable.txt にも定義がないサーフェスIDは描画しない（UKADOC）。
-        if let table, table.disableNoDefineSurfaces,
-           definitions[surfaceId] == nil,
-           !table.definedSurfaceIDs.contains(surfaceId) {
-            Log.debug("[GhostManager] Surface \(surfaceId) suppressed by DisableNoDefineSurfaces")
-            return nil
-        }
+        // surfacetable.txt filters the developer's surface list. A SERIKO
+        // frame may reference a loose image with no surfaceN block or entry.
         let elements = definitions[surfaceId]?.elements ?? []
         let elementImages = elements.map { element in
             (element: element, url: Self.surfaceElementURL(element.filename, in: shellURL))
@@ -283,8 +253,68 @@ extension GhostManager {
                 return processed
             }
         }
+        if elements.isEmpty, let definition = definitions[surfaceId],
+           let canvas = Self.animationCanvas(for: definition, scope: scope, shell: shellURL,
+                                             definitions: definitions) {
+            return canvas
+        }
         Log.info("[GhostManager] No surface image found for id=\(surfaceId) scope=\(scope). Tried: \(candidates)")
         return nil
+    }
+
+    /// 基底画像のない面では、SERIKO が実際のレイヤーを表示するまで透明な土台を使う。
+    /// 参照先の画像ヘッダだけを調べる。アニメーションを再帰的に展開したり、
+    /// 無効な bind や後続フレームをあらかじめ描画したりしない。
+    private static func animationCanvas(
+        for surface: SerikoSurfaceDefinition, scope: Int, shell: URL,
+        definitions: [Int: SerikoSurfaceDefinition]
+    ) -> NSImage? {
+        func dimensions(_ url: URL) -> CGSize? {
+            guard FileManager.default.fileExists(atPath: url.path),
+                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0 else { return nil }
+            return CGSize(width: width, height: height)
+        }
+
+        func frameSize(_ id: Int) -> CGSize? {
+            var size = CGSize.zero
+            for element in definitions[id]?.elements ?? [] {
+                guard let part = dimensions(surfaceElementURL(element.filename, in: shell)) else { continue }
+                size.width = max(size.width, CGFloat(element.x) + part.width)
+                size.height = max(size.height, CGFloat(element.y) + part.height)
+            }
+            if size.width > 0, size.height > 0 { return size }
+            for name in surfaceImageNames(id: id, scope: scope) {
+                if let size = dimensions(shell.appendingPathComponent(name)) { return size }
+            }
+            return nil
+        }
+
+        var frames: [Int: CGSize] = [:]
+        var size = CGSize.zero
+        for animation in surface.animations.values {
+            for pattern in animation.patterns where pattern.surfaceID >= 0 {
+                switch pattern.method {
+                case .overlay, .overlayFast, .bind, .replace, .asis, .blend, .interpolate, .add, .auto, .base:
+                    break
+                default: continue // start, stop 等の引数は画像番号ではない
+                }
+                let id = pattern.surfaceID
+                let frame = frames[id] ?? frameSize(id) ?? .zero
+                frames[id] = frame
+                guard frame != .zero else { continue }
+                let x = pattern.method == .base ? 0 : pattern.x
+                let y = pattern.method == .base ? 0 : pattern.y
+                size.width = max(size.width, CGFloat(x) + frame.width)
+                size.height = max(size.height, CGFloat(y) + frame.height)
+            }
+        }
+        guard size.width > 0, size.height > 0, size.width <= 16_384, size.height <= 16_384,
+              size.width * size.height <= 32_000_000 else { return nil }
+        return NSImage(size: size, flipped: false) { _ in true }
     }
 
     private static func surfaceElementURL(_ filename: String, in shellURL: URL) -> URL {
@@ -300,12 +330,10 @@ extension GhostManager {
 
     static func surfaceImageNames(id: Int, scope: Int) -> [String] {
         let number = String(id)
-        // Keep the established unpadded/four-digit priority, then try shorter padding.
-        let legacy = [number, String(format: "%04d", id)]
-        let shorter = [3, 2].filter { $0 > number.count }.map {
+        // Preserve existing priorities, then check five-digit SERIKO part names.
+        let suffixes = [number] + [4, 3, 2, 5].filter { $0 > number.count }.map {
             String(repeating: "0", count: $0 - number.count) + number
         }
-        let suffixes = legacy + shorter
         // \s[N] は、どのスコープでもまず番号どおりの surfaceN を表示する（SSP と同じ）。
         // スコープ 1 の surface1N は、番号どおりの画像が無いときだけ試す旧来の補完。
         let exact = suffixes.map { "surface\($0).png" }
@@ -510,8 +538,10 @@ extension GhostManager {
             // アルファもPNAも無い場合はUKADOCの従来動作（左上キー色）へ戻る。
             return applySurfaceTopLeftPixelChromakey(to: image) ?? image
         case .legacy:
-            // 既存のOurin互換動作（純緑キー）を維持する。
-            return applyGreenChromakey(to: image) ?? image
+            // アルファなしの旧シェルでは左上色が透明色（非表示用の単色画像も含む）。
+            // アルファ付きで純緑を使う既存の素材には従来の処理を維持する。
+            let keyed = RetinaImageLoader.applyingLegacyTransparency(to: image)
+            return keyed === image ? (applyGreenChromakey(to: image) ?? image) : keyed
         }
     }
 
@@ -581,6 +611,18 @@ extension GhostManager {
     }
 
     // MARK: - Surface Compositing
+
+    /// Keep the owning animation alive. Calling updateSurface here would stop
+    /// the sequence at its first base frame and run the frame's own intervals.
+    func setAnimationBase(_ frame: CharacterViewModel.BaseFrame?, animationID: Int, scope: Int) {
+        guard let vm = characterViewModels[scope] else { return }
+        let size = vm.image?.size
+        vm.setBaseFrame(frame, for: animationID)
+        if let window = characterWindows[scope], let updated = vm.image?.size, size != updated {
+            window.setContentSize(updated)
+            positionBalloonWindow()
+        }
+    }
     
     /// Handle surface overlay/compositing - \![anim,add,overlay,ID]
     /// - Parameters:
@@ -605,9 +647,10 @@ extension GhostManager {
         // Process based on pattern type
         switch type {
         case .base:
-            // Replace base surface
-            updateSurface(id: surfaceID)
-            return
+            guard animationID != nil else {
+                updateSurface(id: surfaceID)
+                return
+            }
             
         case .replace:
             // SERIKO replace replaces only the source rectangle. Keep the
@@ -627,7 +670,7 @@ extension GhostManager {
         let surfaceGeneration = surfaceRequestGenerationByScope[scope]
         // 通常の \s[ID] と同じ surface resolver を使う。これにより、SERIKO の
         // anim/add でも alias、surface element 合成、PNA/クロマキー、ゼロ埋め
-        // ファイル名、DisableNoDefineSurfaces を同じ規則で適用できる。
+        // ファイル名を同じ規則で適用できる。
         let resolvedSurfaceID = resolveNumericSurfaceAlias(surfaceID, scope: scope)
         let effectiveBlendMode: SurfaceBlendMode = type == .replace ? .replace : blendMode
         guard let image = loadImage(
@@ -649,9 +692,23 @@ extension GhostManager {
             // 旧実装は surface ID が変わるたびに append していたため、目元が残留した。
             if let animationID {
                 vm.overlays.removeAll { $0.animationID == animationID }
+                if type == .base {
+                    let frame = CharacterViewModel.BaseFrame(
+                        animationID: animationID, surfaceID: resolvedSurfaceID, image: image,
+                        collisions: self.animationEngine.baseFrameCollisions(for: resolvedSurfaceID))
+                    self.setAnimationBase(frame, animationID: animationID, scope: scope)
+                    return
+                }
+                if vm.baseFrame != nil {
+                    self.setAnimationBase(nil, animationID: animationID, scope: scope)
+                }
             }
-            let insertionOrder = (vm.overlays.map(\.insertionOrder).max() ?? -1) + 1
+            let layerOrder = animationID.flatMap { id in
+                self.parsedSurfaceDefs[vm.currentSurfaceID]?.layerOrder(for: id)
+            }
+            let insertionOrder = layerOrder ?? ((vm.overlays.map(\.insertionOrder).max() ?? -1) + 1)
             let zOrder: Int = overrideZOrder ?? {
+                if layerOrder != nil { return 0 }
                 switch type {
                 case .base:
                     return 0
@@ -689,20 +746,43 @@ extension GhostManager {
 
     /// Switch active shell directory and refresh current surfaces.
     @discardableResult
-    func switchShell(named shellName: String, raiseEvent: Bool = false) -> Bool {
+    func switchShell(named shellName: String, raiseEvent: Bool = false,
+                     security: ShioriSecurityContext = .local) -> Bool {
         let trimmed = shellName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             Log.info("[GhostManager] change,shell ignored: empty shell name")
             return false
         }
 
-        let shellPath = ghostURL.appendingPathComponent("shell").appendingPathComponent(trimmed)
-        guard FileManager.default.fileExists(atPath: shellPath.path) else {
+        let directory = ghostURL.appendingPathComponent("shell", isDirectory: true)
+        // Scripts can use either the directory ID or the display name.
+        let candidates = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles
+        ))?.filter {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true &&
+            $0.resolvingSymlinksInPath().deletingLastPathComponent().path == directory.resolvingSymlinksInPath().path
+        }.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) ?? []
+        func displayName(_ url: URL) -> String {
+            LegacyDescriptor.readDictionary(from: url.appendingPathComponent("descript.txt"))?["name"] ?? url.lastPathComponent
+        }
+        let selected: URL?
+        switch trimmed.lowercased() {
+        case "lastinstalled":
+            let latest = NarRegistry.shared.lastInstalled("shell")?.path
+            selected = candidates.first { UkagakaPackageIdentity.samePath(latest, $0.path) }
+        case "random":
+            selected = candidates.filter { $0.lastPathComponent != activeShellName }.randomElement()
+        default:
+            selected = candidates.first(where: { $0.lastPathComponent.caseInsensitiveCompare(trimmed) == .orderedSame })
+                ?? candidates.first(where: { displayName($0).caseInsensitiveCompare(trimmed) == .orderedSame })
+                ?? candidates.first(where: { UkagakaPackageIdentity.matches(trimmed, directory: $0) })
+        }
+        guard let shellPath = selected else {
             Log.info("[GhostManager] Shell not found: \(trimmed)")
             return false
         }
-
-        let previousShell = activeShellName
+        let nextName = displayName(shellPath)
+        let previousShell = currentShellDisplayName
         // UKADOC: OnShellChanging / OnShellChanged は [NOTIFY] 表記のない GET イベント。
         // 応答スクリプトを再生する（切替後の OnShellChanged の応答を優先する）。
         var changingScript: String?
@@ -710,15 +790,16 @@ extension GhostManager {
             changingScript = EventBridge.shared.requestScript(
                 .OnShellChanging,
                 params: EventReferenceTable.params(forEvent: EventID.OnShellChanging.rawValue, refs: [
-                    "newShellName": trimmed,
+                    "newShellName": nextName,
                     "prevShellName": previousShell,
-                    "newShellPath": shellPath.path
+                    "newShellPath": shellPath.path + "/"
                 ]),
                 to: self,
-                playResponse: false
+                playResponse: false, security: security
             )
         }
-        activeShellName = trimmed
+        discardWindowMoves()
+        activeShellName = shellPath.lastPathComponent
         loadDressupConfiguration()
         applyDesktopAlignmentConfiguration()
         reloadMakotoTranslators()
@@ -732,18 +813,21 @@ extension GhostManager {
         currentScope = 1
         updateSurface(id: keroSurface)
         currentScope = previousScope
+        sendShellInfoNotify(security: security)
         let changedParams = EventReferenceTable.params(forEvent: EventID.OnShellChanged.rawValue, refs: [
-            "shellName": trimmed,
+            "shellName": nextName,
             "ghostName": ghostConfig?.name ?? ghostURL.lastPathComponent,
-            "shellPath": shellPath.path
+            "shellPath": shellPath.path + "/"
         ])
         // 切替タグを含むスクリプトの再生中に呼ばれるため、応答の再生は現在の処理を抜けてから始める。
         let changedScript = EventBridge.shared.requestScript(.OnShellChanged,
                                                              params: changedParams,
                                                              to: self,
-                                                             deferPlayback: true)
+                                                             deferPlayback: true, security: security)
         if changedScript == nil, let changingScript {
-            let context = ScriptTranslationContext(eventID: EventID.OnShellChanging.rawValue)
+            let context = ScriptTranslationContext(eventID: EventID.OnShellChanging.rawValue,
+                references: [nextName, previousShell, shellPath.path + "/"],
+                securityLevel: security.level, securityOrigin: security.origin)
             DispatchQueue.main.async { [weak self] in
                 self?.runScript(changingScript, translationContext: context)
             }
@@ -808,9 +892,12 @@ extension GhostManager {
             activeAnimationIDs.formUnion(animationEngine.activeAnimationIDs)
         }
         // Plain bind animations are displayed as static overlays outside the executors.
+        var frameRegions: [CollisionRegion]?
         if let vm = characterViewModels[scope], vm.currentSurfaceID == surfaceID {
             activeAnimationIDs.formUnion(vm.displayedStaticBindAnimations)
+            frameRegions = vm.baseFrame?.collisions
         }
-        return animationEngine.getCollisions(for: surfaceID, activeAnimationIDs: activeAnimationIDs)
+        return animationEngine.getCollisions(for: surfaceID, activeAnimationIDs: activeAnimationIDs,
+                                             baseFrame: frameRegions)
     }
 }

@@ -17,12 +17,14 @@ ROOT = HERE.parents[1]
 
 
 class Wire:
-    def __init__(self, executable, arguments, directory):
-        self.fragmented = executable.parent.parent.name == 'miyojs'
-        self.initialization_deadline = time.monotonic() + (60 if executable.parent.parent.name == 'phiori' else 5)
+    def __init__(self, executable, arguments, directory, arch=None):
+        self.arch = arch
+        prefix = ["/usr/bin/arch", "-" + arch, "/bin/sh"] if arch else []
+        self.fragmented = executable.name == 'miyojs'
+        self.initialization_deadline = time.monotonic() + (60 if executable.name == 'phiori' or arch else 5)
         self.errors = tempfile.TemporaryFile()
-        self.process = subprocess.Popen([str(executable), *arguments], cwd=directory,
-            env={'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8', 'OURIN_VERIFY_DYLD': '1'},
+        self.process = subprocess.Popen([*prefix, str(executable), *arguments], cwd=directory,
+            env={'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8', 'OURIN_VERIFY_DYLD': '1', 'PYTHONDONTWRITEBYTECODE': '1'},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
         self.pending = b''
         self.selector = selectors.DefaultSelector()
@@ -69,17 +71,18 @@ class Wire:
 
     def close(self):
         self.write('*U:\r\n')
-        self.process.wait(timeout=1)
+        self.process.wait(timeout=10 if self.arch else 1)
         assert self.process.returncode == 0
         self.errors.seek(0)
         libraries = self.errors.read().decode('utf-8', errors='replace')
-        assert '/runtime/' in libraries, 'No positive dyld evidence; shell may have stripped diagnostics'
-        assert '/opt/homebrew/' not in libraries, libraries
+        expected = {'x86_64': '/runtime/osx-x64/bin/', 'arm64': '/runtime/osx-arm64/bin/'}.get(self.arch, '/runtime/')
+        assert expected in libraries, 'No positive dyld evidence; shell may have stripped diagnostics'
+        assert all(x not in libraries for x in ('/opt/homebrew/', '/usr/local/', '/Library/Frameworks/Python.framework/')), libraries
         self.selector.close()
         self.errors.close()
 
 
-def verify_author_miyo(executable, directory):
+def verify_author_miyo(executable, directory, arch=None):
     installed = executable.parent.parent / 'packages/node_modules'
     miyo = installed / 'miyojs'
     author = directory / 'node_modules/miyojs'
@@ -99,7 +102,7 @@ def verify_author_miyo(executable, directory):
         (dependency / 'index.js').write_text(f'module.exports = require({json.dumps(str(bundled))});\n')
 
     for version in ('1.0.5 author fixture', '2.0.3'):
-        wire = Wire(executable, [], directory)
+        wire = Wire(executable, [], directory, arch)
         try:
             assert 'Value: ' + version in wire.request('version')
             if version.startswith('1.'):
@@ -117,6 +120,8 @@ def verify_author_miyo(executable, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('plugins', type=Path)
+    parser.add_argument('--packaged-arch', choices=['arm64', 'x86_64'],
+                        help='Use .plugin packages and verify dyld selected the expected CPU runtime')
     args = parser.parse_args()
     products = args.plugins.resolve()
     results = []
@@ -125,6 +130,8 @@ def main():
             print('Verifying ' + name, file=sys.stderr, flush=True)
             directory = Path(temp) / ('日本語 エンジン-' + name)
             directory.mkdir()
+            root = products / (name + '.plugin') / 'Contents/Resources' if args.packaged_arch else products / name
+            executable = root / 'bin' / name
             arguments = []
             if name == 'miyojs':
                 (directory / 'dictionaries').mkdir()
@@ -150,7 +157,7 @@ def main():
                     shutil.copyfile(sample / filename, directory / filename)
                 shutil.copyfile(HERE / 'fixtures/phiori/probe.py', directory / 'probe.py')
             for count in (1, 2):
-                wire = Wire(products / name / 'bin' / name, arguments, directory)
+                wire = Wire(executable, arguments, directory, args.packaged_arch)
                 try:
                     version = wire.request('version')
                     assert '200' in version or (name == 'phiori' and '204' in version), (name, version)
@@ -176,7 +183,7 @@ def main():
                             'windows_entry_selection': name != 'phiori',
                             'fragmented_unicode_request': name == 'miyojs', 'result': 'PASS'})
             if name == 'miyojs':
-                verify_author_miyo(products / name / 'bin' / name, directory)
+                verify_author_miyo(executable, directory, args.packaged_arch)
                 results[-1]['author_miyo_v1_precedence_and_incomplete_fallback'] = True
     print(json.dumps(results, ensure_ascii=False, indent=2))
 

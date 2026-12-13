@@ -43,6 +43,27 @@ final class RealGhostDisplayTests: XCTestCase {
         let rewrittenChoices: Int
     }
 
+    private enum ReplaySource: String {
+        case onScreenScript
+        case windowsDLLAppKit
+    }
+
+    /// A raw reply captured from an isolated DLL. Decode the original bytes and exercise
+    /// AppKit's backing views without claiming a visible WindowServer capture.
+    @MainActor
+    func testIsolatedWindowsDLLResponsesRenderInAppKit() async throws {
+        guard let manifest = ProcessInfo.processInfo.environment["OURIN_WINDOWS_DLL_REPLAYS"] else {
+            throw XCTSkip("Set OURIN_WINDOWS_DLL_REPLAYS to a temporary manifest of captured wire replies.")
+        }
+        let base = try scratchURL(XCTUnwrap(ProcessInfo.processInfo.environment["OURIN_TEST_BASE_DIR"]))
+        XCTAssertEqual(try UkagakaModuleABI.physicalPath(for: OurinPaths.baseDirectory()), base.path)
+        let cases = try JSONDecoder().decode([DisplayCase].self, from: Data(contentsOf: scratchURL(manifest)))
+        XCTAssertFalse(cases.isEmpty)
+        for item in cases {
+            try await verifyDisplay(item, ghost: scratchURL(item.ghostRoot), source: .windowsDLLAppKit)
+        }
+    }
+
     @MainActor
     func testIsolatedBootResponseDisplaysRealGhost() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -110,7 +131,7 @@ final class RealGhostDisplayTests: XCTestCase {
                 } else {
                     ghost = try scratchURL(displayCase.ghostRoot)
                 }
-                try await verifyDisplay(displayCase, ghost: ghost)
+                try await verifyDisplay(displayCase, ghost: ghost, source: .onScreenScript)
             } catch {
                 XCTFail("Display replay failed for \(displayCase.ghostRoot): \(error)")
             }
@@ -118,11 +139,23 @@ final class RealGhostDisplayTests: XCTestCase {
     }
 
     @MainActor
-    private func verifyDisplay(_ displayCase: DisplayCase, ghost: URL) async throws {
+    private func verifyDisplay(_ displayCase: DisplayCase, ghost: URL, source: ReplaySource) async throws {
         let output = try scratchURL(displayCase.outputDirectory)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let descriptor = try XCTUnwrap(GhostConfiguration.load(from: ghost.appendingPathComponent("ghost/master")))
-        let script = try String(contentsOf: scratchURL(displayCase.scriptPath), encoding: .utf8)
+        let input = try scratchURL(displayCase.scriptPath)
+        let script: String
+        switch source {
+        case .onScreenScript:
+            script = try String(contentsOf: input, encoding: .utf8)
+        case .windowsDLLAppKit:
+            let data = try Data(contentsOf: input)
+            let charset = EncodingAdapter.detectCharset(in: data, default: "UTF-8")
+            let wire = try XCTUnwrap(EncodingAdapter.decode(data, charset: charset))
+            let response = try XCTUnwrap(ShioriWireCodec.parseResponse(wire))
+            XCTAssertEqual(response.status, 200)
+            script = try XCTUnwrap(response.value)
+        }
         let expectsBalloon = displayCase.balloonExpected ?? true
         let hiddenScopes = Set(displayCase.hiddenScopes ?? [])
         let emptyBalloonScopes = Set(displayCase.emptyBalloonScopes ?? [])
@@ -146,7 +179,18 @@ final class RealGhostDisplayTests: XCTestCase {
             XCTAssertEqual(manager.activeBalloonDirectoryURL?.lastPathComponent, expected)
         }
         manager.setupWindows()
-        manager.updateSurface(id: 0)
+        if source == .onScreenScript, spaceTransitionBudget > .zero {
+            // Wait for the desktop before playback. Balloons expire normally
+            // after the script, so delaying their capture would lose output.
+            await withCheckedContinuation { done in
+                manager.updateSurface(id: 0) { done.resume() }
+            }
+            if let initial = manager.characterWindows[0], initial.isVisible {
+                try await waitForDesktop(initial, limit: spaceTransitionBudget)
+            }
+        } else {
+            manager.updateSurface(id: 0)
+        }
         // The SHIORI process already ran under isolation. Only the checked visual script reaches AppKit.
         manager.runTranslatedScript(replay.script)
 
@@ -167,6 +211,8 @@ final class RealGhostDisplayTests: XCTestCase {
             return
         }
 
+        // Keep the whole observation below the ordinary 60-second balloon timeout.
+        let observationDeadline = ContinuousClock.now + .seconds(45)
         var characters: [[String: Any]] = []
         var visibleCharacters = 0
         for scope in hiddenScopes {
@@ -178,7 +224,9 @@ final class RealGhostDisplayTests: XCTestCase {
             let sourceImage = try XCTUnwrap(vm.image, "Scope \(scope) should have a decoded shell surface.")
             XCTAssertGreaterThan(sourceImage.size.width, 0)
             XCTAssertGreaterThan(sourceImage.size.height, 0)
-            try await verifyOnScreen(window, label: "Character \(scope)")
+            if source == .onScreenScript {
+                try await verifyOnScreen(window, label: "Character \(scope)", until: observationDeadline)
+            }
             var image = try capture(window)
             var hasPixels = try hasVisiblePixels(try XCTUnwrap(image.cgImage))
             if !hasPixels {
@@ -224,7 +272,9 @@ final class RealGhostDisplayTests: XCTestCase {
                 XCTAssertEqual(vm.fontColor, config.fontColor)
                 XCTAssertEqual(vm.fontSize, CGFloat(config.fontHeight))
             }
-            try await verifyOnScreen(window, label: "Balloon \(scope)")
+            if source == .onScreenScript {
+                try await verifyOnScreen(window, label: "Balloon \(scope)", until: observationDeadline)
+            }
             let scroll = scope == 0 && displayCase.expectedScrollableChoices != nil
                 ? try verifyScrollableMenu(window, output: output) : nil
             let image = try capture(window, at: output.appendingPathComponent("balloon-\(scope).png"))
@@ -263,6 +313,7 @@ final class RealGhostDisplayTests: XCTestCase {
         }
 
         var summary: [String: Any] = [
+            "verification": source.rawValue,
             "ghost": descriptor.name, "shell": manager.activeShellName, "sourceEvent": displayCase.eventID,
             "excludedTokens": replay.excludedTokens, "rewrittenChoices": replay.rewrittenChoices,
             "configuredBalloon": configuredBalloon,
@@ -283,8 +334,40 @@ final class RealGhostDisplayTests: XCTestCase {
         XCTAssertEqual(!balloons.isEmpty, expectsBalloon)
     }
 
+    // When the Mac switches Spaces the same window may disappear from
+    // WindowServer, then reappear at an offset before the animation finishes.
+    // Allow one optional, bounded waiting budget shared by the whole batch.
+    private var spaceTransitionBudget: Duration = {
+        let value = ProcessInfo.processInfo.environment["OURIN_DISPLAY_TRANSITION_SECONDS"]
+        return .seconds(min(120, max(0, value.flatMap(Int.init) ?? 0)))
+    }()
+
     @MainActor
-    private func verifyOnScreen(_ window: NSWindow, label: String) async throws {
+    private func waitForDesktop(_ window: NSWindow, limit: Duration) async throws {
+        let start = ContinuousClock.now
+        defer {
+            spaceTransitionBudget = max(.zero, spaceTransitionBudget - start.duration(to: ContinuousClock.now))
+        }
+        while ContinuousClock.now < start + limit && !hasVisibleFrame(window) {
+            try await Task.sleep(for: .milliseconds(150))
+        }
+    }
+
+    @MainActor
+    private func hasVisibleFrame(_ window: NSWindow) -> Bool {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        guard let row = windows.first(where: { $0[kCGWindowNumber as String] as? Int == window.windowNumber }),
+              let box = row[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: box as CFDictionary) else { return false }
+        return NSScreen.screens.contains { screen in
+            let key = NSDeviceDescriptionKey("NSScreenNumber")
+            guard let number = screen.deviceDescription[key] as? NSNumber else { return false }
+            return CGDisplayBounds(number.uint32Value).intersects(bounds)
+        }
+    }
+
+    @MainActor
+    private func verifyOnScreen(_ window: NSWindow, label: String, until expiration: ContinuousClock.Instant) async throws {
         guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) else {
             XCTFail("\(label) has no screen intersection at \(window.frame).")
             return
@@ -292,11 +375,15 @@ final class RealGhostDisplayTests: XCTestCase {
         // WindowServer may publish a newly composited surface after AppKit orders its window front.
         let deadline = ContinuousClock.now + .seconds(2)
         while ContinuousClock.now < deadline {
-            let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-            if windows.contains(where: { $0[kCGWindowNumber as String] as? Int == window.windowNumber }) { return }
+            if hasVisibleFrame(window) { return }
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTFail("\(label) was absent from WindowServer's on-screen list at \(window.frame).")
+        let remaining = min(ContinuousClock.now.duration(to: expiration), spaceTransitionBudget)
+        if remaining > .zero {
+            try await waitForDesktop(window, limit: remaining)
+            if hasVisibleFrame(window) { return }
+        }
+        XCTFail("\(label) lacked an on-screen WindowServer frame intersecting an active display at \(window.frame).")
     }
 
     @MainActor

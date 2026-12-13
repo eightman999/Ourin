@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>桜鈴の使い方 · Ourin</title>
+<style>
+:root{--paper:#fcfaf7;--ink:#32292b;--muted:#6f6061;--accent:#9c344a;--wash:#f7edea;--rule:#dfd4cd}
+@media(prefers-color-scheme:dark){:root{--paper:#201c1d;--ink:#f3eeeb;--muted:#cdc0bc;--accent:#ffaabd;--wash:#35272b;--rule:#554849}}
+*{box-sizing:border-box}
+html{scroll-padding-top:1em}
+body{color:var(--ink);background:var(--paper);font:16px/1.85 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;margin:auto;max-width:1140px;padding:0 4vw 3rem;overflow-wrap:anywhere}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:1.2rem 0;font-size:.85rem;color:var(--muted)}
+header{border-bottom:1px solid var(--rule)}
+.brand{display:flex;align-items:center;gap:.6rem;color:var(--ink);font-size:1.3rem;font-weight:600;letter-spacing:.04em}
+.brand svg{width:31px;height:31px;color:var(--accent)}
+.brand small{color:var(--muted);font-size:.76rem;font-weight:500;letter-spacing:.12em}
+a{color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.active{color:var(--ink);font-weight:600;text-decoration:none}
+.switch a{padding:.4rem}
+.layout{display:grid;grid-template-columns:minmax(180px,24%) minmax(0,1fr);gap:6%;align-items:start;margin-top:2.75rem}
+nav{position:sticky;top:2rem;font-size:.9rem}
+nav strong{display:block;font-size:.8rem;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;margin-bottom:.6rem}
+nav a{display:block;padding:.55rem 0;border-bottom:1px solid var(--rule);color:var(--ink);text-decoration:none;line-height:1.6}
+nav a:hover{color:var(--accent)}
+h1,h2{font-family:"Hiragino Mincho ProN","Yu Mincho",Georgia,serif;line-height:1.45;font-weight:600;text-wrap:balance}
+h1{margin:0;font-size:clamp(1.97rem,4vw,2.85rem);letter-spacing:.025em}
+h1+p{font-size:1.09rem}
+h2{font-size:1.55rem;border-top:1px solid var(--rule);padding-top:1.8rem;margin:2.6rem 0 1rem}
+h2:target{color:var(--accent)}
+h3{font-size:1.08rem;line-height:1.65;margin:2rem 0 .5rem}
+p{margin:.8rem 0}
+ol,ul{padding-left:1.6em}
+li{margin:.55em 0;padding-left:.25em}
+li::marker{color:var(--accent);font-weight:600}
+blockquote{background:var(--wash);margin:1.4rem 0;padding:.95rem 1.18rem;border-left:3px solid var(--accent);font-size:.96rem}
+blockquote p{margin:0}
+code{font: .93em/1.5 ui-monospace,monospace;padding:.12rem .27rem;background:var(--wash);border-radius:.2rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:1em 0;padding:.8rem 1rem;border-radius:.3rem;background:var(--wash)}
+pre code{padding:0;background:transparent}
+table{width:100%;border-collapse:collapse;font-size:.94rem;line-height:1.75}
+th,td{text-align:left;padding:.8rem;border-bottom:1px solid var(--rule);vertical-align:top}
+th{background:var(--wash)}
+th:first-child{width:31%}
+footer{margin-top:2.6rem;border-top:1px solid var(--rule)}
+@media(max-width:760px){.layout{display:block;margin-top:1rem}nav{position:static;columns:2;column-gap:1.45rem;margin-bottom:2rem}nav strong{column-span:all;margin-bottom:0}nav a{break-inside:avoid}header{gap:.55rem}body{padding:0 5vw 2rem;font-size:.96rem}th,td{padding:.62rem .3rem}h2{font-size:1.38rem}.brand small{display:none}}
+@media(max-width:385px){nav{columns:1}.brand{font-size:1.08rem}}
+@media print{html{color-scheme:light}body{--paper:white;--ink:black;--muted:#444;--accent:#632535;--wash:#eee;--rule:#aaa;font-size:10pt;max-width:none;padding:0}.layout{display:block;margin-top:1rem}nav,.switch,footer a{display:none}h2,h3{break-after:avoid}tr,blockquote{break-inside:avoid}h2{margin-top:1.3rem;padding-top:1rem}}
+</style>
+</head>
+<body id="top">
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="16" cy="18" r="11.8"/><path d="M12.8 6.5C11-1 21-1 19.2 6.5M4.2 17h23.6M16 24v5.8"/><circle cx="16" cy="22" r="2" fill="currentColor"/><path d="M10 13c.6-1 1.4-1.8 2.6-2.2"/></svg>Ourin <small>説明書</small></div>
+<div class="switch"><a href="USER_GUIDE_ja-jp.html" class="active">日本語</a> | <a href="USER_GUIDE_en-us.html" class="">English</a></div>
+</header>
+<div class="layout">
+<nav aria-label="目次"><strong>目次</strong><a href="#1">1. ゴーストを迎える</a><a href="#2">2. 会話が始まらないとき</a><a href="#3-windows-dll">3. Windows DLL を許可する</a><a href="#4-dllnet">4. 画面、依存 DLL、.NET</a><a href="#5">5. 保存、更新、許可の解除</a><a href="#6">6. 困ったときは</a></nav>
+<main><h1 id="_1">桜鈴の使い方</h1>
+<p>Ourin は、Mac のデスクトップで「ゴースト」と呼ばれるキャラクターと会話するアプリです。はじめにゴーストをそのまま起動してみてください。会話が始まれば、Windows DLL の設定は不要です。</p>
+<blockquote>
+<p><strong>この説明書の対象</strong>　2026年12月13日の開発版です。Windows DLL の機能は専用ヘルパーを同梱したビルドで試せます。<a href="https://github.com/eightman999/Ourin/releases/tag/v0.2.0-beta.1">公開版 0.2.0 Public Beta 1</a> の収録機能とは異なります。</p>
+</blockquote>
+<h2 id="1">1. ゴーストを迎える</h2>
+<ol>
+<li>Ourin を起動します。別の Ourin を使っている場合は、先にそちらを終了してください。同じアプリ識別子のビルドは設定やデータを共有します。</li>
+<li>信頼できる配布元のゴーストを用意します。拡張子が <code>.nar</code> のファイルは展開せず、Finder の「このアプリケーションで開く」で Ourin を選びます。</li>
+<li>導入先と対象を確認してから進めます。キャラクターをダブルクリックすると、作品に応じて会話やメニューが始まります。</li>
+<li>設定は Ourin メニューの「Settings…」または ⌘ とカンマで開けます。終了するときは ⌘Q を使います。保存を終えられるよう、強制終了は避けてください。</li>
+</ol>
+<p>ゴーストの会話を組み立てるのが <strong>栞（SHIORI）</strong>、栞が呼び出す補助機能が <strong>SAORI</strong>、ゴーストの起動やメニュー操作などに反応する拡張が <strong>PLUGIN</strong> です。</p>
+<h3 id="_2">起動のたびにゴーストを選ぶ</h3>
+<p>設定の「General」で「ゴーストを起動時に選択する」をオンにして「設定を保存」を押します。「ゴースト一覧…」でハートを付けた作品を絞り込めます。起動時のハート表示では、お気に入り以外でも前回の作品が「前回起動」に出ます。ハートの付いた候補がないときは「ハート以外」も表示します。検索欄で Esc を押すと検索語を消し、Return で一覧に移ります。</p>
+<p>「詳細設定」では、ドラッグ中に作業領域の端や他のキャラクターに吸い付く距離、位置を保存するかどうか、予定を何分前に知らせるかを変更できます。距離を 0 にすると吸着を止め、通知を 0 分前にすると開始時に知らせます。変更後に「設定を保存」を押します。</p>
+<h3 id="_3">読み上げの速さと送信先を変える</h3>
+<p>設定の「General」→「音声合成」で速度を 0.5〜2 倍にできます。録音済みの音声は変わりません。既定の読み上げ先は「macOS 標準」です。</p>
+<p>この Mac で音声合成サーバーを動かしている場合は、OpenAI 互換ならポート番号、モデル名、声の名前を、Style-BERT-VITS2 ならポート番号、モデル ID、スタイル名を入力して「読み上げ先を適用」を押します。WAV に対応した <code>127.0.0.1</code> のサーバーだけを使えます。読み上げ文には代替テキストも含まれます。Style-BERT-VITS2 は文章を URL に含めるため、アクセスログに残ることがあります。外部に転送しない信頼できるサーバーを選んでください。元に戻すときは「macOS 標準」を選んで適用します。</p>
+<h3 id="_4">ロスト・ユー・サムウェアを始める</h3>
+<p><a href="https://earlduant.blog.fc2.com/">作者のブログ</a>から「ロスト・ユー・サムウェア」の配布案内へ進み、ゴースト単体の <code>Lost_You_Somewhere.nar</code> を入手します。Ourin には作品を同梱していません。</p>
+<ol>
+<li>単体 NAR を Ourin で開きます。ルストリカと専用バルーンの通常版と Large 版が入ります。内蔵の里々が YAYA の辞書を呼び出すため、Wine や Windows DLL の許可は不要です。</li>
+<li>初回は開始を選び、設定を確認して会話を進めます。文字送りが止まったら吹き出しをクリックします。名前を伝えずに進めることもできます。案内が出たらポインターをルストリカに重ねてください。</li>
+<li>最初の会話が終わったら、キャラクターのウィンドウを選んで <strong>M キー</strong>を押すか、ルストリカの手をダブルクリックすると、メニューが開きます。会話の合間に手の上で主ボタンを 0.5 秒以上押して離すか、ボタンを押さずにポインターを往復させてみてください。ホイールを押したときと、下に 2 目盛り回したときでは、別々の反応が返ります。</li>
+<li>文字を大きくするには「動作設定」→「バルーン(吹き出し)の設定」→「大型バルーン使用」を選びます。もう一度選ぶと通常の大きさに戻ります。</li>
+<li>「動作設定」→「シェル(見た目)の設定」→「着せ替え」で「猫耳セット」を選ぶと、猫耳と尻尾が付きます。ルストリカを右クリックして「着せ替え(D)」→「猫 / 猫耳セット」からも選べます。もう一度選ぶと外せます。会話の後は ⌘Q で終了します。</li>
+</ol>
+<p>初回の会話が終わったら、作者配布の追加シェル <code>white</code> または <code>unlax</code> の NAR を Ourin で開きます。ルストリカを右クリックして「シェル(S)」から導入したシェルを選びます。元の姿に戻すには <code>master</code> を選びます。</p>
+<p>「ライツアウト」では、問題を選んでマスをクリックし、「最初からやり直す」や「初期メニュー表示」を選べます。開発版の試験では開始イベントを直接呼び出しました。物語を進めて遊べるようになるまでの動作は未確認です。</p>
+<p>同名のゴーストを区別したいときは、Ourin を終了し、ターミナルでアプリのあるフォルダに移動します。次の例は確認した配布版のルストリカを UUID で起動します。作品の更新で UUID が変わることがあります。</p>
+<pre class="codehilite"><code class="language-sh">open ./Ourin.app --args --ghost m4n64KPs99B4GodmLythlw==
+</code></pre>
+
+<p>Windows 版 SSP が入った実行ファイルは、この手順では使用しません。</p>
+<h3 id="crave-the-grave-haine">Crave The Grave (Haine)</h3>
+<p><a href="https://github.com/apxxxxxxe/Haine/releases/tag/v1.5.3">作者配布の Haine.nar v1.5.3</a> と、この版に対応する専用の栞 <code>haine.plugin</code> を使います。Apple Silicon の Mac で動作を確認しました。Windows DLL の許可は不要です。</p>
+<ol>
+<li>手元に <code>haine.plugin</code> があれば手順 2 へ進みます。通常の一括配布には含まれないため、自分で作る場合は Xcode、Python 3、Rust と Cargo を用意し、Ourin のソースのルートで <code>python3 engines/haine/build.py --check</code> を実行します。初回はインターネット接続が必要です。</li>
+<li>Ourin の「プラグインを探す・管理…」→「SHIORIエンジン」→「プラグインを導入…」で <code>haine.plugin</code> を選びます。手順 1 で作った場合は <code>build/haine/packages/haine.plugin</code> にあります。</li>
+<li><code>Haine.nar</code> を Ourin で開きます。導入済みならゴーストを再起動します。初回の会話は文字送りが止まるたびに吹き出しをクリックして進めます。</li>
+<li>会話が終わったらハイネの<strong>頭をダブルクリック</strong>し、吹き出しの「話の続き」を選びます。「邂逅」の全 3 話が終わると、メニューに「トーク統計」や「回想」が加わります。</li>
+</ol>
+<p>進行状況は正常終了時にゴーストの <code>ghost/master/vars.json</code> に保存されます。更新後に起動できない場合は、まず作品と栞の版を確認してください。<code>haine.dll</code> が変わると、対応するプラグインが必要です。</p>
+<h2 id="2">2. 会話が始まらないとき</h2>
+<table>
+<thead>
+<tr>
+<th>作品が使うもの</th>
+<th>最初に試すこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>YAYA、里々、華和梨</td>
+<td>内蔵の栞で起動します。内蔵の華和梨には macOS 13 以降が必要です。</td>
+</tr>
+<tr>
+<td>macOS 用の追加の栞</td>
+<td>「プラグインを探す・管理…」の「SHIORIエンジン」で「プラグインを導入…」から <code>.plugin</code> を選択します。</td>
+</tr>
+<tr>
+<td>Windows 専用の栞、PLUGIN、SAORI</td>
+<td>次の手順で必要な DLL だけを許可します。Apple Silicon では Wine も Rosetta 2 も必要ありません。</td>
+</tr>
+</tbody>
+</table>
+<p>追加の栞を作品ごとに指定するには「ゴーストに使用…」を選び、ゴーストを再起動します。「自動選択に戻す…」で割り当てを解除できます。開発版で用意した 21 種は Apple Silicon と Intel の両方で使えます。古いパッケージには片方の CPU 専用のものがあります。必要な macOS のバージョンも確認してください。</p>
+<h2 id="3-windows-dll">3. Windows DLL を許可する</h2>
+<ol>
+<li>設定の「Windows DLL」で用途を選び、「DLL を選択…」を押します。栞は通常、導入済みの作品の <code>ghost/master/</code> にあります。作品の <code>descript.txt</code> の <code>shiori</code>、プラグインの <code>filename</code> などを確認してください。</li>
+<li>辞書が必要な場合は「辞書」の「追加…」で選びます。YAYA なら <code>yaya.txt</code> と、そこから読み込む辞書や設定ファイルを指定します。たとえば PLUGIN の設定に <code>dic,main.uka</code> と <code>dicdir,System_yaya</code> があれば、<code>main.uka</code> と <code>System_yaya</code> 内の各 <code>.dic</code> ファイルも加えます。複数選択できます。個人情報や以前のセーブは追加しないでください。</li>
+<li>標準の栞で動く作品で原版を試す場合に限り、「内蔵の栞よりこの DLL を優先する」をオンにします。macOS 版の明示指定や、作品ごとの追加の栞の割り当てが優先されます。</li>
+<li>必要な場合だけ次の節のオプションを選びます。対象のパス、SHA-256、渡すファイルを確認して「許可」を押します。</li>
+<li>Ourin を終了して起動し直し、対象の作品やメニューで動作を確認します。NAR を導入しただけでは Windows DLL は実行されません。</li>
+</ol>
+<blockquote>
+<p><strong>許可する前に</strong>　DLL が返す桜スクリプトやイベントを Ourin が実行することがあります。依存先を含めて、入手元と内容を信頼できるファイルだけを選んでください。</p>
+</blockquote>
+<h2 id="4-dllnet">4. 画面、依存 DLL、.NET</h2>
+<h3 id="_5">確認画面を使う</h3>
+<p>「ダイアログを許可」をオンにすると、対応する <code>MessageBox</code>、<code>TaskDialog</code>、<code>TaskDialogIndirect</code> の本文と標準ボタンが macOS の確認画面に表示されます。DLL 内の日本語の文字列も表示できます。<code>TaskDialogIndirect</code> の補足文と脚注は本文に続けて表示します。画面上部の呼び出し元を確認してから選択してください。ボタンの結果が DLL に戻ります。30 秒で応答がなければ、選択せずに閉じます。1 回の呼び出しで表示できるのは 1 件です。</p>
+<p>グラフ用の <code>hanayu.dll</code> は用途を SAORI にし、表示を許可します。「辞書」に同じフォルダの <code>hanayu.txt</code> を追加すると、Ourin が棒・折れ線・レーダーグラフを描けます。元の DLL は実行しません。<code>usetime</code> はそのゴーストの累計使用分数です。日別履歴や独自の Windows ウィンドウ全般には対応していません。</p>
+<h3 id="dll">ほかの DLL を使う</h3>
+<p>親の DLL を選んだ画面の「依存 DLL」で「追加…」を押します。たとえば <code>main.dll</code> が <code>helper.dll</code> を呼ぶ場合は、<code>main.dll</code> の許可に <code>helper.dll</code> を加えます。依存先にも必要な DLL がある場合は、それも個別に追加します。</p>
+<p>親と同じフォルダかその下にある、同じ CPU 向けの DLL を選びます。名前または序数で指定した関数を呼び出せます。未バインドの RVA 形式の遅延インポートは、許可した DLL と対応する API に限り、起動前に解決します。選んだ DLL の内容は親と共有されます。Windows のシステム DLL は追加できません。Ourin がほかのフォルダやインターネットから DLL を探すことはありません。</p>
+<h3 id="net-dll">.NET の DLL を使う</h3>
+<p>作品に <code>dnproxy.ini</code> と C#・VB のソースがある場合は D.N.Proxy、<code>Ghost.csx</code> なら Rosalind、Kanahebi 用の Python スクリプトなら Kanahebi の追加の栞を先に試してください。各パッケージに Mac 用の .NET が含まれます。Windows DLL の許可は不要です。作品のコードが動くため、信頼できる配布元のものを使ってください。</p>
+<p>対応候補には「.NET 限定インタープリター」が表示されます。実行を許可するチェックを入れ、内容を確認してから許可します。専用の処理系が対応する中間言語（CIL）だけを読みます。Mac に .NET を追加でインストールする必要はありません。</p>
+<p>文字列、バイト列、仮想メモリを使う静的な <code>Request</code> 関数の一部が対象です。</p>
+<p>補助の .NET DLL が必要な場合は、本体の「依存 DLL」で「追加…」を押し、同じフォルダかその下から選びます。選び直したら、実行を許可するチェックをもう一度入れてください。本体と同じ CPU 向けで、参照先と名前・バージョンが一致する署名なしの IL 専用 DLL が対象です。1 件 32 MiB、合計 64 MiB、8 件まで追加できます。</p>
+<p>本体から直接呼び出す公開型の公開静的メソッドの一部に対応します。補助 DLL にフィールドや静的初期化処理がある場合、ほかの補助 DLL をさらに呼ぶ場合、ネイティブ DLL を呼ぶ場合は動作しません。辞書や専用保存も使えません。</p>
+<p>確認画面が必要な場合だけ「.NET の確認ダイアログを許可」も選びます。Windows Forms・WPF の <code>MessageBox.Show</code> と Visual Basic の <code>Interaction.MsgBox</code> の一部を Mac の確認画面で開き、選んだボタンを DLL に返します。表示は要求 1 回につき 1 件までで、30 秒後に自動で閉じます。独自のフォーム、XAML 画面、P/Invoke は使えません。</p>
+<h2 id="5">5. 保存、更新、許可の解除</h2>
+<p>Windows の栞の保存は初期状態でオフです。辞書を追加した対応版の YAYA・AYA・里々で「この栞のセーブをOurin専用領域に残す」をオンにすると、正常終了時に Application Support 内の <code>Ourin-WindowsDLL-Data</code> に保存されます。初期化と終了の両方に対応する DLL が必要です。書き込みが完了しなければ前回のデータを残します。元のセーブの読み込みや上書きは行いません。</p>
+<ul>
+<li><strong>更新したとき</strong>　「変更を確認」から「再確認・変更…」を開き、変更されたファイルを確認して再許可します。親 DLL の場所や内容が変わると保存先も分かれます。以前の保存データは残ります。</li>
+<li><strong>利用をやめるとき</strong>　対象の「許可を解除」を選び、Ourin を再起動します。辞書や DLL の原本は残ります。</li>
+</ul>
+<h3 id="_6">プラグインに渡る会話と入力</h3>
+<p>開発版では、発話通知を受け取る設定のプラグインに、ゴーストの台本や「話しかける」で入力した本文が渡ります。パスワード入力欄に対する応答はこの通知から除きます。外部サービスと連携するプラグインでは、送信先や利用料金を先に確認してください。</p>
+<p>macOS 移植版の <code>main.dylib</code> が同梱されていれば、設定に <code>main.dll</code> と書かれていても移植版が優先されます。信頼できる配布元のファイルを使ってください。Windows DLL の許可を解除しても macOS 版は無効になりません。</p>
+<h3 id="windows-mailbox">Windows 版の MailBox で伝言を残す</h3>
+<p>「Windows DLL」で用途を PLUGIN にして、MailBox の <code>main.dll</code> を選びます。「このプラグインの専用データベースを保存する」をオンにして、仮想 DB 名に <code>mailBox.db</code> と入力します。許可して Ourin を再起動してください。既存の DB ファイルを選ぶ必要はありません。</p>
+<p>Ourin は初回に空の保存先を用意します。通常どおり終了すると伝言と既読状態が残ります。DLL の場所や内容、DB 名を変えると別の保存先になります。SQLite 3 の <code>DELETE</code> 方式に対応し、DB と一時ジャーナルは合計 4 MiB までです。保存には <code>unload</code> または <code>multi_unload</code> が必要です。依存 DLL や .NET と併用できません。</p>
+<h3 id="_7">発言履歴の扱い</h3>
+<p>ゴーストごとに直近 200 件の発言を保持します。1 件が 100 万文字を超えると、その先の部分だけを暗号化して一時ファイルに移します。書き込めないときはメモリに全文を残します。ゴーストを終了すると一時ファイルを削除します。強制終了でファイルが残った場合も、復号用の鍵は保存されません。</p>
+<h3 id="_8">ゴーストが取得したファイルと通信結果</h3>
+<p>開発版では、HTTP で取得したファイルは通常、作品の <code>ghost/master/var</code> に入ります。作者は <code>--file</code> でファイル名を指定できます。<code>--nofile</code> はファイルを作らず本文を栞に渡します（128 KiB まで）。エラー本文は既定で破棄し、<code>--keep-error-body</code> があるときに限り対応する応答の本文を受け取ります。HTTP 204 や認証を要求する応答では、保存済みファイルを維持します。</p>
+<p><code>--info</code> を指定した通信では、転送を試みると完了・失敗の前に接続方式や所要時間を栞に通知します。HTTPS の <code>--http3</code> は HTTP/3 が使えない場合も macOS の選んだ方式で通信します。</p>
+<h2 id="6">6. 困ったときは</h2>
+<table>
+<thead>
+<tr>
+<th>症状</th>
+<th>確認する場所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>許可ボタンを押せない</td>
+<td>同梱ヘルパーの有無、用途、必要なチェック、起動設定ファイルの指定を確認します。</td>
+</tr>
+<tr>
+<td>辞書を追加できない</td>
+<td>親と同じフォルダか配下の <code>txt</code>・<code>dic</code>・<code>aym</code>・<code>uka</code>・<code>kis</code>・<code>cfg</code>・<code>ini</code> が対象です。各 8 MiB、計 32 MiB、128 件までです。</td>
+</tr>
+<tr>
+<td>依存先を追加できない</td>
+<td>親のフォルダ内にある同じ CPU 向けの DLL を選びます。相対パスは 128 文字までです。半角英数字と <code>_</code>・<code>-</code>・<code>.</code> を使った名前で、各 32 MiB、計 64 MiB、8 件までです。リンクとシステム DLL は選べません。</td>
+</tr>
+<tr>
+<td>許可後も起動できない</td>
+<td>まず個別の割り当てや辞書を確認します。未対応の Windows API、圧縮形式、.NET の命令などで停止した場合に Wine へ自動で切り替わることはありません。</td>
+</tr>
+<tr>
+<td>文字化けする、機能が足りない</td>
+<td>作品名、Ourin と macOS の版、選んだ栞、操作手順、表示されたエラーを控えます。ログを共有する場合は、個人情報や認証情報を取り除いてください。</td>
+</tr>
+</tbody>
+</table>
+<p><a href="https://furinlab.com/ourin/">公式サイト</a> ・ <a href="https://furinlab.com/ourin/compatibility/">対応状況</a> ・ <a href="https://github.com/eightman999/Ourin/issues">不具合報告</a></p></main>
+</div>
+<footer><span>Ourin · Furin Lab · CC BY-SA 4.0</span><a href="#top">先頭へ ↑</a></footer>
+</body>
+</html>

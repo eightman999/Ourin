@@ -19,6 +19,7 @@ struct SstpUIEffect: Sendable, Equatable {
         case dumpSurface(params: [String])
         /// EXECUTE moveasync。引数検証済みの値のみ。
         case moveWindowAsync(scope: Int, x: Int, y: Int, time: Int, method: String, ignoreSticky: Bool)
+        case moveAsyncCommand(args: [String])
         /// EXECUTE settrayballoon。
         case setTrayBalloon(options: [String])
         /// EXECUTE CallGhost。
@@ -35,6 +36,7 @@ struct SstpUIEffect: Sendable, Equatable {
         case extractArchive(params: [String])
         /// SHIORI / EXECUTE X-Force-Activate-Me 相当のウィンドウ前面化。
         case forceActivate
+        case fineInput(eventID: String, initialText: String)
     }
 
     /// 効果の種別。

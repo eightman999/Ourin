@@ -16,6 +16,8 @@ struct YayaRequest: Codable {
 
     let cmd: String
     let ghost_root: String?
+    var saori_root: String?
+    var shell_descriptors: [String: String]?
     /// Keep the caller's directory spelling in the dictionary's load callback.
     let load_directory: String?
     let persistence_config: PersistenceConfiguration?
@@ -71,6 +73,9 @@ final class YayaAdapter: GhostShioriRuntime {
     /// Resource manager for handling SHIORI resource GET requests
     public var resourceManager: ResourceManager?
     private let saoriManager = SaoriManager()
+    private var saoriRoot: URL?
+    private var shellFiles: [String: String]?
+    private var isSaoriModule: Bool { saoriRoot != nil }
 
     /// FMO スナップショット供給クロージャ（READFMO 用）。
     /// AppDelegate が起動時に設定する。`id.key\x01value\r\n` 形式の文字列を返すこと。
@@ -232,6 +237,12 @@ final class YayaAdapter: GhostShioriRuntime {
     }
 
     private func handleHostOperation(_ hostOp: String, payload: [String: Any]) throws {
+        // A nested SAORI may process its own dictionaries but must not open
+        // another helper, call native libraries or inherit host operations.
+        guard !isSaoriModule else {
+            try sendJSONObject(["ok": false, "error": "host operation unavailable in SAORI"])
+            return
+        }
         switch hostOp {
         case "plugin":
             let req = payload["params"] as? [String: Any] ?? [:]
@@ -326,12 +337,17 @@ final class YayaAdapter: GhostShioriRuntime {
             if let enc = e.encoding { dict["encoding"] = enc }
             return dict
         }
-        let req = YayaRequest(cmd: "load", ghost_root: physicalRoot, dic: dicEntries.map { $0.path },
+        var req = YayaRequest(cmd: "load", ghost_root: physicalRoot, dic: dicEntries.map { $0.path },
                               dic_entries: structured, encoding: encoding,
                               env: ["LANG":"ja_JP.UTF-8"], method: nil, id: nil,
                               headers: ["Charset":"UTF-8"], ref: nil, loadDirectory: ghostRoot.path,
                               persistenceConfig: persistenceConfig)
 
+        if let root = saoriRoot {
+            guard let physical = UkagakaModuleABI.physicalPath(for: root) else { return false }
+            req.saori_root = physical
+            req.shell_descriptors = shellFiles
+        }
         // 辞書ロードはタイムアウト付きで実行する。
         // ヘルパー側のパース不具合（無限ループ等）でロードが返らなくても、
         // GhostManager の起動バックグラウンドスレッドを永久にブロックさせない。
@@ -474,21 +490,27 @@ final class YayaAdapter: GhostShioriRuntime {
 
     /// yaya.dll をプラグイン等の SHIORI 以外の形で使うモジュールとして辞書を読み込む。
     /// 設定ファイルは DLL と同名の `.txt`（yaya.dll → yaya.txt）。SAORI はモジュールのフォルダから探す。
-    func loadModule(root: URL, configName: String) -> Bool {
+    func loadModule(root: URL, configName: String, saoriRoot: URL? = nil,
+                    shellFiles: [String: String]? = nil) -> Bool {
+        self.saoriRoot = saoriRoot
+        self.shellFiles = shellFiles
+        let asSaori = isSaoriModule
         saoriManager.addSearchPath(root.appendingPathComponent("saori", isDirectory: true))
         saoriManager.addSearchPath(root, prioritized: true)
-        var collector = DicCollector()
+        var collector = DicCollector(ghostBoundary: asSaori ? root : nil, containedPaths: asSaori)
         let configURL = root.appendingPathComponent(configName)
         let content = (try? String(contentsOf: configURL, encoding: .utf8))
             ?? (try? String(contentsOf: configURL, encoding: .shiftJIS))
         if let content {
             collectDicEntries(content: content, baseURL: root, sourceName: configName, collector: &collector, visited: [])
         } else {
+            guard !asSaori else { return false }
             let contents = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
             collector.entries = contents
                 .filter { $0.pathExtension.lowercased() == "dic" }
                 .map { DicEntry(path: $0.lastPathComponent, encoding: nil, sourceConfig: "(fallback)", sourceLine: 0) }
         }
+        if asSaori && collector.entries.isEmpty { return false }
         return load(
             ghostRoot: root,
             dicEntries: collector.entries,
@@ -546,8 +568,12 @@ final class YayaAdapter: GhostShioriRuntime {
     }
 
     /// Bridge helper for yaya_core SAORI request operations.
-    func handleSaoriRequest(module: String, request: String, charset: String = "UTF-8") -> String? {
+    func handleSaoriRequest(module: String, request: String, charset: String = "UTF-8",
+                            negotiateCharset: Bool = false) -> String? {
         do {
+            if negotiateCharset {
+                return try saoriManager.requestFromFunctionEx(moduleName: module, requestText: request)
+            }
             return try saoriManager.request(moduleName: module, requestText: request, charset: charset)
         } catch {
             NSLog("[YayaAdapter] SAORI request failed: \(error)")
@@ -582,7 +608,8 @@ final class YayaAdapter: GhostShioriRuntime {
             }
             let requestText = (params["request"] as? String) ?? ""
             let charset = (params["charset"] as? String) ?? "UTF-8"
-            guard let response = handleSaoriRequest(module: module, request: requestText, charset: charset) else {
+            guard let response = handleSaoriRequest(module: module, request: requestText, charset: charset,
+                                                   negotiateCharset: params["negotiateCharset"] as? Bool == true) else {
                 return ["ok": false, "error": "saori request failed"]
             }
             // Parse the SAORI response so the helper can use Result/Value0.. directly
@@ -609,7 +636,7 @@ final class YayaAdapter: GhostShioriRuntime {
             guard let module = params["module"] as? String, !module.isEmpty else {
                 return ["ok": false, "error": "module parameter required"]
             }
-            let charset = (params["charset"] as? String) ?? "UTF-8"
+            let charset = params["charset"] as? String
             let securityLevel = params["securityLevel"] as? String
             let securityOrigin = params["securityOrigin"] as? String
             let arguments = (params["arguments"] as? [String]) ?? []

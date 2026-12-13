@@ -247,6 +247,7 @@ struct SakuraScriptDocumentationCoverageTests {
             "execute": ["executeSakuraScriptExecuteCommand"],
             "load": ["executeLoad"],
             "lock": ["executeLockCommand"],
+            "moveasync": ["executeMoveCommand"],
             "reload": ["executeReload"],
             "sound": ["executeSoundCommand"],
             "unload": ["executeUnload"],

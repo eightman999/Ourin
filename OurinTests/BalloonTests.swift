@@ -247,6 +247,47 @@ struct BalloonTests {
     }
 
     @MainActor
+    @Test func firstClickInABalloonActivatesOnlyTheRenderedLink() async throws {
+        let size = BalloonView.balloonSize(for: nil, config: nil)
+        let rect = BalloonView.textLayoutRect(for: nil, size: size)
+        for positioned in [false, true] {
+            let model = BalloonViewModel()
+            let offset = positioned ? CGPoint(x: 32, y: 24) : .zero
+            if positioned { model.moveTextCursor(to: offset) }
+            model.text = "選択項目"
+            let anchor = BalloonAnchorRange(id: "OnChoose", references: ["7"], text: model.text,
+                                            range: NSRange(location: 0, length: model.text.utf16.count),
+                                            originPluginID: "fixture", choiceIndex: 7)
+            model.anchors = [anchor]
+            var clicked = [BalloonAnchorRange]()
+            var background = 0
+            let view = BalloonView(viewModel: model, onClick: { background += 1 }, onAnchorClick: { clicked.append($0) })
+            let panel = GhostInputWindow(ghostContent: NSHostingController(rootView: view))
+            panel.isReleasedWhenClosed = false
+            panel.isMovableByWindowBackground = true
+            panel.setFrame(CGRect(origin: CGPoint(x: 60, y: 60), size: size), display: true)
+            panel.orderFront(nil)
+            defer { panel.orderOut(nil); panel.close() }
+            try await Task.sleep(for: .milliseconds(150))
+            let host = try #require(panel.contentView)
+            host.layoutSubtreeIfNeeded()
+            panel.displayIfNeeded()
+            let point = CGPoint(x: rect.minX + offset.x + 12, y: size.height - rect.minY - offset.y - 8)
+            for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: panel.windowNumber, context: nil, eventNumber: 4200, clickCount: 1, pressure: 1))
+                try #require(event.window === panel)
+                if type == .leftMouseDown { #expect(host.acceptsFirstMouse(for: event)) }
+                panel.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            #expect(clicked == [anchor])
+            #expect(background == 0)
+        }
+    }
+
+    @MainActor
     @Test func flowingMenuReachesLastChoiceWithManualAndAutomaticScrolling() async throws {
         let model = BalloonViewModel()
         model.autoscrollEnabled = false

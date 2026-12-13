@@ -11,6 +11,8 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+from macho_bundle import sign_local_binary
 
 
 def main():
@@ -18,6 +20,7 @@ def main():
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--products", type=Path, default=ROOT / "build/engines")
     parser.add_argument("--build-missing", action="store_true")
+    parser.add_argument("--adhoc-sign", action="store_true", help="Sign only the local staged copies")
     args = parser.parse_args()
     products, destination = args.products.resolve(), args.destination.resolve()
     if products == destination or products in destination.parents or destination in products.parents:
@@ -57,6 +60,8 @@ def main():
                 else:
                     shutil.copy2(path, target / path.name)
             shutil.copy2(source / "README.upstream.md", target / "README.upstream.md")
+            if args.adhoc_sign:
+                sign_local_binary(staging / entry["module"])
             entry["files"] = {str(path.relative_to(target)): hashlib.sha256(path.read_bytes()).hexdigest()
                               for path in sorted(target.rglob("*")) if path.is_file()}
             (target / "ENGINE.metadata.json").write_text(json.dumps(entry, ensure_ascii=False, indent=2) + "\n")

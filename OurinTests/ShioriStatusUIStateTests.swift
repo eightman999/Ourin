@@ -15,7 +15,8 @@ struct ShioriStatusUIStateTests {
         manager.balloonWindows[1]?.close(); manager.balloonWindows[0]?.close()
         manager.balloonWindows[1] = second; manager.balloonWindows[0] = first
         vm0.balloonID = 2; vm1.balloonID = 0
-        manager.pendingChoices = [(title: "選択", action: .event(id: "OnChoice", references: []), pluginOrigin: false)]
+        manager.pendingChoices = [.init(title: "選択", action: .event(id: "OnChoice", references: []),
+                                        pluginOrigin: false, originPluginID: nil)]
         #expect(!manager.shioriStatusFlags().contains("choosing"))
         #expect(!manager.shioriStatusFlags().contains(where: { $0.hasPrefix("balloon(") }))
         first.orderFront(nil); second.orderFront(nil)

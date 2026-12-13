@@ -1,6 +1,6 @@
 # PLUGIN/2.0M — macOS ネイティブ差分仕様（Draft）
 **Status:** Draft  
-**Updated:** 2026-06-26  
+**Updated:** 2026-12-13
 **Audience:** ベースウェア実装者 / プラグイン作者  
 **Scope:** UKADOC **PLUGIN/2.0** を母体に、macOS ネイティブで運用するための差分を規定  
 **非目標:** PLUGIN/1.0 DLL のバイナリ互換（※語彙・挙動の互換のみ対象）
@@ -30,7 +30,7 @@
 
 ## 1. 目的と設計方針
 - **PLUGIN/2.0** の語彙・プロトコル（`GET/NOTIFY PLUGIN/2.x`・CRLF区切り・`ID/Reference*`・`Script/ScriptOption`・`Target` など）を維持しつつ、**macOS のネイティブ実体（Bundle/.plugin）**で安全に拡張できるよう差分規定する。  
-- 文字コードは **UTF‑8 を既定**に改め、**JIS 系（Shift_JIS / Windows‑31J）互換**は受理する方針。  
+- プラグインごとに `descript.txt` と `version` 応答で文字コードを決める。省略時は Shift_JIS を使う。
 - **1.0 互換は挙動互換**（語彙・振る舞い）に限り、**バイナリ互換は対象外**。
 
 ## 2. 用語
@@ -44,12 +44,12 @@
 - **NOTIFY 強制イベント**では、返したスクリプトは無視される——2.0 と同一解釈。
 
 ## 4. OS / CPU 要件
-- **最小 OS:** **macOS 10.15（Catalina）以降**（= 32bit 非対応世代）。  
+- ネイティブ版には 64 ビットの macOS 実行ファイルを使う。必要な macOS の版は Ourin 本体とプラグインそれぞれの動作条件による。
 - **配布形態:** **Universal 2**（`arm64 + x86_64`）を推奨必須。  
 - **Rosetta 2:** Apple silicon 上で **x86_64 ホストを Rosetta**で動かす場合、**読み込むプラグインも x86_64**で一致させる。
 
 ## 5. 実体（バンドル形式）
-- Windows の **DLL** に相当する実体は、macOS では **Loadable Bundle（`.plugin` / `.bundle`）** とする。ロードは **CFBundle/Bundle** API を用いる。  
+- ネイティブ版は `.plugin` / `.bundle` 内の実行ファイル、または単体の `.dylib` を読み込む。
 - バンドル構造（典型）：
   ```text
   MyPlugin.plugin/
@@ -85,29 +85,29 @@ SomePlugin_mac/
 
 ### 5.2 macOS 独自制約と互換ビュー
 
-Ourin は Windows DLL/PE plugin のバイナリ実行互換を提供しない。既存の `*.dll` / `*.exe` 資産は
-`descript.txt`、`install.txt`、`message.*.txt` 等のメタデータを読む対象であり、Mach-O の
-`.plugin` / `.bundle` へ移植されていない限り `request` の送信対象にはしない。
+開発版は macOS 版のモジュールと内蔵エンジンを優先する。例えば `filename,main.dll` でも、同じフォルダに移植版の `main.dylib` があればこちらを読み込む。
+Windows DLL の互換ヘルパーを含むビルドでは、対象の DLL を PLUGIN として個別に許可すると、対応する x86 / x64 コードや一部の .NET IL を別プロセスで解釈できる。Wine は不要。任意の EXE や Windows のデスクトップ環境全体は実行できない。
+設定と制限は[利用ガイド](USER_GUIDE_ja-jp.md)と[Windows DLL の手順](https://github.com/eightman999/Ourin/wiki/Windows-DLL)を参照。
 
 この差異を UI・プロパティ・テストで一貫して扱うため、ホストは `PluginCompatibilityEntry` を互換ビューとして公開する。
 
 | フィールド | 意味 |
 |---|---|
 | `path` / `compatibilityPath` | `descript.txt` の `filename` から得る互換パス。`pluginlist.index(n).path` はこれを返す。legacy DLL では元 DLL パスになる。 |
-| `executablePath` | 実際にロード可能な macOS `.plugin` / `.bundle` のパス。legacy metadata-only では `compatibilityPath` と同じ値を返す。 |
+| `executablePath` | 実行モジュールのパス。パスの有無だけで実行可否を判定しない。 |
 | `packagePath` | `install.txt` 付き plugin パッケージディレクトリ。存在しない場合は空または nil。 |
-| `native` | macOS native bundle としてロード可能なら `1`、metadata-only なら `0`。 |
-| `executionState` | `native` または `metadataOnly`。 |
+| `native` | macOS のモジュールまたは内蔵エンジンでロード済みの場合に真。 |
+| `executionState` | `native`、`windowsDLL`（許可した DLL が起動中）、`metadataOnly`（情報のみ）のいずれか。 |
 | `canDispatchRequests` | PLUGIN `GET` / `NOTIFY` を送れる場合のみ true。Windows DLL metadata-only は false。 |
 | `filename` / `charset` / `message.*` | SSP 由来の表示・互換メタデータ。実行可否とは独立して保持する。 |
 
-PLUGIN request の `Target` 解決では、native としてロード済みの plugin に限り、`id` / `name` /
+PLUGIN request の `Target` 解決では、ロード済みで要求を送れる plugin に限り、`id` / `name` /
 `compatibilityPath` / `executablePath` / `packagePath` を照合対象にできる。metadata-only plugin は
 `pluginlist.*` や開発ツールの一覧には現れるが、イベントディスパッチ対象にはならない。
 
 ## 6. ワイヤプロトコル（2.0 との差分）
-- **版表記:** 先頭行のプロトコル名は `PLUGIN/2.0M` を用いる（構文は 2.0 と同形）。  
-- **Charset 既定:** 2.0M では **UTF‑8** を未指定時の既定とする。互換のため `Shift_JIS` / `Windows‑31J` 等のラベルを受理する（実体は CP932 相当として扱ってよい）。  
+- **版表記**　2.0M はこの差分仕様の名称。要求行には `GET PLUGIN/2.0` または `NOTIFY PLUGIN/2.0` を使う。
+- **文字コード**　最初は `descript.txt` の `charset`、以後は `version` 応答の `Charset` に従う。それぞれ省略時は Shift_JIS。UTF-8 で送受信する場合は明示する。
 - **改行・終端:** 2.0 と同じく **CRLF**、**空行でヘッダ終端**。値中の改行等は URL エンコードを推奨（2.0 の慣行に従う）。
 
 ## 7. API（エクスポート関数・メモリ管理）
@@ -123,7 +123,8 @@ PLUGIN request の `Target` 解決では、native としてロード済みの pl
 - **メモリ管理**：既定は **呼び出し側（ホスト）でコピー/破棄**。必要なら `plugin_free()` を任意提供。
   ホストは応答を複製するだけで `plugin_free()` を自動では呼ばない（静的バッファを返す実装と両立させるため）。
 - **load の引数**：ホストは `malloc` 確保・NUL 終端・**末尾 `/` 付き**のディレクトリを `load(ptr, len)` 形式で渡す。
-  所有権はモジュールへ移るので `free()` してよい。`int load(const char*)` の実装もそのまま受け取れる。戻り値 0 はログに残すがロードは継続する。
+  所有権はモジュールへ移るので `free()` で解放する。`int load(const char*)` の実装も同じポインターを受け取れる。
+  `loadu` があれば `load` より優先する。成功時は 0 以外を返す。0 を返した場合は記述情報を一覧に残し、`request` と `unload` は呼び出さない。
 - **Windows DLL 互換 ABI（任意）**：DLL のソースを変えずに移植する場合、Windows と同じ
   ```c
   int   load(void *h, long len);      // h は free する
@@ -133,14 +134,14 @@ PLUGIN request の `Target` 解決では、native としてロード済みの pl
   bundle にしない単体 `.dylib` はこの規約を既定とする。HEADLINE の `execute` も同じ扱い。
 - **配置と解決**：`plugin/<name>/descript.txt` の `filename`（例 `Foo.dll`）から、同じディレクトリの
   `Foo.dylib` / `libFoo.dylib` / `Foo.plugin` / `Foo.bundle` / `Foo.so` を大小文字を区別せずに探す。
-  `install.txt` は不要。Windows PE（`MZ`）の `.dll` 自体は実行対象にしない。HEADLINE（`headline/<name>/`）・SAORI も同じ規則で解決する。
+  設置済みフォルダの探索には `install.txt` は不要。許可のない Windows DLL は直接実行しない。
 
 ## 8. イベント分岐（実装指針）
 - リクエストは **ID ヘッダ**と任意個の **ReferenceN** で表現される（2.0 と同様）。ID ごとに処理を分岐する。  
 - 代表例：
   - `ID: version` … `Value:` ヘッダで自プラグインのバージョンを返す。必要なら `Charset:` をここで宣言。  
   - `ID: OnMenuExec`（GET） … メニュー選択に応じた `Script:` を返す。  
-  - `ID: OnSecondChange`（NOTIFY 強制） … スクリプトは返しても処理系で無視され得るため、`204 No Content` か `200 OK` のみ返す実装を推奨。  
+  - `ID: OnSecondChange` はタイマーから GET で届く。NOTIFY で届いたときは返したスクリプトは再生されない。
 - `Sender`/`Target` の意味は 2.0 と同一（Sender は起点、Target は返信先）。
 
 ## 9. 設定ファイル（descript.txt）差分
@@ -172,23 +173,27 @@ Ourin 互換パッケージディレクトリでは、`.plugin` bundle 内だけ
 
 ### 11.1 version 問合せ（GET）
 ```
-GET PLUGIN/2.0M
+GET PLUGIN/2.0
 ID: version
 Charset: UTF-8
-Sender: Host
 ```
 
 ```
-PLUGIN/2.0M 200 OK
+PLUGIN/2.0 200 OK
 Charset: UTF-8
 Value: SamplePlugin 1.0.0
 ```
 
-### 11.2 NOTIFY 強制イベント（OnSecondChange）
+### 11.2 NOTIFY 専用イベント（OnGhostExit）
 ```
-NOTIFY PLUGIN/2.0M
-ID: OnSecondChange
+NOTIFY PLUGIN/2.0
+ID: OnGhostExit
 Charset: UTF-8
+Reference0: 12345
+Reference1: Sample
+Reference2: master
+Reference3: sample-session
+Reference4: /Example/Ourin/ghost/sample/
 ```
 （スクリプトを返しても処理系で無視され得る。`204 No Content` または `200 OK` のみ推奨）
 
@@ -204,8 +209,8 @@ Charset: UTF-8
 - [x] **install.txt パッケージ検出**: `type,plugin` ディレクトリ配下の native `.plugin` 読み込みを実装済み
 - [x] **message.*.txt 解析**: パッケージルートの言語別メッセージ辞書を読み取り、plugin メタデータへ保持
 - [x] **互換ビュー**: `PluginCompatibilityEntry` で `path` / `executablePath` / `packagePath` / 実行可否を明示
-- [x] **legacy DLL metadata-only**: Windows DLL 資産をロードせず、一覧・プロパティ互換情報として登録
-- [x] **文字コード対応**: UTF-8 既定、Shift_JIS/CP932 の自動検出を実装済み
+- [x] **情報のみの登録**　実行できないプラグインの記述情報も一覧とプロパティで確認できる。
+- [x] **文字コード対応**　UTF-8、Shift_JIS、CP932 の指定を受け付ける。
 - [x] **PLUGIN/2.0M プロトコル**: `PluginProtocol.swift` にて完全実装済み
 - [x] **イベントディスパッチ**: `PluginRegistry.swift` にて PLUGIN/2.0M 互換のイベントディスパッチを実装済み
 - [x] **XPC 隔離**: 実装済み (2026-06-15)。`PluginXpcBackend.swift`(`OurinPluginXPC`/`PluginXpcClient`) を新設し、`OURIN_PLUGIN_ISOLATION_MODE=xpc` または `OURIN_PLUGIN_XPC_SERVICE` 指定時に `PluginEventDispatcher` が別プロセスのワーカーへ透過転送する（既定はインプロセス）。
@@ -276,21 +281,17 @@ Charset: UTF-8
 - [x] 送信文字コードは descript.txt の `charset`、未指定なら Shift_JIS。`version` 応答の `Charset` で以後を切り替え、ヘッダが無ければ Shift_JIS（ukadoc plugin-event）
 - [x] CRLF/空行終端などの 2.0 仕様に従う（実装済み - `PluginProtocolParser/Builder`）
 - [x] 実体は **.plugin/.bundle**（CFBundle）で Universal 2 を配布（対応済み）
-- [x] 最小 OS は **10.15+**（対応済み）
 
 ## 14. 既知の差分（Windows 前提語彙）
 - `HWND` 相当（OnGhostBoot 等の Reference0）は各キャラクターウィンドウの `CGWindowID` を **バイト値 1 区切り**で渡す（未構築は `0`）。
-- Windows DLL/PE plugin の機械語は実行しない（配布 DLL の大半は 32bit x86 で、Apple silicon の Rosetta でも動かない）。
-  本体 DLL が汎用エンジン（`yaya.dll` / `aya.dll` / `kagari.dll`）なら、探索時に DLL の隣へ `<DLL名>.plugin` を生成し、
-  Ourin 内蔵エンジンで同梱辞書を動かす（§19）。独自コードの DLL は metadata-only のまま、macOS 向けに作り直した
-  `.dylib` / `.plugin` を置けば読み込む。
-- パスは POSIX パスで公開する。`path` は SSP 互換上の元モジュール位置、`executablePath` は macOS native 実体、
+- 汎用エンジン（`yaya.dll` / `aya.dll` / `kagari.dll`）では、探索時に DLL の隣へ `<DLL名>.plugin` を生成して同梱辞書を動かす（`19）。独自コードの DLL では 5.2 の実行条件を確認する。
+- パスは POSIX パスで公開する。`path` は SSP 互換上の元モジュール位置、`executablePath` は実行モジュール、
   `packagePath` は package directory を指す。
 
 ## 15. 付録A：DLL → .plugin ポーティング手順（最短）
 1) **ターゲットを Bundle（Mach‑O: bundle）** に切替（Xcode）。**Universal 2** を有効化。  
 2) **エクスポート関数**は `request/load(u)/unload` を **C ABI** で再掲（`__declspec` は不要）。  
-3) **文字コード**は **UTF‑8 既定**、`Shift_JIS`/`Windows‑31J` ラベルは **CP932 同等**として受理。  
+3) **文字コード**は `descript.txt` と `version` 応答に明記する。
 4) **配置**は `MyPlugin.plugin/Contents/{MacOS,Resources}`。App 側は `Contents/PlugIns/` からロード。  
 5) **Rosetta 注意**：x86_64 のみの配布ならホストも x86_64 で実行（Apple silicon では Rosetta）。
 
@@ -378,7 +379,8 @@ private extension Bundle { var _cfBundle: CFBundle { CFBundleGetBundleWithIdenti
 | 項目 | 規則 |
 |---|---|
 | 要求行 | `GET PLUGIN/2.0` / `NOTIFY PLUGIN/2.0` |
-| Sender | ホスト発は `Ourin`。ゴーストの `\![raiseplugin]` / `\![notifyplugin]`、ゴーストのメニューからの `OnMenuExec`、プラグインが出したトレイバルーンのクリックはゴースト名（descript の name） |
+| Sender | ホスト発は空欄または省略。ゴーストからの `\![raiseplugin]`、`\![notifyplugin]`、メニュー呼び出し、選択肢の転送では呼び出し元のゴースト名を使う。 |
+| OnOtherGhostTalk | `otherghosttalk` を有効にしたプラグインだけに発話前または発話後に通知する。Ref0〜5 を空の項目も含めて保持する。 |
 | Language | `Japanese` / `English` / `Chinese-Simplified` / `Chinese-Traditional` / `Hangeoul`（OS の優先言語から） |
 | 文字コード | descript `charset` → 未指定は Shift_JIS。`version` 応答の Charset（無ければ Shift_JIS）で以後を決める。要求は送信直前に組み立てるので、version 直後のイベントにも反映される |
 | secondchangeinterval | 未指定は 1 秒、0 で送らない |
@@ -410,7 +412,7 @@ private extension Bundle { var _cfBundle: CFBundle { CFBundleGetBundleWithIdenti
 | `C:\...\` パス | POSIX パス、フォルダは末尾 `/` |
 | Direct SSTP（WM_COPYDATA） | ローカル SSTP（TCP 9801 / XPC）。移植モジュールはこちらへ送る |
 | FMO（共有メモリ "Sakura"） | Ourin の FMO（POSIX 共有メモリ）と YAYA の READFMO |
-| 32bit x86 DLL | 実行不可。汎用エンジン DLL は内蔵エンジンへ、独自コードは再ビルド |
+| 32bit x86 DLL | 内蔵エンジン、macOS 移植版、または開発版の互換ヘルパー。未対応の Windows API は利用できない。 |
 
 ### 19.5 汎用 SAORI と Windows 前提の小物
 - `proxy_ex.dll`: 内蔵実装（`BuiltinSaori` / `ProxyExSaori`）。`foo.exe` は DLL のフォルダ基準で macOS 版の `foo`（拡張子なし）・`foo.command`・`foo.sh` に読み替えて起動し、標準出力を Result で返す。`/delim`・`/charset`・`hwnd` も本家（ukatech/csaori impl_saori/proxy_ex）どおり。見つからなければ 400。

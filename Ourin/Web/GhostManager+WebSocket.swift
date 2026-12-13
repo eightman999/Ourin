@@ -1,177 +1,226 @@
 import Foundation
 
-// MARK: - WebSocket (\![execute,websocket] / \![send,websocket] / \![close,websocket] / \![cancel,websocket])
-//
-// UKADOC のさくらスクリプト WebSocket 系コマンドを URLSessionWebSocketTask で実装する。
-// 受信・状態変化は SHIORI イベントへ通知する（Ourin のイベント写像）:
-//   OnExecuteWebSocketOpen     Reference0=URL
-//   OnExecuteWebSocketReceive  Reference0=本文（テキスト、またはバイナリ時は Base64）, Reference1=URL, Reference2="binary"（バイナリ時）
-//   OnExecuteWebSocketClose    Reference0=URL
-//   OnExecuteWebSocketError    Reference0=理由, Reference1=URL
-//   OnExecuteWebSocketSend     Reference0=送信内容, Reference1=URL, Reference2="binary"（バイナリ時）
-//   OnExecuteWebSocketState    Reference0=状態(open/closing/closed/error), Reference1=URL
-//
-// 既存の OnExecuteHTTP* と同じ命名規約（OnExecute<種別><段階>）に揃えている。
+// MARK: - \![execute,websocket] / \![send,websocket] / \![close,websocket] / \![cancel,websocket]
 extension GhostManager {
-
-    /// \![execute,websocket,URL] — 接続を開き受信ループを開始する。
     func executeWebSocket(params: [String]) {
-        guard let rawURL = params.first,
-              let url = URL(string: rawURL),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "ws" || scheme == "wss" else {
-            let bad = params.first ?? ""
-            EventBridge.shared.notify(.OnExecuteWebSocketError, refs: [
-                "reason": "invalid_url",
-                "url": bad
-            ])
+        guard !didShutdown else { return }
+        // WebSocket always runs asynchronously. Don't open any HTTP body/input files.
+        let arguments = params.dropFirst().filter {
+            let key = $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "=").first
+            return key != "--sync" && key != "--param-input-file" && key != "--http3"
+        }
+        let options = HTTPCommandOptions(arguments: arguments)
+        guard let raw = params.first, let url = URL(string: raw), let host = url.host, !host.isEmpty,
+              ["ws", "wss"].contains(url.scheme?.lowercased() ?? "") else {
+            transferEvent(HTTPCommandKind.webSocket.event("Failure", options.customEventID), [options.asyncID, "", "invalid_url"])
+            transferEvent(EventID.OnExecuteWebSocketError.rawValue, ["invalid_url", ""])
             return
         }
         let key = url.absoluteString
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            // 既存接続があれば張り替える
-            if let existing = self.webSocketTasks[key] {
-                existing.cancel(with: .goingAway, reason: nil)
-                self.webSocketTasks.removeValue(forKey: key)
-            }
-            let task = URLSession.shared.webSocketTask(with: url)
-            self.webSocketTasks[key] = task
-            task.resume()
-            // `resume()` は接続開始を要求するだけで、WebSocket handshake の完了を
-            // 意味しない。Ping の成功を handshake 完了の確認として使い、成功時だけ
-            // Open/state と受信ループを開始する。
-            task.sendPing { [weak self] error in
-                DispatchQueue.main.async {
-                    guard let self, self.webSocketTasks[key] === task else { return }
-                    if let error {
-                        self.webSocketTasks.removeValue(forKey: key)
-                        EventBridge.shared.notify(.OnExecuteWebSocketError, refs: [
-                            "reason": error.localizedDescription,
-                            "url": key
-                        ])
-                        EventBridge.shared.notify(.OnExecuteWebSocketState, refs: [
-                            "state": "error",
-                            "url": key
-                        ])
-                        return
-                    }
-
-                    EventBridge.shared.notify(.OnExecuteWebSocketOpen, refs: ["url": key])
-                    EventBridge.shared.notify(.OnExecuteWebSocketState, refs: [
-                        "state": "open",
-                        "url": key
-                    ])
-                    self.receiveNextWebSocketMessage(task, key: key)
-                }
-            }
+        if webSockets[key] != nil {
+            transferEvent(HTTPCommandKind.webSocket.event("Failure", options.customEventID),
+                          [options.asyncID, HTTPTransferInfo.publicURL(url), "downloading"])
+            return
         }
+        guard var request = makeHTTPRequest(url: url, method: "GET", options: options) else {
+            transferEvent(HTTPCommandKind.webSocket.event("Failure", options.customEventID),
+                          [options.asyncID, HTTPTransferInfo.publicURL(url), "paramerror"])
+            return
+        }
+        if let value = options.webSocketProtocol, !value.isEmpty {
+            request.setValue(value, forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        }
+        let connection = GhostWebSocket(owner: self, url: url, request: request, options: options)
+        webSockets[key] = connection
+        connection.connect()
     }
 
-    /// \![send,websocket,URL,data] / \![send,websocket-binary,URL,base64]
     func sendWebSocket(params: [String], binary: Bool) {
         guard params.count >= 2, let url = URL(string: params[0]) else { return }
-        let key = url.absoluteString
-        let payload = params[1]
+        webSockets[url.absoluteString]?.send(params[1], binary: binary)
+    }
 
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let task = self.webSocketTasks[key] else { return }
-            let message: URLSessionWebSocketTask.Message
-            if binary {
-                let data = Data(base64Encoded: payload) ?? Data(payload.utf8)
-                message = .data(data)
-            } else {
-                message = .string(payload)
+    func closeWebSocket(params: [String]) {
+        guard let raw = params.first, let url = URL(string: raw) else { return }
+        webSockets[url.absoluteString]?.close(normal: true)
+    }
+
+    func cancelWebSocket(params: [String]) {
+        guard let raw = params.first, let url = URL(string: raw) else { return }
+        webSockets[url.absoluteString]?.close(normal: false)
+    }
+}
+
+/// One logical connection can own several consecutive Upgrade attempts. Identity
+/// checks prevent a late callback or retry from affecting a reopened URL.
+final class GhostWebSocket {
+    private weak var owner: GhostManager?
+    private let url: URL
+    private let request: URLRequest
+    private let options: GhostManager.HTTPCommandOptions
+    private var attempt: WebSocketAttempt?
+    private var retry: DispatchWorkItem?
+    private var attempts = 0
+    private var opened = false
+    private var active: Bool { owner?.webSockets[url.absoluteString] === self }
+    private var base: [String] { [options.asyncID, HTTPTransferInfo.publicURL(url)] }
+
+    init(owner: GhostManager, url: URL, request: URLRequest, options: GhostManager.HTTPCommandOptions) {
+        self.owner = owner
+        self.url = url
+        self.request = request
+        self.options = options
+    }
+
+    func connect() {
+        guard active, owner?.didShutdown == false else { return }
+        retry = nil
+        let next = WebSocketAttempt(request: request, originalURL: url, timeout: options.timeout)
+        attempt = next
+        next.connection = self
+        next.start()
+    }
+
+    private func event(_ suffix: String, _ refs: [String]) {
+        let name = HTTPCommandKind.webSocket.event(suffix, options.customEventID)
+        owner?.transferEvent(name, base + refs)
+    }
+
+    // Keep the existing Ourin-specific Send/Error/State events in addition to
+    // UKADOC's Open, Receive, Reconnect, Failure and Close.
+    private func state(_ value: String) {
+        owner?.transferEvent(EventID.OnExecuteWebSocketState.rawValue, [value, base[1]])
+    }
+
+    func connected(_ current: WebSocketAttempt) {
+        guard active, current === attempt else { return }
+        let reconnect = opened
+        opened = true
+        attempts = 0
+        if !reconnect {
+            owner?.transferDiagnostics(current.info, kind: .webSocket, method: "GET", options: options)
+        }
+        guard active else { return }
+        event(reconnect ? "Reconnect" : "Open", ["200"])
+        state("open")
+        receive(current)
+    }
+
+    func send(_ payload: String, binary: Bool) {
+        guard let current = attempt else { return }
+        let message: URLSessionWebSocketTask.Message
+        if binary {
+            guard let data = Data(base64Encoded: payload) else {
+                owner?.transferEvent(EventID.OnExecuteWebSocketError.rawValue, ["invalid_base64", base[1]])
+                return
             }
-            task.send(message) { error in
-                if let error {
-                    EventBridge.shared.notify(.OnExecuteWebSocketError, refs: [
-                        "reason": error.localizedDescription,
-                        "url": key
-                    ])
+            message = .data(data)
+        } else {
+            message = .string(payload)
+        }
+        current.task?.send(message) { [weak self, weak current] error in
+            DispatchQueue.main.async {
+                guard let self, let current, self.active, self.attempt === current else { return }
+                if error != nil {
+                    self.owner?.transferEvent(EventID.OnExecuteWebSocketError.rawValue, ["send failed", self.base[1]])
                 } else {
-                    var sendParams: [String: String] = [
-                        "payload": payload,
-                        "url": key
-                    ]
-                    if binary {
-                        sendParams["dataType"] = "binary"
-                    }
-                    EventBridge.shared.notify(.OnExecuteWebSocketSend, refs: sendParams)
+                    self.owner?.transferEvent(EventID.OnExecuteWebSocketSend.rawValue, [self.owner?.httpWireText(payload) ?? "", self.base[1], binary ? "binary" : ""])
                 }
             }
         }
     }
 
-    /// \![close,websocket,URL] — 正常クローズ（close フレーム送出）。
-    func closeWebSocket(params: [String]) {
-        finishWebSocket(params: params, normal: true)
-    }
-
-    /// \![cancel,websocket,URL] — 即時キャンセル（close フレームなし）。
-    func cancelWebSocket(params: [String]) {
-        finishWebSocket(params: params, normal: false)
-    }
-
-    private func finishWebSocket(params: [String], normal: Bool) {
-        guard let url = URL(string: params.first ?? "") else { return }
-        let key = url.absoluteString
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let task = self.webSocketTasks[key] else { return }
-            self.webSocketTasks.removeValue(forKey: key)
-            if normal {
-                task.cancel(with: .normalClosure, reason: nil)
-            } else {
-                task.cancel()
-            }
-            EventBridge.shared.notify(.OnExecuteWebSocketState, refs: [
-                "state": normal ? "closed" : "closing",
-                "url": key
-            ])
-            EventBridge.shared.notify(.OnExecuteWebSocketClose, refs: ["url": key])
-        }
-    }
-
-    /// 受信ループ。1メッセージ受信ごとに自身を再スケジュールする。
-    private func receiveNextWebSocketMessage(_ task: URLSessionWebSocketTask, key: String) {
-        task.receive { [weak self] result in
+    private func receive(_ current: WebSocketAttempt) {
+        guard active, attempt === current else { return }
+        current.task?.receive { [weak self, weak current] result in
             DispatchQueue.main.async {
-                guard let self else { return }
-                // すでに閉じられている場合は何もしない
-                guard self.webSocketTasks[key] === task else { return }
+                guard let self, let current, self.active, current === self.attempt else { return }
                 switch result {
-                case .failure(let error):
-                    EventBridge.shared.notify(.OnExecuteWebSocketError, refs: [
-                        "reason": error.localizedDescription,
-                        "url": key
-                    ])
-                    EventBridge.shared.notify(.OnExecuteWebSocketState, refs: [
-                        "state": "error",
-                        "url": key
-                    ])
-                    self.webSocketTasks.removeValue(forKey: key)
-                    EventBridge.shared.notify(.OnExecuteWebSocketClose, refs: ["url": key])
                 case .success(let message):
                     switch message {
-                    case .string(let text):
-                        EventBridge.shared.notify(.OnExecuteWebSocketReceive, refs: [
-                            "payload": text,
-                            "url": key
-                        ])
-                    case .data(let data):
-                        EventBridge.shared.notify(.OnExecuteWebSocketReceive, refs: [
-                            "payload": data.base64EncodedString(),
-                            "url": key,
-                            "dataType": "binary"
-                        ])
-                    @unknown default:
-                        break
+                    case .string(let text): self.event("Receive", ["1", self.owner?.httpWireText(text) ?? ""])
+                    case .data(let bytes): self.event("Receive", ["2", bytes.base64EncodedString()])
+                    @unknown default: break
                     }
-                    // 接続が生きていれば次の受信を待つ
-                    self.receiveNextWebSocketMessage(task, key: key)
+                    self.receive(current)
+                case .failure:
+                    self.ended(current)
                 }
             }
         }
+    }
+
+    func ended(_ current: WebSocketAttempt) {
+        guard active, current === attempt else { return }
+        if current.task?.closeCode == .normalClosure && opened {
+            close(normal: true)
+            return
+        }
+        attempt = nil
+        current.cancel()
+        if opened, attempts < 5 {
+            attempts += 1
+            let work = DispatchWorkItem { [weak self] in self?.connect() }
+            retry = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(attempts), execute: work)
+            return
+        }
+        owner?.webSockets.removeValue(forKey: url.absoluteString)
+        if !opened {
+            owner?.transferDiagnostics(current.info, kind: .webSocket, method: "GET", options: options)
+        }
+        let reason = opened ? "reconnect failed" : (current.info.errorMessage ?? "Upgrade failed")
+        event("Failure", [reason])
+        owner?.transferEvent(EventID.OnExecuteWebSocketError.rawValue, [reason, base[1]])
+        state("error")
+    }
+
+    func close(normal: Bool) {
+        guard active else { return }
+        owner?.webSockets.removeValue(forKey: url.absoluteString)
+        retry?.cancel()
+        retry = nil
+        if normal, let task = attempt?.task {
+            task.cancel(with: .normalClosure, reason: nil)
+        } else {
+            attempt?.cancel()
+        }
+        attempt = nil
+        if owner?.didShutdown == true {
+            let name = HTTPCommandKind.webSocket.event("Close", options.customEventID)
+            owner?.dispatchLocalEvent(event: name, references: base + ["userbreak"], notifyOnly: true)
+            return
+        }
+        state(normal ? "closed" : "closing")
+        event("Close", [normal ? "1000" : "userbreak"])
+    }
+}
+
+final class WebSocketAttempt: HTTPTransferObserver, URLSessionWebSocketDelegate, @unchecked Sendable {
+    weak var connection: GhostWebSocket?
+    private(set) var task: URLSessionWebSocketTask?
+
+    func start() {
+        begin { session in
+            let task = session.webSocketTask(with: request)
+            self.task = task
+            return task
+        }
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?) {
+        received(webSocketTask.response as? HTTPURLResponse, status: 101)
+        info.finished = Date()
+        connection?.connected(self)
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        connection?.ended(self)
+    }
+
+    override func didFinish() {
+        connection?.ended(self)
+        task = nil
     }
 }

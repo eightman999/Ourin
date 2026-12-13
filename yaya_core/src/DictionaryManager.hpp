@@ -59,6 +59,9 @@ public:
     bool appendRuntimeDic(const std::string& code);
     // Set the base directory used to anchor relative paths.
     void setGhostRoot(const std::string& root);
+    void setHostedFiles(std::string root, std::map<std::string, std::string> files) {
+        if (vm_) vm_->setHostedFiles(std::move(root), std::move(files));
+    }
 
 private:
     std::unique_ptr<VM> vm_;

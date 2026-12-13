@@ -110,6 +110,7 @@ extension GhostManager {
         for (scope, executor) in executors {
             withSerikoScope(scope) { executor.stopAllAnimations() }
             characterViewModels[scope]?.serikoMoveOffset = .zero
+            characterViewModels[scope]?.resetBaseFrames()
             serikoScaleFactorsByScope[scope] = nil
             applyEffectiveSerikoScale(scope: scope)
         }
@@ -453,7 +454,7 @@ extension GhostManager {
         animationEngine.stopAllAnimations()
         shutdownSerikoLoop()
         loadAnimationsForCurrentSurface()
-        EventBridge.shared.notifyCustom("OnSurfacesReloaded", refs: ["shellName": activeShellName])
+        EventBridge.shared.notifyCustom("OnSurfacesReloaded", refs: ["shellName": activeShellName], to: self)
         Log.debug("[GhostManager] Reloaded surfaces*.txt definitions")
     }
 
@@ -491,6 +492,9 @@ extension GhostManager {
         DispatchQueue.main.async { [weak self] in
             guard let self = self,
                   let vm = self.characterViewModels[targetScope] else { return }
+            if vm.baseFrame != nil {
+                self.setAnimationBase(nil, animationID: animationID, scope: targetScope)
+            }
             let before = vm.overlays.count
             vm.overlays.removeAll { $0.animationID == animationID }
             if vm.overlays.count != before {
@@ -958,7 +962,7 @@ extension GhostManager {
             // 小数を含む倍率は onScalingInvoked で先に適用する。
             break
         case .base:
-            handleAnimAddBase(id: surfaceID)
+            handleSurfaceOverlay(surfaceID: surfaceID, type: .base, animationID: animationID)
         case .move:
             let scope = currentScope // The executor callback is routed through its owner scope.
             characterViewModels[scope]?.serikoMoveOffset = CGPoint(x: CGFloat(x), y: CGFloat(y))
@@ -1035,6 +1039,9 @@ extension GhostManager {
         DispatchQueue.main.async { [weak self] in
             guard let self,
                   let vm = self.characterViewModels[scope] else { return }
+            for id in animationIDs where vm.baseFrame != nil {
+                self.setAnimationBase(nil, animationID: id, scope: scope)
+            }
             vm.overlays.removeAll { overlay in
                 guard let animationID = overlay.animationID else { return false }
                 return animationIDs.contains(animationID)
@@ -1098,7 +1105,7 @@ extension GhostManager {
             }
         }
         stopSerikoLoopIfIdle()
-        EventBridge.shared.notifyCustom("OnAnimationFinished", refs: ["animationID": String(animationID)], ignoreResponseScript: true)
+        EventBridge.shared.notifyCustom("OnAnimationFinished", refs: ["animationID": String(animationID)], to: self, ignoreResponseScript: true)
     }
 
     private func removeActiveAnimationID(_ animationID: Int) {
