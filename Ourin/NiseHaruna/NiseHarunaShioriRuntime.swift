@@ -143,9 +143,7 @@ final class NiseHarunaShioriRuntime: GhostShioriRuntime {
             // 元の本体は相方を常に出している。Ourin は台本で触れるまで相方の窓を作らないので、先に出す。
             return bootScript().map { Self.showPartner + render($0) }
         case "OnClose":
-            // 時間帯の台本の後ろに、必ず `#terminate plus` が続く。
-            guard let main = getScript("#terminate " + Self.timeBand(hour: hour())) else { return nil }
-            return render(main + (getScript("#terminate plus") ?? ""))
+            return closeScript().map(render)
         case "OnChoiceSelect":
             // 選択肢の ID は台本のキーそのもの（`#headattack copy` など）。
             // 空の ID は閉じるだけ、`http://` で始まる ID はブラウザーで開く。
@@ -210,10 +208,17 @@ final class NiseHarunaShioriRuntime: GhostShioriRuntime {
         let band = Self.timeBand(hour: hour())
         let biorhythm = maiRandom(4) == 3
         let key = biorhythm ? "#bootup biorhythm check" : "#bootup " + band
-        guard let body = getScript(key) else { return nil }
-        guard biorhythm || (band != "night" && band != "early morning") else { return body }
+        guard biorhythm || (band != "night" && band != "early morning") else { return getScript(key) }
+        // 元の本体と同じく、前置きを先に作ってから本文を引く（乱数を引く順が変わる）。
         let preamble = getScript(maiRandom(2) == 0 ? "#o'clock" : "#date") ?? ""
+        guard let body = getScript(key) else { return nil }
         return preamble + "\\n\\n" + body
+    }
+
+    /// 終了の台本（変換前）。時間帯の台本の後ろに、必ず `#terminate plus` が続く。
+    private func closeScript() -> String? {
+        guard let main = getScript("#terminate " + Self.timeBand(hour: hour())) else { return nil }
+        return main + (getScript("#terminate plus") ?? "")
     }
 
     /// 分が変わったとき。予定、経過時間の台本、ニュース、ランダムトークの順に調べ、最初に当たったものだけを行う。
@@ -434,6 +439,9 @@ final class NiseHarunaShioriRuntime: GhostShioriRuntime {
     /// `%` で始まる語を置き換える。元の本体と同じ順に、1 語ずつ全体を置換していく
     /// （長い語が先に来る並びなので `%dms` が `%d` より、`%ms` が `%m` より先に効く）。
     private func expandMeta(_ text: String, depth: Int = 0) -> String {
+        // 冗談の「経過時間」（`%et`）の乱数。元の本体は `%` の有無にかかわらず、展開のたびに最初に引く。
+        let jokeNumber = chance(48)
+        let jokeUnit = chance(4)
         guard text.contains("%") else { return text }
         var result = text
         /// `make` は出現ごとに呼ぶ（辞書の語は毎回引き直す）。`nil` ならその語は置き換えない。
@@ -454,8 +462,15 @@ final class NiseHarunaShioriRuntime: GhostShioriRuntime {
             defer { generator = sentences }
             return (try? sentences.word(kinds: Array(kinds.utf8))).map(NiseHarunaSentenceGenerator.decode)
         }
+        /// 元の本体は日時・生年月日・冗談の数を、桁数が奇数なら前に半角空白を足してから埋め込む。
+        /// 空白は表示されないが、`%` の直後に `%m` が来たときに `%0`（姓）と読み違えないために要る。
+        func padded(_ value: Int) -> String {
+            let text = String(value)
+            return text.utf8.count % 2 == 1 ? " " + text : text
+        }
         let date = Calendar.current.dateComponents([.month, .day, .hour, .minute, .second], from: now())
         let screen = screenSize()
+        let joke = padded(jokeNumber) + ["msec", "時間", "年", "ジゴワット"][min(max(jokeUnit, 0), 3)]
 
         pass("%screensizemessage") {
             guard depth < 4 else { return "" }
@@ -483,19 +498,17 @@ final class NiseHarunaShioriRuntime: GhostShioriRuntime {
             pass("%" + kind) { word("\\" + kind) }
         }
         pass("%m?") { word("\\m") }
-        pass("%o") { String(date.month ?? 1) }
-        pass("%d") { String(date.day ?? 1) }
-        pass("%h") { String(date.hour ?? 0) }
-        pass("%m") { String(date.minute ?? 0) }
-        pass("%s") { String(date.second ?? 0) }
-        pass("%by") { String(birth.year) }
-        pass("%bm") { String(birth.month) }
-        pass("%bd") { String(birth.day) }
+        pass("%o") { padded(date.month ?? 1) }
+        pass("%d") { padded(date.day ?? 1) }
+        pass("%h") { padded(date.hour ?? 0) }
+        pass("%m") { padded(date.minute ?? 0) }
+        pass("%s") { padded(date.second ?? 0) }
+        pass("%by") { padded(birth.year) }
+        pass("%bm") { padded(birth.month) }
+        pass("%bd") { padded(birth.day) }
         pass("%c") { userCallName }
         pass("%0") { userFamilyName }
         pass("%1") { userGivenName }
-        // 冗談の「経過時間」。1 回の展開の中では同じ値。
-        let joke = String(chance(48)) + ["msec", "時間", "年", "ジゴワット"][min(max(chance(4), 0), 3)]
         pass("%et") { joke }
         return result
     }

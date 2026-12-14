@@ -293,7 +293,7 @@ Ourin が受け入れる「旧いもの」の範囲を、次の 8 項目で広�
 - [x] 文生成を Ourin でどう持つかを決める（2026-12-14）。文型と定型句は同梱せず、利用者の手元の `shiori.dll` から読み込み時に静的に取り出す。実行時にエミュレーターは使わない。実装言語は Swift。
 - [x] ランダムトークの文生成を Swift で実装する（2026-12-14）。`NiseHarunaShioriImage.swift`（PE と x86 の読み取り）、`NiseHarunaSentenceProgram.swift`（文型の取り出し）、`NiseHarunaSentenceGenerator.swift`（生成）。取り出した文型は Python の解析結果と 2 版とも完全に一致し、生成結果は Python の参照実装と 6 条件・各 2 千〜2 万文でバイト単位に一致した。
 - [x] `getresponse`、`getimpression`、`getword`、`getdms`、`getmatchword`、`getaistate` を Swift で実装する（2026-12-14）。応答の定型句 67 個は DLL から位置を指定して読む。Python の参照実装と 2 版・2 種の種でバイト単位に一致。`NiseHarunaTests` と `NiseHarunaSentenceTests` は合わせて 84 件合格。不具合と見られる挙動は既定で再現し、切り替えで一部を直せる。
-- [ ] 元の DLL の出力との突き合わせ。開発時にだけエミュレーターで元の DLL を動かす案で、配布物を実行することになるため利用者の了承が要る。Swift と Python は同じ解析に基づくので、解析自体の誤りはここでしか見つからない。
+- [x] 元の DLL の出力との突き合わせ（2026-12-14、利用者の了承を得て実施）。`shiori.dll` と `mai.dll` を CPU エミュレーターで動かし、文生成と応答系の全行が 2 版とも Swift 実装と一致した。条件と限界は[仕様メモ](NISEHARUNA_COMPAT_SPEC_ja-jp.md)の §3.3。phase 35 の `sakura.exe` と `piro.dll` も動かし、台本の検索、メタ文字列、起動・終了・初回起動・メニュー・時報の組み立てが一致した（§9。Swift 側を 3 か所直した）。
 - [ ] 検体に実物がない形式（`surface*a.dat`、`.ddw`、`.ddp`、persona フォルダ）を、実物を入手して確かめる。
 - [x] Ourin 側の読み込み（復号、PNG と透過、台本、当たり判定）を Swift で実装する（2026-12-13）。`Ourin/NiseHaruna/` の 3 ファイルで、`NiseHarunaTests` の 46 件が通る。phase 35 の実物では、暗号化ファイル 44 個の復号、台本のキーの検索、サーフェス 9 枚の透過の形が元の本体の保存したウィンドウ形状と画素単位で一致することを確かめた。
 - [x] 読み込んだデータをゴーストとして表示する経路につなぐ（2026-12-14。C-6 の 2 項目め）。

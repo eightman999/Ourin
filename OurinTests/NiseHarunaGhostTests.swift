@@ -40,6 +40,7 @@ struct NiseHarunaGhostTests {
             "#extimemessage verylong", "長い。", "",
             "#terminate night", "\\h\\s0夜の終了。", "",
             "#timemessage 12", "\\h\\s0正午。", "",
+            "#timemessage 13", "100%%m%", "",
             "#headattack", "\\h\\s1なでられた。%ms", "",
             "#headattack copy", "\\h\\s0そう。", "",
             "#faceattack", "\\h\\s2顔。", "",
@@ -183,6 +184,16 @@ struct NiseHarunaGhostTests {
         runtime.unload()
         #expect(!runtime.isLoaded)
         #expect(runtime.request(method: "GET", id: "OnBoot", refs: [], timeout: 1) == nil)
+    }
+
+    /// 元の本体は日時の数値の前に、桁数が奇数なら半角空白を足す。
+    /// 足さないと「%」の直後の「%m」が 0 分のとき「%0」（姓）になり、次の置換に巻き込まれる。
+    @Test func paddedNumbersDoNotFormAnotherMetaToken() throws {
+        let (base, ghost, _) = try installed()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let runtime = try loadedRuntime(ghost, hour: 13, minute: 0)
+        runtime.userFamilyName = "姓"
+        #expect(get(runtime, "OnHourTimeSignal") == "\\0100%0%\\e")
     }
 
     @Test func bootAndCloseScriptsFollowTheHour() throws {
@@ -398,11 +409,14 @@ struct NiseHarunaGhostTests {
         #expect(boot.hasPrefix("\\1\\s[10]\\0") && boot.hasSuffix("\\e"))
         #expect(FileManager.default.fileExists(atPath: ghost.appendingPathComponent("balloon/balloons0.png").path))
         let talk = try #require(get(runtime, "OnMinuteChange", ["0", "0", "0", "1"]))
-        #expect(talk.hasPrefix("\\0\\s[0]") && talk.hasSuffix("\\e"))
+        // 文型のほとんどは `\s0` で始まるが、元の DLL でも 400 文に 1 つほどは地の文から始まる。
+        #expect(talk.hasPrefix("\\0") && talk.hasSuffix("\\e"), "\(talk)")
         // 話してよい状態でなければ黙る。
         #expect(get(runtime, "OnMinuteChange", ["0", "0", "0", "0"]) == nil)
-        let reply = try #require(get(runtime, "OnCommunicate", ["user", "今日は眠い"]))
-        #expect(reply.hasSuffix("\\e") && !reply.contains("\u{1}"))
+        // 元の DLL は 100 回に 1 回ほど中身のない応答（`\e` だけ）を返す。そのときは黙る。
+        if let reply = get(runtime, "OnCommunicate", ["user", "今日は眠い"]) {
+            #expect(reply.hasSuffix("\\e") && !reply.contains("\u{1}"))
+        }
         // バルーンの位置（絵の幅 326、相方の高さ 128）。
         let shellDescript = try String(contentsOf: shell.appendingPathComponent("descript.txt"), encoding: .utf8)
         #expect(shellDescript.contains("sakura.balloon.offsetxl,26\r\n") && shellDescript.contains("kero.balloon.offsety,12\r\n"))
