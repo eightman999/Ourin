@@ -2973,6 +2973,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             appendModeEnabled = true
             currentScope = 0
         } else {
+            // スクリプトは必ず本体側（スコープ 0）から始まる。直前のスクリプトが \1 のまま終わっていても持ち越さない。
+            currentScope = 0
             for (scope, vm) in balloonViewModels {
                 cancelBalloonHover(scope: scope)
                 vm.resetBalloonContent()
@@ -3077,6 +3079,8 @@ class GhostManager: NSObject, SakuraScriptEngineDelegate {
             timeCriticalActive = false
             choiceTimeoutDisabled = false
             pendingAnchorOpen = nil
+            // 本文のある応答は新しいスクリプトの開始。直前のスコープを持ち越さず本体側から始める。
+            currentScope = 0
             for vm in balloonViewModels.values {
                 vm.resetBalloonContent()
             }

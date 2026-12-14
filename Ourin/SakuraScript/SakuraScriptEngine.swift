@@ -534,6 +534,9 @@ public final class SakuraScriptEngine {
                         // 旧仕様の q*[ID][title]。* は表示上の通し番号。
                         numbered = true
                         choicePrefixOffset = 1
+                    } else if i + 3 < chars.count, chars[i + 2].isASCII, chars[i + 2].isNumber, chars[i + 3] == "[" {
+                        // さらに古い q0[ID][title]（偽春菜期）。数字は選択肢の番号で、表示しない。
+                        choicePrefixOffset = 1
                     }
                     // Choice commands: \q[title,ID] or various other forms
                     var j = i + 2 + choicePrefixOffset

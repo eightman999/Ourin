@@ -1170,6 +1170,8 @@ public enum SSTPDispatcher {
             headers["Status"] = ShioriStatusStore.shared.currentStatus
         }
         copyIfPresent("BaseID", from: request, to: &headers)
+        // GIVE/1.1 の文書。偽春菜期の栞は、ここから話題の語を拾う。
+        if request.method.uppercased() == "GIVE" { copyIfPresent("Document", from: request, to: &headers) }
         copyIfPresent("Marker", from: request, to: &headers)
         copyIfPresent("ErrorLevel", from: request, to: &headers)
         copyIfPresent("ErrorDescription", from: request, to: &headers)

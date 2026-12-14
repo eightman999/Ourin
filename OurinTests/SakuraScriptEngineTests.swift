@@ -1464,6 +1464,19 @@ struct SakuraScriptEngineTests {
         #expect(tokens == [.choiceLegacy(title: "Test Choice", id: "OnTest", numbered: true)])
     }
 
+    /// 偽春菜期の `\\q0[ID][title]`。数字は選択肢の番号で、表示には出さない。
+    @Test
+    func digitChoiceIDTitleFormat() async throws {
+        let engine = SakuraScriptEngine()
+        let tokens = engine.parse(script: "\\q0[#key a][Yes]\\q1[#key b][No]")
+        #expect(tokens == [
+            .choiceLegacy(title: "Yes", id: "#key a", numbered: false),
+            .choiceLegacy(title: "No", id: "#key b", numbered: false),
+        ])
+        // 数字の後ろが [ でなければ、今までどおり \q の後ろの文字として扱う。
+        #expect(engine.parse(script: "\\q[Title,OnID]") == SakuraScriptEngine().parse(script: "\\q[Title,OnID]"))
+    }
+
     @Test @MainActor
     func legacyChoiceExecutesTheIDWithTheTitleInOrder() async throws {
         let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-legacy-choice-test"))
@@ -1476,6 +1489,23 @@ struct SakuraScriptEngineTests {
         } else {
             Issue.record("expected event choice")
         }
+    }
+
+    /// スクリプトは本体側（スコープ 0）から始まる。直前が \\1 のまま終わっていても持ち越さない。
+    @Test @MainActor
+    func newScriptStartsInTheMainScope() async throws {
+        let manager = GhostManager(ghostURL: URL(fileURLWithPath: "/tmp/ourin-scope-reset-test"))
+        defer { manager.shutdown() }
+        manager.currentScope = 1
+        manager.runScript("text")
+        #expect(manager.currentScope == 0)
+        manager.currentScope = 1
+        manager.runNotifyScript("text")
+        #expect(manager.currentScope == 0)
+        // 本文のない通知（設定コマンドだけ）は、再生中のスクリプトのスコープを変えない。
+        manager.currentScope = 1
+        manager.runNotifyScript("\\![set,balloontimeout,0]")
+        #expect(manager.currentScope == 1)
     }
 
     @Test
