@@ -714,15 +714,46 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func application(_ app: NSApplication, openFiles filenames: [String]) {
-        let urls = filenames
-            .map(URL.init(fileURLWithPath:))
-            .filter { ["nar", "zip"].contains($0.pathExtension.lowercased()) }
+        let all = filenames.map(URL.init(fileURLWithPath:))
+        importNiseHarunaDistributions(in: all)
+        let urls = all.filter { ["nar", "zip"].contains($0.pathExtension.lowercased()) }
         installNars(at: urls)
         app.reply(toOpenOrPrint: NSApplication.DelegateReply.success)
     }
 
     func application(_ app: NSApplication, open urls: [URL]) {
+        importNiseHarunaDistributions(in: urls)
         installNars(at: urls.filter { ["nar", "zip"].contains($0.pathExtension.lowercased()) })
+    }
+
+    /// 開かれたものが偽春菜期の配布物のフォルダ（`sakura.exe` のあるフォルダ）なら、
+    /// ゴーストとして取り込んで起動する。取り込み済みならそのまま起動する。
+    private func importNiseHarunaDistributions(in urls: [URL]) {
+        for url in urls where url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            guard NiseHarunaDistribution(root: url) != nil else { continue }
+            do {
+                let ghosts = try OurinPaths.baseDirectory().appendingPathComponent("ghost", isDirectory: true)
+                let ghostURL: URL
+                do {
+                    ghostURL = try NiseHarunaGhostInstaller.install(from: url, intoGhostsDirectory: ghosts)
+                    NSLog("[NiseHaruna] Imported \(url.path) to \(ghostURL.path)")
+                } catch NiseHarunaGhostInstaller.InstallError.alreadyInstalled(let existing) {
+                    NSLog("[NiseHaruna] Already imported at \(existing.path); running it")
+                    // 写しから作る派生物（descript、サーフェス、バルーン）だけ作り直す。写しと利用者の設定は変えない。
+                    if NiseHarunaGhostInstaller.distributionRoot(inGhost: existing) != nil {
+                        try NiseHarunaGhostInstaller.materialize(ghostURL: existing)
+                    }
+                    ghostURL = existing
+                }
+                runGhost(at: ghostURL)
+            } catch {
+                NSLog("[NiseHaruna] Import failed for \(url.path): \(error)")
+                NSApp.presentAlert(style: .warning,
+                                   title: NSLocalizedString("Import failed", comment: "Alert title when a legacy ghost folder could not be imported"),
+                                   text: error.localizedDescription)
+            }
+            return
+        }
     }
 
     @objc private func handleFmoRefresh(_ notification: Notification) {

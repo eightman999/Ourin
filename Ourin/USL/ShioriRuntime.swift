@@ -11,6 +11,8 @@ enum ShioriRuntimeKind: String, Codable, Equatable {
     case rishu
     case windowsDLL
     case native
+    /// 偽春菜期の配布物。Swift で書いた本体と栞の代役（`NiseHarunaShioriRuntime`）。
+    case niseHaruna
 }
 
 /// descript.txtのshiori.*をワイヤ境界まで保持する通信設定。

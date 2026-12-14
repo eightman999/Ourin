@@ -91,7 +91,7 @@ struct ShioriRuntimeFactory {
             return RishuProxyAdapter()
         case .native:
             return NativeShioriRuntime()
-        case .windowsDLL: return nil
+        case .windowsDLL, .niseHaruna: return nil
         }
     }
 
@@ -108,8 +108,9 @@ struct ShioriRuntimeFactory {
             return RishuProxyAdapter()
         case .native:
             return NativeShioriRuntime()
-        case .windowsDLL:
+        case .windowsDLL, .niseHaruna:
             // A filename alone never grants permission to launch a PE.
+            // 偽春菜は取り込み済みのフォルダがあるときだけ makeRuntime(context:) が選ぶ。
             return nil
         }
     }
@@ -127,6 +128,12 @@ struct ShioriRuntimeFactory {
 
     static func makeRuntime(context: ShioriRuntimeLoadContext) -> GhostShioriRuntime? {
         if context.nativeModuleOverride { return NativeShioriRuntime() }
+        // 取り込み済みの偽春菜（目印の shiori 名と、配布物の写しの両方があるもの）。
+        if URL(fileURLWithPath: normalizedModulePath(context.moduleName)).lastPathComponent
+            .caseInsensitiveCompare(NiseHarunaGhostInstaller.moduleName) == .orderedSame,
+           NiseHarunaGhostInstaller.distributionRoot(inGhost: context.ghostURL) != nil {
+            return NiseHarunaShioriRuntime()
+        }
         // Explicit per-ghost port selection preserves the original Windows descriptor.
         if let directory = ShioriEnginePlugins.dictionaryDirectory(for: context),
            UkagakaModuleABI.resolveCaseInsensitive("SHIOLINK.ourin.ini", in: directory) != nil {

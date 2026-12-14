@@ -183,7 +183,8 @@ struct RightClickMenu: View {
     private func selectAndLoadNAR() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        // フォルダは、偽春菜期の配布物（sakura.exe のあるフォルダ）を取り込むために選べるようにする。
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.init(filenameExtension: "nar")].compactMap { $0 }
         panel.title = NSLocalizedString("NARファイルを選択", comment: "NAR open panel title")
